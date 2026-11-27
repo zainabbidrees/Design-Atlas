@@ -1,0 +1,600 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import {
+  ChevronLeft,
+  ArrowRight,
+  Undo2,
+  Plus,
+  Columns3,
+  Search,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+  AlertDialogAction,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+  DialogClose,
+} from "@/components/ui/dialog";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
+import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { Toaster } from "@/components/ui/sonner";
+import { toast } from "sonner";
+import { AppSidebar } from "@/components/app-sidebar";
+import { OnboardStepper } from "@/components/onboard-stepper";
+import { Fin } from "@/components/brand/fin";
+import { AgentWorking, type WorkPhase } from "@/components/agent-working";
+import { RuleSheet, columnLetter } from "./rule-sheet";
+import { useRuleEdits, type SheetId, type ColumnType } from "./use-rule-edits";
+import { RATE_NOTES } from "./tax-rules-data";
+
+type Country = { code: string; name: string };
+// Step 5 — Tax Rules Generation screen.
+
+/* `rowName` is the column that names a row — the rate, or the transaction
+   type. Only the sales and purchase sheets take new columns; the rates sheet's
+   shape is fixed by what a rate is. */
+const SHEETS: {
+  id: SheetId;
+  label: string;
+  pinned: number;
+  rowName: number;
+  canAddColumn: boolean;
+}[] = [
+  { id: "rates", label: "Rates", pinned: 1, rowName: 0, canAddColumn: false },
+  { id: "sales", label: "Sales", pinned: 2, rowName: 1, canAddColumn: true },
+  { id: "purchases", label: "Purchases", pinned: 2, rowName: 1, canAddColumn: true },
+];
+
+const TYPE_LABELS: Record<ColumnType, string> = {
+  text: "Text",
+  number: "Number",
+  boolean: "True / false",
+  date: "Date",
+};
+
+/* The agent generating the rules as the step opens — the same shared AgentWorking
+   view as the earlier steps (Fin cycles thinking → working → done, a progress bar
+   fills, each subtask carries its own state), with this step's own copy drawn
+   from the box mapping confirmed at step four. */
+const BUILD_PHASES: WorkPhase[] = [
+  { state: "thinking", label: "Reading the box mapping confirmed at step four…", to: 30 },
+  { state: "working", label: "Generating sales and purchase rules, and their deductibility…", to: 85 },
+  { state: "done", label: "Done — every rule lands on a return box.", to: 100 },
+];
+const BUILD_SUBTASKS = ["VAT rates", "Sales rules", "Purchase rules"];
+
+/* Fin marks every toast — the agent's voice on a status message, the same pattern
+   as the earlier steps. */
+const finDone = <Fin state="done" size={18} decorative className="text-settled" />;
+const finWorking = <Fin state="working" size={18} decorative className="text-primary" />;
+
+/**
+ * What a rule is called where there is no row number to point at: a rate by
+ * its name; a sales or purchase rule by its transaction type and rate, since
+ * many share a type.
+ */
+function ruleName(
+  rowNameCol: number,
+  columns: readonly string[],
+  row: readonly string[],
+): string {
+  const name = row[rowNameCol] ?? "";
+  const rate = rowNameCol === 0 ? "" : (row[columns.indexOf("Rate")] ?? "");
+  return [name, rate].filter(Boolean).join(" · ");
+}
+
+function matches(term: string, row: string[]) {
+  const q = term.trim().toLowerCase();
+  return !q || row.some((c) => c.toLowerCase().includes(q));
+}
+
+function paginate<T>(items: T[], page: number, size = 10) {
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const p = Math.min(Math.max(1, page), pages);
+  const start = (p - 1) * size;
+  return { items: items.slice(start, start + size), page: p, pages };
+}
+
+/**
+ * Step 5, Tax Rules Generation. The agent generates the tax rules from the
+ * confirmed box mapping, visibly, then the rules land as three sheets — rates,
+ * sales, purchases — each a workbook sheet you can correct row by row.
+ */
+export function BuildView({ country }: { country: Country }) {
+  const [loading, setLoading] = React.useState(true);
+  const [tab, setTab] = React.useState<SheetId>("rates");
+  const current = SHEETS.find((s) => s.id === tab) ?? SHEETS[0];
+
+  const edits = useRuleEdits();
+
+  /* Each sheet keeps its own filter and page, so switching tabs keeps your
+     place. Ten rows a page, so the page never runs long. */
+  const [terms, setTerms] = React.useState<Record<SheetId, string>>({
+    rates: "",
+    sales: "",
+    purchases: "",
+  });
+  const [pages, setPages] = React.useState<Record<SheetId, number>>({
+    rates: 1,
+    sales: 1,
+    purchases: 1,
+  });
+  const term = terms[current.id];
+  const entries = edits.rows[current.id]
+    .map((row, index) => ({ row, index }))
+    .filter(({ row }) => matches(term, row));
+  const paged = paginate(entries, pages[current.id]);
+  const unsaved = edits.changed.size;
+
+  const setTerm = (value: string) => {
+    setTerms((t) => ({ ...t, [current.id]: value }));
+    setPages((p) => ({ ...p, [current.id]: 1 }));
+  };
+
+  /* What names a row in a toast or a dialog: its rate or transaction type. */
+  const nameOf = (row: string[]) =>
+    ruleName(current.rowName, edits.columns[current.id], row) || "New rule";
+  const rowLabel = (r: number) => nameOf(edits.rows[current.id][r] ?? []);
+
+  /* A new row lands at the end, open: drop the filter and go to its page. */
+  function addRow() {
+    edits.addRow(current.id);
+    setTerms((t) => ({ ...t, [current.id]: "" }));
+    setPages((p) => ({ ...p, [current.id]: Number.MAX_SAFE_INTEGER }));
+    toast("New rule added at the end", { icon: finDone });
+  }
+
+  function duplicateRow(r: number) {
+    edits.duplicateRow(current.id, r);
+    toast(`${rowLabel(r)} duplicated`, { icon: finDone });
+  }
+
+  /* The row waiting on a reason before it is deleted, and that reason. */
+  const [deleting, setDeleting] = React.useState<number | null>(null);
+  const [deleteReason, setDeleteReason] = React.useState("");
+  function confirmDelete() {
+    if (deleting === null) return;
+    const sheet = current.id;
+    const index = deleting;
+    const reason = deleteReason.trim();
+    const rule = edits.deleteRow(sheet, index);
+    if (!rule) return;
+    const name = ruleName(current.rowName, edits.columns[sheet], rule.cells) || "New rule";
+    toast(`${name} deleted`, {
+      description: `Reason: ${reason}`,
+      icon: finDone,
+      action: { label: "Undo", onClick: () => edits.restoreRow(sheet, index, rule) },
+    });
+  }
+
+  /* Adding a column — sales and purchase sheets only. */
+  const [addingColumn, setAddingColumn] = React.useState(false);
+  const [colName, setColName] = React.useState("");
+  const [colValue, setColValue] = React.useState("");
+  const [colType, setColType] = React.useState<ColumnType>("text");
+  function addColumn() {
+    const name = colName.trim();
+    if (!name) return;
+    const letter = columnLetter(edits.columns[current.id].length);
+    const sheet = current.label;
+    edits.addColumn(current.id, name, colValue, colType);
+    /* A new column changes what Comply stores, so the developer hears of it,
+       with what it holds — what they need to create it. */
+    toast(`${name} added as column ${letter}`, {
+      description: `Developer alerted to add ${name} to the ${sheet} sheet — Comply's database needs the column too before rules can use it.`,
+      icon: finDone,
+    });
+    setAddingColumn(false);
+    setColName("");
+    setColValue("");
+    setColType("text");
+  }
+
+  /* An added column can be taken out until the country is published. */
+  function deleteColumn(name: string) {
+    const taken = edits.deleteColumn(current.id, name);
+    if (!taken) return;
+    toast(`${name} deleted`, {
+      description: "The developer's alert for it is withdrawn.",
+      icon: finDone,
+      action: { label: "Undo", onClick: () => edits.restoreColumn(taken) },
+    });
+  }
+
+  function saveChanges() {
+    edits.save();
+    toast.success("Changes saved", {
+      description: "Your edits on this step are kept, and restored if you return.",
+      icon: finDone,
+    });
+  }
+
+  const counts: Record<SheetId, number> = {
+    rates: edits.rows.rates.length,
+    sales: edits.rows.sales.length,
+    purchases: edits.rows.purchases.length,
+  };
+  const noun: Record<SheetId, string> = {
+    rates: "rates",
+    sales: "sales rules",
+    purchases: "purchase rules",
+  };
+  const hint = `${counts[current.id]} ${noun[current.id]}, columns A to ${columnLetter(
+    edits.columns[current.id].length - 1,
+  )}.`;
+
+  return (
+    <SidebarProvider>
+      <AppSidebar active="countries" />
+      <SidebarInset className="scroll-pt-28 scroll-pb-24 bg-background">
+        <Toaster />
+
+        {/* Header */}
+        <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
+          <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 px-4 py-4 sm:px-8">
+            <Link
+              href="/countries"
+              className="inline-flex w-fit items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              <ChevronLeft className="size-3.5" /> Countries
+            </Link>
+            <h1 className="text-2xl">Onboard {country.name}</h1>
+            <OnboardStepper current={4} />
+          </div>
+        </header>
+
+        {/* Body */}
+        <main className="mx-auto w-full max-w-[1500px] flex-1 px-4 py-8 sm:px-8">
+          {loading ? (
+            <div className="rounded-xl border border-border bg-card p-6 sm:p-8">
+              <AgentWorking
+                title={`Generating ${country.name}'s tax rules`}
+                phases={BUILD_PHASES}
+                subtasks={BUILD_SUBTASKS}
+                onDone={() => setLoading(false)}
+              />
+            </div>
+          ) : (
+            <div className="flex flex-col gap-6">
+              <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-2">
+                <div className="min-w-0">
+                  <h2 className="text-2xl font-semibold text-primary">Tax Rules Generation</h2>
+                  <p className="mt-1.5 max-w-[62ch] text-sm leading-relaxed text-muted-foreground">
+                    Rates, and the rules that route each sales and purchase transaction to a return
+                    box, generated from the mapping you confirmed.
+                  </p>
+                </div>
+                <span className="text-[13px] text-muted-foreground" data-numeric>
+                  {counts.rates} rates · {counts.sales} sales rules · {counts.purchases} purchase
+                  rules
+                </span>
+              </div>
+
+              {/* The three generated sheets */}
+              <div className="rounded-xl border border-border bg-card">
+                <div className="flex flex-col gap-4 border-b border-border p-5">
+                  <Tabs value={tab} onValueChange={(v) => setTab(v as SheetId)}>
+                    <TabsList className="flex-wrap">
+                      {SHEETS.map((s) => (
+                        <TabTrigger key={s.id} value={s.id} label={s.label} n={counts[s.id]} />
+                      ))}
+                    </TabsList>
+                  </Tabs>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-sm text-muted-foreground" data-numeric>
+                      {hint}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <div className="relative">
+                        <Search
+                          className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                          aria-hidden
+                        />
+                        <Input
+                          value={term}
+                          onChange={(e) => setTerm(e.target.value)}
+                          placeholder="Filter rows"
+                          className="h-9 w-[14rem] pl-8"
+                          aria-label="Filter rows"
+                        />
+                      </div>
+                      {current.canAddColumn && (
+                        <Button variant="outline" size="sm" onClick={() => setAddingColumn(true)}>
+                          <Columns3 /> Add column
+                        </Button>
+                      )}
+                      <Button size="sm" onClick={addRow}>
+                        <Plus /> Add row
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+
+                {entries.length === 0 ? (
+                  <div className="px-6 py-12 text-center text-sm text-muted-foreground">
+                    No rows match “{term}”.{" "}
+                    <button
+                      type="button"
+                      onClick={() => setTerm("")}
+                      className="text-primary underline-offset-2 hover:underline"
+                    >
+                      Clear the filter
+                    </button>
+                  </div>
+                ) : (
+                  <RuleSheet
+                    columns={edits.columns[current.id]}
+                    entries={paged.items}
+                    pinned={current.pinned}
+                    nameOf={nameOf}
+                    isEditing={(r) => edits.editing.has(edits.ruleKey(current.id, r))}
+                    isChanged={(r) => edits.changed.has(edits.ruleKey(current.id, r))}
+                    onEdit={(r) => edits.openEdit(current.id, r)}
+                    onDone={(r) => edits.commitEdit(current.id, r)}
+                    onCancel={(r) => edits.cancelEdit(current.id, r)}
+                    onDuplicate={duplicateRow}
+                    onDelete={(r) => {
+                      setDeleteReason("");
+                      setDeleting(r);
+                    }}
+                    addedColumn={(name) => {
+                      const added = edits.addedColumn(current.id, name);
+                      return added && {
+                        typeLabel: added.type ? TYPE_LABELS[added.type] : undefined,
+                      };
+                    }}
+                    onDeleteColumn={deleteColumn}
+                    onCellChange={(r, c, v) => edits.setCell(current.id, r, c, v)}
+                  />
+                )}
+
+                {current.id === "rates" && RATE_NOTES.length > 0 && (
+                  <div className="px-6 py-4">
+                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                      Notes from the sheet
+                    </p>
+                    <ul className="mt-1.5 space-y-0.5 text-[13px] text-muted-foreground">
+                      {RATE_NOTES.map((note) => (
+                        <li key={note}>{note}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-center gap-3 border-t border-border p-4">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={paged.page <= 1}
+                    onClick={() =>
+                      setPages((p) => ({ ...p, [current.id]: Math.max(1, paged.page - 1) }))
+                    }
+                  >
+                    Previous
+                  </Button>
+                  <span className="text-sm text-muted-foreground" data-numeric>
+                    Page {paged.page} of {paged.pages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={paged.page >= paged.pages}
+                    onClick={() =>
+                      setPages((p) => ({
+                        ...p,
+                        [current.id]: Math.min(paged.pages, paged.page + 1),
+                      }))
+                    }
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+
+        {/* Footer */}
+        <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
+          <div className="mx-auto flex w-full max-w-[1500px] items-center justify-between gap-4 px-4 py-3 sm:px-8">
+            <Button variant="ghost" asChild>
+              <Link href={`/countries/${country.code}/rules`}>
+                <ChevronLeft /> Back
+              </Link>
+            </Button>
+            <div className="flex items-center gap-3">
+              {unsaved > 0 && (
+                <span className="hidden text-sm text-muted-foreground sm:inline" data-numeric>
+                  {unsaved === 1 ? "1 row with unsaved changes" : `${unsaved} rows with unsaved changes`}
+                </span>
+              )}
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button variant="ghost">
+                    <Undo2 /> Discard
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <div className="flex items-center gap-2.5">
+                      <Fin state="needs-input" size={30} decorative className="shrink-0 text-primary" />
+                      <AlertDialogTitle>Discard changes on this step?</AlertDialogTitle>
+                    </div>
+                    <AlertDialogDescription>
+                      Your rate, sales and purchase edits on this screen return to the generated
+                      state. This cannot be undone.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Keep working</AlertDialogCancel>
+                    <AlertDialogAction
+                      onClick={() =>
+                        toast("Changes discarded", {
+                          description: "The sheets are back to the generated state.",
+                          icon: finDone,
+                        })
+                      }
+                    >
+                      Discard changes
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+              <Button variant="outline" onClick={saveChanges} disabled={unsaved === 0}>
+                Save changes
+              </Button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span tabIndex={0}>
+                    <Button disabled>
+                      Continue <ArrowRight />
+                    </Button>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>Query Builder is the next step</TooltipContent>
+              </Tooltip>
+            </div>
+          </div>
+        </footer>
+      </SidebarInset>
+
+      {/* Deleting keeps its why — the reason is kept with the record. */}
+      <AlertDialog
+        open={deleting !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleting(null);
+            setDeleteReason("");
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Delete {deleting === null ? "" : rowLabel(deleting)}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              It leaves the sheet when you save. Say why — the reason is kept with the record.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <Textarea
+            value={deleteReason}
+            onChange={(e) => setDeleteReason(e.target.value)}
+            placeholder="e.g. this transaction type does not apply to the return"
+            rows={3}
+            aria-label="Reason for deleting"
+          />
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction disabled={!deleteReason.trim()} onClick={confirmDelete}>
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Adding a column to a sales or purchase sheet. */}
+      <Dialog
+        open={addingColumn}
+        onOpenChange={(open) => {
+          setAddingColumn(open);
+          if (!open) {
+            setColName("");
+            setColValue("");
+            setColType("text");
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add a column to the {current.label} sheet</DialogTitle>
+            <DialogDescription>
+              It lands as column {columnLetter(edits.columns[current.id].length)}, with the value
+              you give in every row. Adding a column alerts the developer: Comply&rsquo;s database
+              needs the column too before rules can use it.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-4 py-1">
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-foreground">Column name</span>
+              <Input
+                value={colName}
+                onChange={(e) => setColName(e.target.value)}
+                placeholder="e.g. Reporting note"
+                autoFocus
+              />
+            </label>
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-foreground">Type</span>
+              <NativeSelect
+                value={colType}
+                onChange={(e) => setColType(e.target.value as ColumnType)}
+              >
+                {(Object.keys(TYPE_LABELS) as ColumnType[]).map((t) => (
+                  <NativeSelectOption key={t} value={t}>
+                    {TYPE_LABELS[t]}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </label>
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-foreground">
+                Value for every row <span className="text-muted-foreground">(optional)</span>
+              </span>
+              <Input
+                value={colValue}
+                onChange={(e) => setColValue(e.target.value)}
+                placeholder="Left blank if empty"
+              />
+            </label>
+          </div>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="ghost">Cancel</Button>
+            </DialogClose>
+            <Button onClick={addColumn} disabled={!colName.trim()}>
+              Add column
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </SidebarProvider>
+  );
+}
+
+function TabTrigger({ value, label, n }: { value: string; label: string; n: number }) {
+  return (
+    <TabsTrigger value={value} className="gap-1.5">
+      {label}
+      <Badge
+        variant="secondary"
+        className="h-4 min-w-4 justify-center rounded-full px-1 text-[10px] leading-none"
+        data-numeric
+      >
+        {n}
+      </Badge>
+    </TabsTrigger>
+  );
+}
