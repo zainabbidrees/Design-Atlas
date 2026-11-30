@@ -42,8 +42,10 @@ import { Toaster } from "@/components/ui/sonner";
 import { toast } from "sonner";
 import { AppSidebar } from "@/components/app-sidebar";
 import { OnboardStepper } from "@/components/onboard-stepper";
+import { useReviewMode, useSkipIntro, ReadOnlyFieldset, ViewOnlyBanner } from "@/components/read-only";
 import { Fin } from "@/components/brand/fin";
 import { AgentWorking, type WorkPhase } from "@/components/agent-working";
+import { matchesConfidence, tallyConfidence, type Scored, type Confidence } from "@/components/confidence";
 import { RuleSheet, columnLetter } from "./rule-sheet";
 import { useRuleEdits, type SheetId, type ColumnType } from "./use-rule-edits";
 import { RATE_NOTES } from "./tax-rules-data";
@@ -109,6 +111,33 @@ function matches(term: string, row: string[]) {
   return !q || row.some((c) => c.toLowerCase().includes(q));
 }
 
+/* How sure Fin is of a generated rule, read from the rule's own cells — never an
+   invented number. A rate reads high once it carries a value; a sales or purchase
+   rule reads high once it routes to a return box, medium when Fin left an open
+   question in the comments, and low when nothing routes it to a box yet. */
+function ruleConfidence(sheet: SheetId, columns: readonly string[], row: string[]): Scored {
+  const val = (name: string) => row[columns.indexOf(name)] ?? "";
+  if (sheet === "rates") {
+    return val("Hungary").trim()
+      ? { level: "high", reason: "the rate value comes straight from the source rate sheet." }
+      : { level: "medium", reason: "the source sheet carries no value for this rate yet — set it before publishing." };
+  }
+  // A sales or purchase rule's job is to route a transaction to its return box(es).
+  const boxes = columns
+    .filter((c) => /return box/i.test(c))
+    .map(val)
+    .filter((v) => v.trim() !== "");
+  if (boxes.length === 0)
+    return { level: "low", reason: "I couldn't route this rule to a return box — it needs one before it can run." };
+  const comments = columns
+    .filter((c) => /^comment/i.test(c))
+    .map(val)
+    .join(" ");
+  if (comments.includes("?"))
+    return { level: "medium", reason: "I routed this rule but left an open question in the comments — worth a read." };
+  return { level: "high", reason: `routed to return box ${boxes.join(", ")}.` };
+}
+
 function paginate<T>(items: T[], page: number, size = 10) {
   const pages = Math.max(1, Math.ceil(items.length / size));
   const p = Math.min(Math.max(1, page), pages);
@@ -122,7 +151,8 @@ function paginate<T>(items: T[], page: number, size = 10) {
  * sales, purchases — each a workbook sheet you can correct row by row.
  */
 export function BuildView({ country }: { country: Country }) {
-  const [loading, setLoading] = React.useState(true);
+  const review = useReviewMode();
+  const [loading, setLoading] = React.useState(!useSkipIntro());
   const [tab, setTab] = React.useState<SheetId>("rates");
   const current = SHEETS.find((s) => s.id === tab) ?? SHEETS[0];
 
@@ -140,15 +170,30 @@ export function BuildView({ country }: { country: Country }) {
     sales: 1,
     purchases: 1,
   });
+  /* Each sheet also keeps its own confidence-column filter (empty = all). */
+  const [confBySheet, setConfBySheet] = React.useState<Record<SheetId, Set<Confidence>>>({
+    rates: new Set(),
+    sales: new Set(),
+    purchases: new Set(),
+  });
+  const confLevels = confBySheet[current.id];
   const term = terms[current.id];
+  const scoreOf = (row: string[]) => ruleConfidence(current.id, edits.columns[current.id], row);
+  const confCounts = tallyConfidence(edits.rows[current.id].map(scoreOf));
   const entries = edits.rows[current.id]
     .map((row, index) => ({ row, index }))
-    .filter(({ row }) => matches(term, row));
+    .filter(({ row }) => matches(term, row))
+    .filter(({ row }) => matchesConfidence(scoreOf(row), confLevels));
   const paged = paginate(entries, pages[current.id]);
   const unsaved = edits.changed.size;
 
   const setTerm = (value: string) => {
     setTerms((t) => ({ ...t, [current.id]: value }));
+    setPages((p) => ({ ...p, [current.id]: 1 }));
+  };
+
+  const setConfLevels = (next: Set<Confidence>) => {
+    setConfBySheet((c) => ({ ...c, [current.id]: next }));
     setPages((p) => ({ ...p, [current.id]: 1 }));
   };
 
@@ -260,7 +305,7 @@ export function BuildView({ country }: { country: Country }) {
               <ChevronLeft className="size-3.5" /> Countries
             </Link>
             <h1 className="text-2xl">Onboard {country.name}</h1>
-            <OnboardStepper current={4} />
+            <OnboardStepper current={4} code={country.code} review={review} />
           </div>
         </header>
 
@@ -277,6 +322,8 @@ export function BuildView({ country }: { country: Country }) {
             </div>
           ) : (
             <div className="flex flex-col gap-6">
+              {review && <ViewOnlyBanner code={country.code} />}
+              <ReadOnlyFieldset active={review} className="flex flex-col gap-6">
               <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-2">
                 <div className="min-w-0">
                   <h2 className="text-2xl font-semibold text-primary">Tax Rules Generation</h2>
@@ -334,13 +381,18 @@ export function BuildView({ country }: { country: Country }) {
 
                 {entries.length === 0 ? (
                   <div className="px-6 py-12 text-center text-sm text-muted-foreground">
-                    No rows match “{term}”.{" "}
+                    {term
+                      ? `No rows match “${term}”. `
+                      : "No rows at this confidence level. "}
                     <button
                       type="button"
-                      onClick={() => setTerm("")}
+                      onClick={() => {
+                        setTerm("");
+                        setConfLevels(new Set());
+                      }}
                       className="text-primary underline-offset-2 hover:underline"
                     >
-                      Clear the filter
+                      Clear filters
                     </button>
                   </div>
                 ) : (
@@ -349,6 +401,8 @@ export function BuildView({ country }: { country: Country }) {
                     entries={paged.items}
                     pinned={current.pinned}
                     nameOf={nameOf}
+                    confidenceOf={scoreOf}
+                    confidenceFilter={{ active: confLevels, onChange: setConfLevels, counts: confCounts }}
                     isEditing={(r) => edits.editing.has(edits.ruleKey(current.id, r))}
                     isChanged={(r) => edits.changed.has(edits.ruleKey(current.id, r))}
                     onEdit={(r) => edits.openEdit(current.id, r)}
@@ -412,6 +466,7 @@ export function BuildView({ country }: { country: Country }) {
                   </Button>
                 </div>
               </div>
+              </ReadOnlyFieldset>
             </div>
           )}
         </main>
@@ -424,7 +479,7 @@ export function BuildView({ country }: { country: Country }) {
                 <ChevronLeft /> Back
               </Link>
             </Button>
-            <div className="flex items-center gap-3">
+            <ReadOnlyFieldset active={review} className="flex items-center gap-3">
               {unsaved > 0 && (
                 <span className="hidden text-sm text-muted-foreground sm:inline" data-numeric>
                   {unsaved === 1 ? "1 row with unsaved changes" : `${unsaved} rows with unsaved changes`}
@@ -467,15 +522,15 @@ export function BuildView({ country }: { country: Country }) {
               </Button>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span tabIndex={0}>
-                    <Button disabled>
+                  <Button asChild>
+                    <Link href={`/countries/${country.code}/approval`}>
                       Continue <ArrowRight />
-                    </Button>
-                  </span>
+                    </Link>
+                  </Button>
                 </TooltipTrigger>
-                <TooltipContent>Query Builder is the next step</TooltipContent>
+                <TooltipContent>On to the Query Builder</TooltipContent>
               </Tooltip>
-            </div>
+            </ReadOnlyFieldset>
           </div>
         </footer>
       </SidebarInset>

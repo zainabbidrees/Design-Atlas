@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import {
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import Link from "next/link";
 import {
   SidebarInset,
@@ -48,7 +55,18 @@ import { rationaleForReturnType } from "@/lib/return-types";
 import { returnTypeNamesForCountry } from "@/lib/country-returns";
 import { ReturnTypeCombobox } from "@/components/return-type-combobox";
 import { OnboardStepper } from "@/components/onboard-stepper";
+import { ReadOnlyFieldset, ViewOnlyBanner } from "@/components/read-only";
+import { useSearchParams } from "next/navigation";
 import { Fin, type FinState } from "@/components/brand/fin";
+import {
+  ConfidenceBadge,
+  ConfidenceFilterHeader,
+  matchesConfidence,
+  tallyConfidence,
+  type Scored,
+  type Confidence,
+} from "@/components/confidence";
+import { useWizardData, loadOverlay } from "@/lib/wizard-data";
 import {
   ChevronLeft,
   ChevronRight,
@@ -151,6 +169,18 @@ function hostOf(url: string) {
   }
 }
 
+/* How sure Fin is of a return type it identified, read from what the research
+   actually resolved — never an invented number. A row Fin surfaced with a clear
+   filing rationale reads high; one taken from the return-type catalogue with no
+   specific rationale yet reads medium; a return type the expert added by hand
+   (no source) carries no score — Fin didn't identify it. */
+function identifiedConfidence(r: ReturnRow): Scored {
+  if (!r.source) return null;
+  return r.rationale.trim() !== ""
+    ? { level: "high", reason: "identified with a clear filing rationale from the research." }
+    : { level: "medium", reason: "surfaced from the return-type catalogue — I don't have its specific rationale yet." };
+}
+
 /* A settings-style row inside the result card: a label column (title + note) on
    the left, its content on the right, with a hairline separating it from the row
    above. Stacks to one column on narrow screens. */
@@ -159,9 +189,25 @@ const SETTINGS_ROW =
 
 type Phase = "pick" | "working" | "done";
 
+/* useSearchParams needs a Suspense boundary on a client page, so the body lives
+   in an inner component and the page wraps it. */
 export default function OnboardCountryPage() {
-  const [code, setCode] = useState("");
-  const [phase, setPhase] = useState<Phase>("pick");
+  return (
+    <Suspense>
+      <OnboardCountryInner />
+    </Suspense>
+  );
+}
+
+function OnboardCountryInner() {
+  // Review mode: reached from the Query Builder's stepper, which passes the
+  // country in `review` and `view` to open this step read-only.
+  const params = useSearchParams();
+  const reviewCode = params.get("review") ?? "";
+  const review = params.has("view") && reviewCode !== "";
+
+  const [code, setCode] = useState(review ? reviewCode : "");
+  const [phase, setPhase] = useState<Phase>(review ? "done" : "pick");
 
   // Results, populated when a run finishes.
   const [extraSources, setExtraSources] = useState<Source[]>([]);
@@ -169,6 +215,36 @@ export default function OnboardCountryPage() {
   const [removed, setRemoved] = useState<Set<string>>(new Set());
   const [removedSources, setRemovedSources] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [confLevels, setConfLevels] = useState<Set<Confidence>>(new Set());
+  // Supporting documents live here (lifted out of UploadMaterial) so they share
+  // the one overlay — a second useWizardData instance would clobber its writes.
+  const [materials, setMaterials] = useState<Material[]>([]);
+
+  // Cross-step overlay — what the expert adds / removes / de-selects here flows
+  // forward to every later step (sessionStorage, keyed by country; see
+  // lib/wizard-data). We seed this step's own local state from the saved overlay
+  // once per country, then mirror the curated set back to it below.
+  const { update: updateOverlay } = useWizardData(code);
+  const [localReady, setLocalReady] = useState(false);
+  const seededFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!code || seededFor.current === code) return;
+    seededFor.current = code;
+    const o = loadOverlay(code);
+    setExtra(
+      o.addedReturnTypes.map((a, i) => ({
+        id: `hand-saved-${i}`,
+        name: a.name,
+        localName: a.localName,
+        rationale: a.rationale ?? "Added by hand.",
+        source: null,
+      })),
+    );
+    setExtraSources(o.sources);
+    setRemoved(new Set(o.removedReturnTypes));
+    setMaterials(o.documents);
+    setLocalReady(true);
+  }, [code]);
 
   // Sources and Return types are collapsible — both open by default.
   const [openSources, setOpenSources] = useState(true);
@@ -194,9 +270,42 @@ export default function OnboardCountryPage() {
   const baseSources = phase === "done" ? sourcesFor(name) : [];
   const sources = [...baseSources, ...extraSources].filter((s) => !removedSources.has(s.url));
   const baseRows = phase === "done" ? returnTypesFor(code, name) : [];
-  const identified = [...baseRows, ...extra].filter((r) => !removed.has(r.id));
+  // `removed` holds return-type NAMES (the cross-step identity), so a removal here
+  // maps straight onto the overlay the later steps read.
+  const identified = [...baseRows, ...extra].filter((r) => !removed.has(r.name));
   const selectedCount = identified.filter((r) => selected[r.id]).length;
   const allSelected = identified.length > 0 && selectedCount === identified.length;
+
+  /* Confidence-column filter: the levels the user narrowed to (empty = all). */
+  const confCounts = tallyConfidence(identified.map(identifiedConfidence));
+  const visibleIdentified = identified.filter((r) =>
+    matchesConfidence(identifiedConfidence(r), confLevels),
+  );
+
+  // Mirror the curated return-type set back to the overlay so Steps 2–6 read it:
+  // the ones added by hand, the canonical ones removed, and the ones not carried
+  // forward (de-selected). Gated on `localReady` so it never overwrites a saved
+  // draft before this step has hydrated from it.
+  useEffect(() => {
+    if (!localReady || !code) return;
+    const canonical = new Set(returnTypeNamesForCountry(code));
+    updateOverlay((o) => ({
+      ...o,
+      addedReturnTypes: extra.map((r) => ({
+        name: r.name,
+        rationale: r.rationale,
+        localName: r.localName,
+      })),
+      removedReturnTypes: [...removed].filter((nm) => canonical.has(nm)),
+      deselected:
+        phase === "done"
+          ? identified.filter((r) => !selected[r.id]).map((r) => r.name)
+          : o.deselected,
+      sources: extraSources,
+      documents: materials,
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [localReady, code, extra, removed, selected, extraSources, materials, phase]);
 
   function startResearch() {
     if (!code) return;
@@ -225,13 +334,15 @@ export default function OnboardCountryPage() {
     else setSelected(Object.fromEntries(identified.map((r) => [r.id, true])));
   }
   function remove(id: string) {
+    // Record the removal by NAME, the identity the overlay and later steps use.
+    const nm = identified.find((r) => r.id === id)?.name;
     setExtra((p) => p.filter((r) => r.id !== id));
     setSelected((p) => {
       const n = { ...p };
       delete n[id];
       return n;
     });
-    setRemoved((p) => new Set(p).add(id));
+    if (nm) setRemoved((p) => new Set(p).add(nm));
     toast.success("Return type removed");
   }
   function removeSource(url: string) {
@@ -274,7 +385,10 @@ export default function OnboardCountryPage() {
             </div>
 
             {/* Stepper */}
-            <OnboardStepper current={0} />
+            <OnboardStepper current={0} code={review ? reviewCode : undefined} review={review} />
+
+            {review && <ViewOnlyBanner code={reviewCode} />}
+            <ReadOnlyFieldset active={review} className="flex flex-col gap-6">
 
             {/* Pick a jurisdiction */}
             {phase === "pick" && (
@@ -449,11 +563,18 @@ export default function OnboardCountryPage() {
                       <ul className="divide-y divide-border border-y border-border">
                         <li className="flex items-center gap-6 py-2 text-xs font-medium text-muted-foreground">
                           <span className="size-4 shrink-0" aria-hidden />
-                          <span className="w-[28rem] shrink-0">Return type</span>
-                          <span className="min-w-0 flex-1">Rationale</span>
-                          <span className="w-16 shrink-0" aria-hidden />
+                          <span className="w-60 shrink-0">Return type</span>
+                          <span className="min-w-0 flex-1 max-w-2xl">Rationale</span>
+                          <span className="w-24 shrink-0">
+                            <ConfidenceFilterHeader
+                              active={confLevels}
+                              onChange={setConfLevels}
+                              counts={confCounts}
+                            />
+                          </span>
+                          <span className="ml-auto w-16 shrink-0" aria-hidden />
                         </li>
-                        {identified.map((r) => (
+                        {visibleIdentified.map((r) => (
                           <li key={r.id} className="flex items-start gap-6 py-3.5">
                             <Checkbox
                               checked={!!selected[r.id]}
@@ -461,21 +582,45 @@ export default function OnboardCountryPage() {
                               aria-label={`Carry ${r.name} forward`}
                               className="mt-0.5 shrink-0"
                             />
-                            <div className="w-[28rem] shrink-0">
+                            <div className="w-60 shrink-0">
                               <div className="text-foreground">{r.name}</div>
                               {r.localName && (
                                 <div className="text-sm text-muted-foreground">{r.localName}</div>
                               )}
                             </div>
-                            <div className="min-w-0 flex-1 text-sm text-muted-foreground">
+                            <div className="min-w-0 flex-1 max-w-2xl text-sm text-muted-foreground">
                               {r.rationale}
                             </div>
-                            <DeleteButton name={r.name} onDelete={() => remove(r.id)} />
+                            <div className="w-24 shrink-0">
+                              {(() => {
+                                const sc = identifiedConfidence(r);
+                                return sc ? (
+                                  <ConfidenceBadge level={sc.level} reason={sc.reason} />
+                                ) : (
+                                  <span className="text-sm text-muted-foreground">—</span>
+                                );
+                              })()}
+                            </div>
+                            <div className="ml-auto shrink-0">
+                              <DeleteButton name={r.name} onDelete={() => remove(r.id)} />
+                            </div>
                           </li>
                         ))}
                         {identified.length === 0 && (
                           <li className="py-8 text-center text-sm text-muted-foreground">
                             No return types yet — use “Add return type” below.
+                          </li>
+                        )}
+                        {identified.length > 0 && visibleIdentified.length === 0 && (
+                          <li className="flex flex-col items-center gap-2 py-8 text-center text-sm text-muted-foreground">
+                            No return types at this confidence level.
+                            <button
+                              type="button"
+                              onClick={() => setConfLevels(new Set())}
+                              className="rounded-sm font-medium text-primary outline-none underline focus-visible:ring-2 focus-visible:ring-ring/50"
+                            >
+                              Clear filter
+                            </button>
                           </li>
                         )}
                       </ul>
@@ -513,7 +658,7 @@ export default function OnboardCountryPage() {
                   </section>
 
                   {/* Upload material — attach your own files, to a return type or general */}
-                  <UploadMaterial returns={identified} />
+                  <UploadMaterial returns={identified} materials={materials} setMaterials={setMaterials} />
                 </div>
 
                 {/* Continue */}
@@ -537,6 +682,7 @@ export default function OnboardCountryPage() {
                 </div>
               </div>
             )}
+            </ReadOnlyFieldset>
           </div>
         </div>
       </SidebarInset>
@@ -665,8 +811,15 @@ function formatBytes(n: number) {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function UploadMaterial({ returns }: { returns: ReturnRow[] }) {
-  const [materials, setMaterials] = useState<Material[]>([]);
+function UploadMaterial({
+  returns,
+  materials,
+  setMaterials,
+}: {
+  returns: ReturnRow[];
+  materials: Material[];
+  setMaterials: Dispatch<SetStateAction<Material[]>>;
+}) {
   const [tag, setTag] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);

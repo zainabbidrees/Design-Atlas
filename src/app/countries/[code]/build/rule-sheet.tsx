@@ -3,6 +3,13 @@
 import * as React from "react";
 import { Check, Copy, Pencil, Trash2, X } from "lucide-react";
 import { cn } from "cn";
+import {
+  ConfidenceBadge,
+  ConfidenceFilterHeader,
+  type Scored,
+  type Confidence,
+  type ConfidenceCounts,
+} from "@/components/confidence";
 
 /** The sheet's column letters, so a cell can be traced back to the workbook. */
 export function columnLetter(index: number): string {
@@ -59,8 +66,22 @@ export function RuleSheet({
   onCellChange,
   addedColumn,
   onDeleteColumn,
+  confidenceOf,
+  confidenceFilter,
 }: {
   columns: readonly string[];
+  /** How sure Fin is of a generated row, from the row's own cells — a pinned
+      leading column when given. `null` for a row Fin didn't generate (added by
+      hand), which shows no score. Omit the prop to hide the column entirely. */
+  confidenceOf?: (row: string[]) => Scored;
+  /** Turns the Confidence header into a filter (funnel → High/Medium/Low). The
+      parent owns the selection and does the row filtering; this just renders the
+      control in the header. Only used when `confidenceOf` is given. */
+  confidenceFilter?: {
+    active: Set<Confidence>;
+    onChange: (next: Set<Confidence>) => void;
+    counts: ConfidenceCounts;
+  };
   /** For a column the expert added, what it holds — shown under its name;
       undefined for the sheet's own columns. */
   addedColumn?: (name: string) => { typeLabel?: string } | undefined;
@@ -88,7 +109,8 @@ export function RuleSheet({
   const headRef = React.useRef<HTMLTableRowElement>(null);
   /* Left offsets of the leading column (the actions) and each pinned column. */
   const [left, setLeft] = React.useState<number[]>([]);
-  const leading = 1;
+  /* The actions, then the confidence column when shown, lead the pinned region. */
+  const leading = confidenceOf ? 2 : 1;
   const lastPinned = leading + pinned - 1;
 
   React.useLayoutEffect(() => {
@@ -131,6 +153,21 @@ export function RuleSheet({
             <th style={pin(0).style} className={cn(HEAD, "w-px pl-4 pr-1", pin(0).className)}>
               <span className="sr-only">Edit</span>
             </th>
+            {confidenceOf && (
+              <th style={pin(1).style} className={cn(HEAD, "w-px pl-2 pr-5", pin(1).className)}>
+                <span className="block text-[11px] leading-4 text-muted-foreground/70">Fin</span>
+                {confidenceFilter ? (
+                  <ConfidenceFilterHeader
+                    active={confidenceFilter.active}
+                    onChange={confidenceFilter.onChange}
+                    counts={confidenceFilter.counts}
+                    className="text-[12px] leading-4 text-muted-foreground"
+                  />
+                ) : (
+                  <span className="block text-[12px] leading-4 text-muted-foreground">Confidence</span>
+                )}
+              </th>
+            )}
             {columns.map((col, i) => (
               <th
                 key={col + i}
@@ -248,6 +285,21 @@ export function RuleSheet({
                     )}
                   </span>
                 </td>
+                {confidenceOf && (() => {
+                  const sc = confidenceOf(row);
+                  return (
+                    <td
+                      style={pin(1, background).style}
+                      className={cn(CELL, "w-px pl-2 pr-5", pin(1, background).className)}
+                    >
+                      {sc ? (
+                        <ConfidenceBadge level={sc.level} reason={sc.reason} />
+                      ) : (
+                        <span className="text-muted-foreground/70">—</span>
+                      )}
+                    </td>
+                  );
+                })()}
                 {columns.map((col, i) => {
                   const raw = row[i] ?? "";
                   const value = raw.replace(/\s*\n\s*/g, " ");

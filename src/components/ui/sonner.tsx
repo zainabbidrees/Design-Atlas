@@ -12,6 +12,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
       // Notifications sit top-right and read at a comfortable size (overridable
       // per-instance via props).
       position="top-right"
+      // Every toast carries a close (X) so it can be dismissed on sight rather
+      // than waiting out its timer.
+      closeButton
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
       icons={{

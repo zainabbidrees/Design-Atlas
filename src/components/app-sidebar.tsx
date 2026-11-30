@@ -32,20 +32,33 @@ import {
   LogOut,
 } from "lucide-react";
 import { Wordmark } from "@/components/brand/wordmark";
+import { EXPERT, APPROVER, useApprovals, pendingCount } from "@/lib/approvals";
 
 /* The app's single left spine — one source of truth so every screen shares the
    same chrome (light panel, purple active pill, working account menu). */
 
 export type NavKey = "countries" | "approvals" | "audit" | "settings";
 
-const NAV: { key: NavKey; icon: typeof Globe; label: string; href: string; badge?: string }[] = [
+const NAV: { key: NavKey; icon: typeof Globe; label: string; href: string }[] = [
   { key: "countries", icon: Globe, label: "Countries", href: "/countries" },
-  { key: "approvals", icon: ClipboardCheck, label: "Approvals", href: "/approvals", badge: "2" },
+  { key: "approvals", icon: ClipboardCheck, label: "Approvals", href: "/approvals" },
   { key: "audit", icon: ScrollText, label: "Audit log", href: "/audit" },
   { key: "settings", icon: Settings, label: "Settings", href: "/settings/system-activity" },
 ];
 
-export function AppSidebar({ active }: { active: NavKey }) {
+export function AppSidebar({
+  active,
+  persona = "expert",
+}: {
+  active: NavKey;
+  /* Whose seat this is. The Approvals screen is reviewed as the approver, so it
+     passes "approver"; everywhere else the expert's account shows. */
+  persona?: "expert" | "approver";
+}) {
+  // Live count of what's still waiting on an approver — drives the badge.
+  const { requests } = useApprovals();
+  const pending = pendingCount(requests);
+  const who = persona === "approver" ? APPROVER : EXPERT;
   return (
     <Sidebar collapsible="icon" className="border-r border-sidebar-border">
       <SidebarHeader>
@@ -70,9 +83,9 @@ export function AppSidebar({ active }: { active: NavKey }) {
                     <Link href={item.href}>
                       <item.icon />
                       <span className="group-data-[collapsible=icon]:hidden">{item.label}</span>
-                      {item.badge ? (
+                      {item.key === "approvals" && pending > 0 ? (
                         <span className="ml-auto inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-attention-quiet px-1 text-[10px] font-medium text-attention-foreground group-data-[collapsible=icon]:hidden">
-                          {item.badge}
+                          {pending}
                         </span>
                       ) : null}
                     </Link>
@@ -91,14 +104,14 @@ export function AppSidebar({ active }: { active: NavKey }) {
               className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
             >
               <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-sidebar-primary text-xs font-medium text-sidebar-primary-foreground">
-                MR
+                {who.initials}
               </span>
               <span className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
                 <span className="block truncate text-sm font-medium text-foreground">
-                  Marco Rossi
+                  {who.name}
                 </span>
                 <span className="block truncate text-xs text-muted-foreground">
-                  Tax expert
+                  {who.title}
                 </span>
               </span>
               <ChevronsUpDown className="size-4 text-muted-foreground group-data-[collapsible=icon]:hidden" />
@@ -107,10 +120,10 @@ export function AppSidebar({ active }: { active: NavKey }) {
           <DropdownMenuContent align="start" side="top" className="w-[13.5rem]">
             <DropdownMenuLabel>
               <span className="block text-sm font-medium text-foreground">
-                Marco Rossi
+                {who.name}
               </span>
               <span className="block text-xs font-normal text-muted-foreground">
-                marco.rossi@fintua.io
+                {who.email}
               </span>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />

@@ -15,7 +15,7 @@
    is supplied (same placeholder rule as the rest of ATLAS). */
 
 import { makeGermanyForms } from "../forms/germany-data";
-import type { FormPage, FormMeta, DeSection, FieldRow } from "../forms/forms-data";
+import type { FormPage, FormMeta, DeSection, FieldRow, FormCard, ReturnForm } from "../forms/forms-data";
 import { FIELD_MAP_BY_RETURN, BOX_COLUMNS } from "./field-map-data";
 import {
   type AnnotatedForm,
@@ -114,18 +114,26 @@ function pageToAnnotated(p: FormPage, meta: FormMeta, boxes: Set<string>): AnnPa
   };
 }
 
-/* Build the annotated form for a return type from its retrieved Germany form
-   (the Step-3 germany-data form of the same name), overlaying that return type's
-   own box list. Returns null when no form was retrieved for it. */
+/* Build the annotated form for a return type from its retrieved Germany forms
+   (the Step-3 germany-data forms of the same name), overlaying that return type's
+   own box list. A return type may hold several forms — the Annual VAT Return is
+   the main USt 2 A plus the Anlage UN and FV annexes — and all of their pages are
+   annotated in order. Returns null when no form was retrieved for it. */
 function buildFrom(returnType: string): AnnotatedForm | null {
-  const card = makeGermanyForms().find((f) => f.name === returnType)?.card;
-  if (!card) return null;
+  const ret = makeGermanyForms().find((r) => r.name === returnType);
+  const cards = (ret?.forms ?? []).map((f) => f.card).filter((c): c is FormCard => !!c);
+  if (cards.length === 0) return null;
   const boxes = boxSet(returnType);
+  const main = cards[0];
   return {
     returnType,
-    docTitle: `${card.title} — ${card.edition}`,
-    authority: card.publisher,
-    pages: card.pages.map((p) => pageToAnnotated(p, card.meta, boxes)),
+    docTitle: `${main.title} — ${main.edition}`,
+    authority: main.publisher,
+    // Pages across every form in the return, renumbered in sequence so each page
+    // has a unique running number (each page's `code` still names its own form).
+    pages: cards
+      .flatMap((card) => card.pages.map((p) => pageToAnnotated(p, card.meta, boxes)))
+      .map((pg, i) => ({ ...pg, n: i + 1 })),
   };
 }
 
@@ -149,9 +157,10 @@ export type FormSource = { code: string; title: string; url: string; authority: 
 
 export const FORM_SOURCE: Record<string, FormSource> = Object.fromEntries(
   makeGermanyForms()
-    .filter((f) => f.card)
-    .map((f) => [
-      f.name,
-      { code: f.card!.code, title: f.card!.title, url: f.card!.sourceUrl, authority: f.card!.publisher },
+    .map((r: ReturnForm) => ({ name: r.name, card: r.forms.find((f) => f.card)?.card }))
+    .filter((x): x is { name: string; card: FormCard } => !!x.card)
+    .map(({ name, card }) => [
+      name,
+      { code: card.code, title: card.title, url: card.sourceUrl, authority: card.publisher },
     ]),
 );

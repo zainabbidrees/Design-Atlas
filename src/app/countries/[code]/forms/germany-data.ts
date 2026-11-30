@@ -831,6 +831,46 @@ const USTE_PAGES: FormPage[] = [
   },
 ];
 
+/* ── Form families that split into several documents ──────────────────────────
+   Some return types are not one PDF. The Annual VAT Return is the main USt 2 A
+   plus the Anlage UN (businesses based abroad) and Anlage FV (fiscal
+   representatives) annexes; the VIES Return is the Hauptvordruck plus the
+   Einlagebogen line list. Each annex is its own published document with its own
+   pages, so it becomes its own form with page numbers starting at 1. */
+
+const renumber = (pages: FormPage[]): FormPage[] => pages.map((p, i) => ({ ...p, n: i + 1 }));
+
+const UN_META: FormMeta = {
+  authority: "Bundesministerium der Finanzen",
+  formNo: "Anlage UN",
+  docTitle: "Anlage UN 2026",
+  coverPublisher: "Bundesministerium der Finanzen · Verfahren ELSTER",
+  footerEdition: "2026 · Anlage UN",
+};
+
+const FV_META: FormMeta = {
+  authority: "Bundesministerium der Finanzen",
+  formNo: "Anlage FV",
+  docTitle: "Anlage FV 2026",
+  coverPublisher: "Bundesministerium der Finanzen · Verfahren ELSTER",
+  footerEdition: "2026 · Anlage FV",
+};
+
+const EINLAGE_META: FormMeta = {
+  authority: "Bundeszentralamt für Steuern",
+  formNo: "ZM Einlage",
+  docTitle: "Einlagebogen zur Zusammenfassenden Meldung",
+  coverPublisher: "Bundeszentralamt für Steuern — Dienstsitz Saarlouis",
+  footerEdition: "§ 18a UStG",
+};
+
+const USTE_MAIN_PAGES = renumber(USTE_PAGES.slice(0, 6)); // A–K, the main return
+const UN_PAGES = renumber([USTE_PAGES[6]]); // Anlage UN
+const FV_PAGES = renumber([USTE_PAGES[7]]); // Anlage FV
+
+const ZM_MAIN_PAGES = renumber([ZM_PAGES[0]]); // Hauptvordruck
+const EINLAGE_PAGES = renumber([ZM_PAGES[1]]); // Einlagebogen
+
 /* ── The Germany return set ───────────────────────────────────────────────────*/
 
 export function makeGermanyForms(): ReturnForm[] {
@@ -838,79 +878,151 @@ export function makeGermanyForms(): ReturnForm[] {
     {
       id: "ustva",
       name: "VAT Return",
-      status: "ready",
-      included: true,
-      card: {
-        code: "USt 1 A",
-        title: "Umsatzsteuer-Voranmeldung",
-        edition: "Vordruckmuster 2026",
-        publisher: "Bundesministerium der Finanzen",
-        sourceUrl: "https://www.bundesfinanzministerium.de/",
-        meta: USTVA_META,
-        pages: USTVA_PAGES,
-      },
+      forms: [
+        {
+          id: "form",
+          status: "ready",
+          included: true,
+          card: {
+            code: "USt 1 A",
+            title: "Umsatzsteuer-Voranmeldung",
+            edition: "Vordruckmuster 2026",
+            publisher: "Bundesministerium der Finanzen",
+            sourceUrl: "https://www.bundesfinanzministerium.de/",
+            meta: USTVA_META,
+            pages: USTVA_PAGES,
+          },
+        },
+      ],
     },
     {
       id: "uste",
       name: "Annual VAT Return",
-      status: "ready",
-      included: true,
-      card: {
-        code: "USt 2 A",
-        title: "Umsatzsteuererklärung",
-        edition: "Vordruckmuster 2026",
-        publisher: "Bundesministerium der Finanzen",
-        sourceUrl: "https://www.bundesfinanzministerium.de/",
-        meta: USTE_META,
-        pages: USTE_PAGES,
-      },
+      forms: [
+        {
+          id: "main",
+          role: "Main form",
+          status: "ready",
+          included: true,
+          card: {
+            code: "USt 2 A",
+            title: "Umsatzsteuererklärung",
+            edition: "Vordruckmuster 2026",
+            publisher: "Bundesministerium der Finanzen",
+            sourceUrl: "https://www.bundesfinanzministerium.de/",
+            meta: USTE_META,
+            pages: USTE_MAIN_PAGES,
+          },
+        },
+        {
+          id: "un",
+          role: "Annex · businesses based abroad",
+          status: "ready",
+          included: true,
+          card: {
+            code: "Anlage UN",
+            title: "Anlage UN — im Ausland ansässige Unternehmer",
+            edition: "Vordruckmuster 2026",
+            publisher: "Bundesministerium der Finanzen",
+            sourceUrl: "https://www.bundesfinanzministerium.de/",
+            meta: UN_META,
+            pages: UN_PAGES,
+          },
+        },
+        {
+          id: "fv",
+          role: "Annex · fiscal representatives",
+          status: "ready",
+          included: true,
+          card: {
+            code: "Anlage FV",
+            title: "Anlage FV — Fiskalvertreter",
+            edition: "Vordruckmuster 2026",
+            publisher: "Bundesministerium der Finanzen",
+            sourceUrl: "https://www.bundesfinanzministerium.de/",
+            meta: FV_META,
+            pages: FV_PAGES,
+          },
+        },
+      ],
     },
     {
       id: "zm",
       name: "VIES Return",
-      status: "ready",
-      included: true,
-      card: {
-        code: "ZM",
-        title: "Zusammenfassende Meldung",
-        edition: "§ 18a UStG",
-        publisher: "Bundeszentralamt für Steuern",
-        sourceUrl: "https://www.bzst.de/",
-        meta: ZM_META,
-        pages: ZM_PAGES,
-      },
+      forms: [
+        {
+          id: "main",
+          role: "Main form",
+          status: "ready",
+          included: true,
+          card: {
+            code: "ZM",
+            title: "Zusammenfassende Meldung",
+            edition: "§ 18a UStG",
+            publisher: "Bundeszentralamt für Steuern",
+            sourceUrl: "https://www.bzst.de/",
+            meta: ZM_META,
+            pages: ZM_MAIN_PAGES,
+          },
+        },
+        {
+          id: "einlage",
+          role: "Supplement · customer line list",
+          status: "ready",
+          included: true,
+          card: {
+            code: "ZM · Einlagebogen",
+            title: "Einlagebogen zur ZM",
+            edition: "§ 18a UStG",
+            publisher: "Bundeszentralamt für Steuern",
+            sourceUrl: "https://www.bzst.de/",
+            meta: EINLAGE_META,
+            pages: EINLAGE_PAGES,
+          },
+        },
+      ],
     },
     {
       // Authentic return-type name (matches src/lib/country-returns.ts and the
       // Fixed Fields enum) — Intrastat is two return types, not one.
       id: "intrastat-dispatches",
       name: "Intrastat Dispatches",
-      status: "ready",
-      included: true,
-      card: {
-        code: "INSTAT/XML",
-        title: "Intrahandelsstatistik — Versendungen (Dispatches, flowCode D)",
-        edition: "Schema 6.3.1",
-        publisher: "Statistisches Bundesamt (Destatis)",
-        sourceUrl: "https://www.destatis.de/",
-        meta: INSTAT_META,
-        pages: INSTAT_PAGES.map((p) => ({ ...p })),
-      },
+      forms: [
+        {
+          id: "form",
+          status: "ready",
+          included: true,
+          card: {
+            code: "INSTAT/XML",
+            title: "Intrahandelsstatistik — Versendungen (Dispatches, flowCode D)",
+            edition: "Schema 6.3.1",
+            publisher: "Statistisches Bundesamt (Destatis)",
+            sourceUrl: "https://www.destatis.de/",
+            meta: INSTAT_META,
+            pages: INSTAT_PAGES.map((p) => ({ ...p })),
+          },
+        },
+      ],
     },
     {
       id: "intrastat-arrivals",
       name: "Intrastat Arrivals",
-      status: "ready",
-      included: true,
-      card: {
-        code: "INSTAT/XML",
-        title: "Intrahandelsstatistik — Eingänge (Arrivals, flowCode A)",
-        edition: "Schema 6.3.1",
-        publisher: "Statistisches Bundesamt (Destatis)",
-        sourceUrl: "https://www.destatis.de/",
-        meta: INSTAT_META,
-        pages: INSTAT_PAGES.map((p) => ({ ...p })),
-      },
+      forms: [
+        {
+          id: "form",
+          status: "ready",
+          included: true,
+          card: {
+            code: "INSTAT/XML",
+            title: "Intrahandelsstatistik — Eingänge (Arrivals, flowCode A)",
+            edition: "Schema 6.3.1",
+            publisher: "Statistisches Bundesamt (Destatis)",
+            sourceUrl: "https://www.destatis.de/",
+            meta: INSTAT_META,
+            pages: INSTAT_PAGES.map((p) => ({ ...p })),
+          },
+        },
+      ],
     },
   ];
 }

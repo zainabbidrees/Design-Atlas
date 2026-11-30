@@ -90,17 +90,28 @@ export type Edition = FormCard & {
   description: string;
 };
 
-export type ReturnForm = {
-  id: string;
-  name: string;
+/* One retrieved form within a return type — its own published document (a PDF, or
+   the Intrastat XSD), with its own lifecycle: pick the pages that carry into the
+   specs, choose between editions, or resolve a form that couldn't be found. A
+   return type carries one or more of these — e.g. the Annual VAT Return is the
+   main USt 2 A plus the Anlage UN and Anlage FV annexes, each its own form. */
+export type RetrievedForm = {
+  id: string; // unique within its return type
+  role?: string; // its part in the return — "Main form", "Annex · …" — shown only when the return has more than one
   status: "ready" | "editions" | "not-found";
-  included?: boolean; // ready
-  card?: FormCard; // ready (or chosen edition)
-  editions?: Edition[]; // editions
+  included?: boolean; // carried into the specs (default true)
+  card?: FormCard; // ready (a form with pages), or the chosen edition
+  editions?: Edition[]; // more than one edition to choose from
   chosenEditionId?: string;
   editionReason?: string;
   notFound?: { message: string };
-  noFormReason?: string; // skipped: carried forward with no form, and why
+  noFormReason?: string; // skipped: carried with no form, and why
+};
+
+export type ReturnForm = {
+  id: string;
+  name: string; // the return type
+  forms: RetrievedForm[]; // one or more retrieved forms
 };
 
 export type Country = { code: string; name: string };
@@ -510,47 +521,95 @@ export function makeInitialForms(): ReturnForm[] {
     {
       id: "vat",
       name: "VAT Return",
-      status: "ready",
-      included: true,
-      card: {
-        code: "Form 625",
-        title: "Déclaration périodique à la TVA",
-        edition: "Edition January 2026",
-        publisher: "Belgian Federal Public Service Finance",
-        sourceUrl: "https://finances.belgium.be/fr/entreprises/tva/declaration/declaration-periodique",
-        meta: VAT_META,
-        pages: VAT_PAGES,
-      },
+      forms: [
+        {
+          id: "form",
+          status: "ready",
+          included: true,
+          card: {
+            code: "Form 625",
+            title: "Déclaration périodique à la TVA",
+            edition: "Edition January 2026",
+            publisher: "Belgian Federal Public Service Finance",
+            sourceUrl:
+              "https://finances.belgium.be/fr/entreprises/tva/declaration/declaration-periodique",
+            meta: VAT_META,
+            pages: VAT_PAGES,
+          },
+        },
+      ],
     },
     {
       id: "esl",
       name: "VIES Return",
-      status: "editions",
-      editions: [ESL_JAN, ESL_MAR],
+      forms: [{ id: "form", status: "editions", editions: [ESL_JAN, ESL_MAR] }],
     },
     {
       id: "acl",
       name: "Annual Client Listing",
-      status: "ready",
-      included: true,
-      card: {
-        code: "Form 725",
-        title: "Listing annuel des clients assujettis",
-        edition: "Edition January 2026",
-        publisher: "Belgian Federal Public Service Finance",
-        sourceUrl: "https://finances.belgium.be/fr/entreprises/tva/declaration/listing-annuel-clients",
-        meta: ANNUAL_META,
-        pages: ANNUAL_PAGES,
-      },
+      forms: [
+        {
+          id: "form",
+          status: "ready",
+          included: true,
+          card: {
+            code: "Form 725",
+            title: "Listing annuel des clients assujettis",
+            edition: "Edition January 2026",
+            publisher: "Belgian Federal Public Service Finance",
+            sourceUrl:
+              "https://finances.belgium.be/fr/entreprises/tva/declaration/listing-annuel-clients",
+            meta: ANNUAL_META,
+            pages: ANNUAL_PAGES,
+          },
+        },
+      ],
+    },
+    {
+      id: "regional",
+      name: "Regional VAT Sales Listing",
+      // The many-pages case: one form with 16 pages. The page grid shows six at a
+      // time and the forward/backward arrows step through the rest. Demo scaffold:
+      // each page reuses the listing facsimile, labelled per region.
+      forms: [
+        {
+          id: "form",
+          status: "ready",
+          included: true,
+          card: {
+            code: "Form 629",
+            title: "Relevé régional des ventes",
+            edition: "Edition January 2026",
+            publisher: "Belgian Federal Public Service Finance",
+            sourceUrl:
+              "https://finances.belgium.be/fr/entreprises/tva/declaration/releve-regional",
+            meta: ANNUAL_META,
+            pages: Array.from({ length: 16 }, (_, i): FormPage => {
+              const n = i + 1;
+              return {
+                ...ANNUAL_PAGES[0],
+                n,
+                selected: true,
+                label: `Region ${String(n).padStart(2, "0")} · ventes`,
+              };
+            }),
+          },
+        },
+      ],
     },
     {
       id: "saft",
       name: "SAF-T",
-      status: "not-found",
-      notFound: {
-        message:
-          "No official SAF-T form or schema is published for Belgium. The one source that mentions it describes the requirement as anticipated, with no implementing decree.",
-      },
+      forms: [
+        {
+          id: "form",
+          status: "not-found",
+          notFound: {
+            message:
+              "No official SAF-T form or schema is published for Belgium. The one source that mentions it describes the requirement as anticipated, with no implementing decree.",
+          },
+        },
+      ],
     },
   ];
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   Drawer,
   DrawerContent,
@@ -17,6 +17,7 @@ import {
 import { AppSidebar } from "@/components/app-sidebar";
 import { countryName } from "@/lib/countries";
 import { OnboardStepper } from "@/components/onboard-stepper";
+import { useReviewMode, useSkipIntro, ReadOnlyFieldset, ViewOnlyBanner } from "@/components/read-only";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -66,6 +67,20 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { AgentWorking, type WorkPhase } from "@/components/agent-working";
+import {
+  ConfidenceBadge,
+  ConfidenceFilterHeader,
+  matchesConfidence,
+  tallyConfidence,
+  type Scored,
+  type Confidence,
+} from "@/components/confidence";
+import {
+  useWizardData,
+  carriedForward,
+  EMPTY_OVERLAY,
+  type WizardOverlay,
+} from "@/lib/wizard-data";
 import { Fin } from "@/components/brand/fin";
 import { FinStatus } from "@/components/brand/fin-status";
 import { Toaster } from "@/components/ui/sonner";
@@ -81,7 +96,6 @@ import {
   Pencil,
   ArrowUpRight,
   MoreHorizontal,
-  Undo2,
   Search,
   X,
   ArrowRight,
@@ -294,26 +308,87 @@ const EVIDENCE: Record<string, Evidence[]> = {
   "SAF-T": SAFT_EVIDENCE,
 };
 
+/* How sure Fin is of a researched return type, read from signals already on the
+   row — never an invented number. A row Fin flagged, or one resting only on
+   secondary commentary, reads low; a row cross-checked against an official source
+   with its schedule and deadline resolved reads high; a half-filled one sits in
+   between. A row the expert added by hand shows no score — Fin didn't fill it. */
+function rowConfidence(r: Row): Scored {
+  if (r.sources.some((s) => s.label === "Added by hand")) return null;
+  if (r.concern)
+    return { level: "low", reason: "I flagged this one for your review — see my note on the row." };
+  const ev = EVIDENCE[r.ret] ?? [];
+  if (ev.length > 0 && ev.every((e) => e.source.kind === "note"))
+    return {
+      level: "low",
+      reason: "this rests on secondary commentary, not an official source — I'd treat it as unconfirmed.",
+    };
+  const hasFreq = !!r.freq && r.freq !== "Not set";
+  const hasDeadline = r.deadline !== null;
+  const authoritative = ev.some((e) => e.source.kind !== "note");
+  if (hasFreq && hasDeadline)
+    return {
+      level: "high",
+      reason: authoritative
+        ? "cross-checked against an official source, with its schedule and deadline both set."
+        : "schedule and deadline both resolved from the return data.",
+    };
+  if (hasFreq || hasDeadline)
+    return { level: "medium", reason: "I filled part of this — the rest of its schedule still needs setting." };
+  return { level: "medium", reason: "I have the return type, but not its schedule yet — set the frequency and deadline." };
+}
+
 const rowSlug = (s: string) =>
   s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 
 /* Build the table rows from a country's real return schedules (country-returns.ts).
    Only return type / frequency / deadline / is_default come from the data today;
    the rest (sources, notes, offsets, next-due) await the per-country dataset. */
-const makeRows = (code: string): Row[] =>
-  returnsForCountry(code).map((r, i) => ({
-    id: `${rowSlug(r.ret)}-${rowSlug(r.freq)}-${i}`,
-    ret: r.ret,
-    freq: r.freq,
-    isDefault: r.isDefault,
-    deadline: r.deadline,
-    deadlineNote: deadlineReading(r.deadline) || undefined,
-    nwd: null,
-    sources: [],
-    offsetStages: { ...r.offsets },
-    status: "cross-checked",
-    selected: true,
-  }));
+const makeRows = (code: string, overlay: WizardOverlay): Row[] => {
+  // Only the return types carried forward from Step 1 (its selection, plus what
+  // was added and minus what was removed) — so this table matches the wizard's
+  // working set, not the raw researched list.
+  const carried = carriedForward(code, overlay);
+  const carriedSet = new Set(carried);
+  const canonical = returnsForCountry(code);
+  const canonicalNames = new Set(canonical.map((r) => r.ret));
+
+  const rows: Row[] = canonical
+    .filter((r) => carriedSet.has(r.ret))
+    .map((r, i) => ({
+      id: `${rowSlug(r.ret)}-${rowSlug(r.freq)}-${i}`,
+      ret: r.ret,
+      freq: r.freq,
+      isDefault: r.isDefault,
+      deadline: r.deadline,
+      deadlineNote: deadlineReading(r.deadline) || undefined,
+      nwd: null,
+      sources: [],
+      offsetStages: { ...r.offsets },
+      status: "cross-checked",
+      selected: true,
+    }));
+
+  // A return type added by hand on an earlier step has no researched schedule yet,
+  // so it lands as one "Not set" row for the expert to complete — the same shape
+  // Step 2's own "Add return type" produces.
+  for (const nm of carried) {
+    if (canonicalNames.has(nm)) continue;
+    rows.push({
+      id: `${rowSlug(nm)}-added`,
+      ret: nm,
+      freq: "Not set",
+      isDefault: 0,
+      deadline: null,
+      nwd: null,
+      sources: [{ label: "Added by hand", kind: "note" }],
+      offsetStages: { ...ZERO_OFFSET },
+      status: "requires-review",
+      selected: true,
+    });
+  }
+  return rows;
+};
 
 const returnTypeCount = (code: string) =>
   new Set(returnsForCountry(code).map((r) => r.ret)).size;
@@ -357,17 +432,34 @@ export function ReturnTypesView({ code }: { code: string }) {
     name: countryName(code),
   };
 
-  const [rows, setRows] = useState<Row[]>(() => makeRows(code));
-  const [filter, setFilter] = useState<FilterKey>("all");
+  // Cross-step overlay — this table is seeded from the return types carried
+  // forward from Step 1, and its own adds/removes flow on to Steps 3–6.
+  const { overlay, hydrated, update: updateOverlay } = useWizardData(code);
+  const [rows, setRows] = useState<Row[]>(() => makeRows(code, EMPTY_OVERLAY));
   const [query, setQuery] = useState("");
   const [offsetId, setOffsetId] = useState<string | null>(null);
   const [edit, setEdit] = useState<{ id: string; field: EditField } | null>(null);
   const [openRow, setOpenRow] = useState<Row | null>(null);
 
+  // Re-seed the table from the saved overlay once it has hydrated (before any
+  // edits here), so return types added on Step 1 appear and the ones not carried
+  // forward are absent. `country-returns` has no per-country split yet, so the
+  // overlay is the only thing that varies the set today.
+  const seeded = useRef(false);
+  useEffect(() => {
+    if (!hydrated || seeded.current) return;
+    seeded.current = true;
+    setRows(makeRows(code, overlay));
+  }, [hydrated, overlay, code]);
+
   // The agent researches as the step opens — the shared AgentWorking view (same
   // as Step 1) drives itself and calls onDone, then "done" holds the result a
   // beat, then the table reveals: search → working → done → result.
-  const [phase, setPhase] = useState<"loading" | "done" | "ready">("loading");
+  const review = useReviewMode();
+  const skipIntro = useSkipIntro();
+  const [phase, setPhase] = useState<"loading" | "done" | "ready">(
+    skipIntro ? "ready" : "loading",
+  );
 
   // "Done" beat — Fin surfaces with what it brought back, then reveals the table.
   useEffect(() => {
@@ -391,21 +483,21 @@ export function ReturnTypesView({ code }: { code: string }) {
   const clearedCount = counts.confirmed;
   const allCleared = counts["to-confirm"] === 0 && rows.length > 0;
 
+  /* The confidence levels the user has narrowed to (empty = show all). */
+  const [confLevels, setConfLevels] = useState<Set<Confidence>>(new Set());
+  const confCounts = useMemo(() => tallyConfidence(rows.map(rowConfidence)), [rows]);
+
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return rows.filter((r) => {
-      const mf =
-        filter === "all" ||
-        (filter === "to-confirm" && r.status !== "confirmed") ||
-        (filter === "confirmed" && r.status === "confirmed");
-      const mq =
-        q === "" ||
-        r.ret.toLowerCase().includes(q) ||
-        (r.local ?? "").toLowerCase().includes(q) ||
-        r.freq.toLowerCase().includes(q);
-      return mf && mq;
-    });
-  }, [rows, filter, query]);
+    return rows.filter(
+      (r) =>
+        (q === "" ||
+          r.ret.toLowerCase().includes(q) ||
+          (r.local ?? "").toLowerCase().includes(q) ||
+          r.freq.toLowerCase().includes(q)) &&
+        matchesConfidence(rowConfidence(r), confLevels),
+    );
+  }, [rows, query, confLevels]);
 
   const selectedCount = rows.filter((r) => r.selected).length;
   const allSelected = selectedCount === rows.length && rows.length > 0;
@@ -429,7 +521,19 @@ export function ReturnTypesView({ code }: { code: string }) {
     });
   }
   function remove(id: string, reason?: string) {
-    setRows((p) => p.filter((r) => r.id !== id));
+    const row = rows.find((r) => r.id === id);
+    const remaining = rows.filter((r) => r.id !== id);
+    setRows(remaining);
+    // Propagate to later steps only when no schedule row for that return type is
+    // left — the overlay is keyed by return type, not by filing schedule.
+    if (row && !remaining.some((r) => r.ret === row.ret)) {
+      const canonical = new Set(returnsForCountry(code).map((r) => r.ret));
+      updateOverlay((o) =>
+        canonical.has(row.ret)
+          ? { ...o, removedReturnTypes: [...new Set([...o.removedReturnTypes, row.ret])] }
+          : { ...o, addedReturnTypes: o.addedReturnTypes.filter((a) => a.name !== row.ret) },
+      );
+    }
     toast("Return type removed", reason ? { description: `Reason: ${reason}` } : undefined);
   }
   function addRow(name: string) {
@@ -449,6 +553,17 @@ export function ReturnTypesView({ code }: { code: string }) {
         selected: true,
       },
     ]);
+    // Carry the new return type forward to Steps 3–6 (and un-remove it if it had
+    // been removed before).
+    const canonical = new Set(returnsForCountry(code).map((r) => r.ret));
+    updateOverlay((o) => ({
+      ...o,
+      removedReturnTypes: o.removedReturnTypes.filter((n) => n !== name),
+      addedReturnTypes:
+        canonical.has(name) || o.addedReturnTypes.some((a) => a.name === name)
+          ? o.addedReturnTypes
+          : [...o.addedReturnTypes, { name }],
+    }));
     setEdit({ id, field: "freq" });
     toast("Return type added", { description: `${name} — set its frequency and deadline.` });
   }
@@ -478,24 +593,12 @@ export function ReturnTypesView({ code }: { code: string }) {
     setRows((p) => p.map((r) => (r.id === id ? { ...r, ...patch } : r)));
     toast.success("Row updated", { icon: doneIcon });
   }
-  function discardAll() {
-    setRows(makeRows(code));
-    setFilter("all");
-    setQuery("");
-    toast("Reset to the researched state");
-  }
 
   const offsetting = rows.find((r) => r.id === offsetId) ?? null;
   const editing = edit ? rows.find((r) => r.id === edit.id) ?? null : null;
   const otherZeroCount = rows.filter(
     (r) => r.id !== offsetId && offsetTotal(r.offsetStages) === 0,
   ).length;
-
-  const FILTERS: { key: FilterKey; label: string }[] = [
-    { key: "all", label: "All" },
-    { key: "to-confirm", label: "To confirm" },
-    { key: "confirmed", label: "Confirmed" },
-  ];
 
   return (
     <SidebarProvider>
@@ -516,7 +619,7 @@ export function ReturnTypesView({ code }: { code: string }) {
             </div>
 
             <h1 className="text-2xl">Onboard {country.name}</h1>
-            <OnboardStepper current={1} />
+            <OnboardStepper current={1} code={country.code} review={review} />
           </div>
         </header>
 
@@ -543,49 +646,29 @@ export function ReturnTypesView({ code }: { code: string }) {
             </div>
           ) : (
           <div className="flex flex-col gap-5">
+            {review && <ViewOnlyBanner code={country.code} />}
+            <ReadOnlyFieldset active={review} className="flex flex-col gap-5">
             {/* Section head */}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <FinStatus
-                variant="result"
-                state="done"
-                title={
-                  <>
-                    I identified <span data-numeric>{returnTypeCount(code)}</span> return
-                    types for you!
-                  </>
-                }
-              />
+              <div className="flex flex-col gap-1.5">
+                <FinStatus
+                  variant="result"
+                  state="done"
+                  title={
+                    <>
+                      I identified <span data-numeric>{returnTypeCount(code)}</span> return
+                      types for you!
+                    </>
+                  }
+                />
+              </div>
               <Button onClick={confirmAll} disabled={allCleared}>
                 <CheckCheck /> Confirm all
               </Button>
             </div>
 
-            {/* Filter tabs + search + add row */}
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by status">
-                {FILTERS.map((f) => {
-                  const on = filter === f.key;
-                  return (
-                    <button
-                      key={f.key}
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => setFilter(f.key)}
-                      className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
-                        on
-                          ? "border-brand-edge bg-brand-quiet font-medium text-primary"
-                          : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
-                      }`}
-                    >
-                      {f.label}
-                      <span className={`font-mono text-xs ${on ? "text-primary/70" : "text-muted-foreground/70"}`} data-numeric>
-                        {counts[f.key]}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
+            {/* Search + add row */}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-end">
               <div className="flex items-center gap-2">
                 <div className="relative w-full sm:w-64">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -624,9 +707,9 @@ export function ReturnTypesView({ code }: { code: string }) {
             </div>
 
             {/* Table */}
-            <div className="overflow-hidden rounded-lg border border-border">
+            <div className="overflow-hidden rounded-lg border border-border bg-card">
               {/* Dashboard-style listing: clean 14px row rhythm, no hard row
-                  dividers, alternating rows washed a slight brand purple. */}
+                  dividers, white card with alternating gray rows. */}
               <Table className="w-full min-w-[1800px] table-fixed [&_td]:whitespace-normal [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr:nth-child(even)]:bg-muted/50 [&_tbody_tr:hover]:bg-muted">
                 <TableHeader>
                   <TableRow>
@@ -638,13 +721,10 @@ export function ReturnTypesView({ code }: { code: string }) {
                       />
                     </TableHead>
                     <TableHead className="w-[11%]">Return type</TableHead>
-                    <TableHead className="w-[13%] !px-2">Filing frequency</TableHead>
-                    <TableHead className="w-[7%] whitespace-nowrap text-left text-xs" title="Whether this schedule is the default for the return type">
-                      is_default
-                    </TableHead>
-                    <TableHead className="w-[14%]">Filing deadline</TableHead>
+                    <TableHead className="w-[11%] !px-2">Filing frequency</TableHead>
+                    <TableHead className="w-[12%]">Filing deadline</TableHead>
                     <TableHead className="w-[11%] text-center">Non-working days</TableHead>
-                    <TableHead className="w-[12%]">Sources</TableHead>
+                    <TableHead className="w-[10%]">Sources</TableHead>
                     <TableHead className="w-[10%]">
                       <span className="inline-flex items-center gap-1.5">
                         Offset
@@ -654,7 +734,14 @@ export function ReturnTypesView({ code }: { code: string }) {
                       </span>
                     </TableHead>
                     <TableHead className="w-[8%]">Attachments</TableHead>
-                    <TableHead className="w-[11%] text-right">Status</TableHead>
+                    <TableHead className="w-[8%]">
+                      <ConfidenceFilterHeader
+                        active={confLevels}
+                        onChange={setConfLevels}
+                        counts={confCounts}
+                      />
+                    </TableHead>
+                    <TableHead className="w-[9%] text-right">Status</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -670,8 +757,8 @@ export function ReturnTypesView({ code }: { code: string }) {
                             variant="outline"
                             size="sm"
                             onClick={() => {
-                              setFilter("all");
                               setQuery("");
+                              setConfLevels(new Set());
                             }}
                           >
                             Clear filters
@@ -714,13 +801,6 @@ export function ReturnTypesView({ code }: { code: string }) {
                               <span className="text-[13px] text-muted-foreground">{r.freqNote}</span>
                             )}
                           </div>
-                        </TableCell>
-
-                        {/* is_default */}
-                        <TableCell className="text-left">
-                          <span className={`text-sm ${r.isDefault ? "text-foreground" : "text-muted-foreground"}`} data-numeric>
-                            {r.isDefault}
-                          </span>
                         </TableCell>
 
                         {/* filing deadline (editable / set) */}
@@ -801,18 +881,26 @@ export function ReturnTypesView({ code }: { code: string }) {
                             <PopoverContent align="end" className="w-80 p-2">
                               <div className="flex flex-col gap-3 rounded-lg border border-dashed border-border p-4">
                                 <p className="text-sm text-muted-foreground">
-                                  Add a file or paste a link for this return type.
+                                  Add a file for this return type.
                                 </p>
-                                <div className="flex items-center gap-3">
-                                  <Button variant="outline" size="sm" onClick={() => attach(r)}>
-                                    <Paperclip /> Attach a file
-                                  </Button>
-                                  <span className="text-sm text-muted-foreground">or</span>
-                                </div>
-                                <Input placeholder="Paste a link…" />
+                                <Button variant="outline" size="sm" className="w-fit" onClick={() => attach(r)}>
+                                  <Paperclip /> Attach a file
+                                </Button>
                               </div>
                             </PopoverContent>
                           </Popover>
+                        </TableCell>
+
+                        {/* confidence — how sure Fin is of this row's filled values */}
+                        <TableCell>
+                          {(() => {
+                            const sc = rowConfidence(r);
+                            return sc ? (
+                              <ConfidenceBadge level={sc.level} reason={sc.reason} />
+                            ) : (
+                              <span className="text-sm text-muted-foreground">—</span>
+                            );
+                          })()}
                         </TableCell>
 
                         {/* status — Confirm is the primary action, so it is the
@@ -878,6 +966,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                 Next <ChevronRight />
               </Button>
             </div>
+          </ReadOnlyFieldset>
           </div>
           )}
         </main>
@@ -890,36 +979,13 @@ export function ReturnTypesView({ code }: { code: string }) {
                 <ChevronLeft /> Back
               </Link>
             </Button>
-            <div className="flex flex-wrap items-center gap-3">
+            <ReadOnlyFieldset active={review} className="flex flex-wrap items-center gap-3">
               <span className="text-sm text-muted-foreground" aria-live="polite">
                 <span data-numeric className="font-medium text-foreground">
                   {clearedCount} of {rows.length}
                 </span>{" "}
                 rows cleared
               </span>
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button variant="ghost">
-                    <Undo2 /> Discard
-                  </Button>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <div className="flex items-center gap-2.5">
-                      <Fin state="needs-input" size={30} className="shrink-0 text-primary" decorative />
-                      <AlertDialogTitle>Discard changes on this step?</AlertDialogTitle>
-                    </div>
-                    <AlertDialogDescription>
-                      Every edit, confirmation, and offset on this screen returns to the
-                      researched state. This cannot be undone.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>Keep working</AlertDialogCancel>
-                    <AlertDialogAction onClick={discardAll}>Discard changes</AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
               <Button
                 variant="outline"
                 onClick={() => toast.success("Changes saved", { icon: doneIcon })}
@@ -962,7 +1028,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                   </AlertDialogFooter>
                 </AlertDialogContent>
               </AlertDialog>
-            </div>
+            </ReadOnlyFieldset>
           </div>
         </footer>
       </SidebarInset>
@@ -1223,14 +1289,14 @@ function DeadlineCell({
             aria-label={showNote ? `Hide deadline detail` : `Show deadline detail`}
             className="group -mx-1 inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
           >
-            <span data-numeric>{deadline}</span>
+            <span className="whitespace-nowrap" data-numeric>{deadline}</span>
             <ChevronRight
               className={`size-4 shrink-0 text-muted-foreground transition-transform group-hover:text-primary ${showNote ? "rotate-90" : ""}`}
               aria-hidden
             />
           </button>
         ) : (
-          <span className="text-foreground" data-numeric>
+          <span className="whitespace-nowrap text-foreground" data-numeric>
             {deadline}
           </span>
         )}
