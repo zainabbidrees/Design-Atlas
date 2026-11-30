@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Fin, type FinState } from "@/components/brand/fin";
 import { AppSidebar } from "@/components/app-sidebar";
+import { useApprovals, onboardedCountries } from "@/lib/approvals";
 import {
   SidebarInset,
   SidebarProvider,
@@ -491,23 +492,48 @@ export default function CountriesPage() {
   const [editing, setEditing] = useState<Country | null>(null);
   const [removing, setRemoving] = useState<Country | null>(null);
 
+  // Countries freshly onboarded this session (every screen approved) join the
+  // list as Published, newest first — alongside the pre-loaded fixtures.
+  const { requests } = useApprovals();
+  const liveCountries = useMemo(() => {
+    const existing = new Set(countries.map((c) => c.code.toLowerCase()));
+    const extra: Country[] = onboardedCountries(requests)
+      .filter((o) => !existing.has(o.code.toLowerCase()))
+      .map((o) => ({
+        code: o.code.toUpperCase(),
+        name: o.name,
+        status: "published",
+        stage: "Published",
+        stageDone: 6,
+        stageTotal: 6,
+        confirmed: o.returnTypesCount,
+        found: o.returnTypesCount,
+        review: 0,
+        owner: "Marco Rossi",
+        activity: "Onboarding completed — all screens approved",
+        activityAgo: "Just now",
+        recency: 100,
+      }));
+    return [...extra, ...countries];
+  }, [countries, requests]);
+
   // Live stats, from the live list — never a diverging fixture (§3.2).
   const stats = useMemo(() => {
-    const published = countries.filter((c) => c.status === "published").length;
-    const awaiting = countries.filter((c) => c.status === "awaiting").length;
-    return { total: countries.length, published, awaiting };
-  }, [countries]);
+    const published = liveCountries.filter((c) => c.status === "published").length;
+    const awaiting = liveCountries.filter((c) => c.status === "awaiting").length;
+    return { total: liveCountries.length, published, awaiting };
+  }, [liveCountries]);
 
   const counts = useMemo(() => {
     const m = {} as Record<FilterKey, number>;
-    for (const f of FILTERS) m[f.key] = countries.filter(f.match).length;
+    for (const f of FILTERS) m[f.key] = liveCountries.filter(f.match).length;
     return m;
-  }, [countries]);
+  }, [liveCountries]);
 
   const filtered = useMemo(() => {
     const f = FILTERS.find((x) => x.key === filter)!;
     const q = query.trim().toLowerCase();
-    const rows = countries.filter(
+    const rows = liveCountries.filter(
       (c) => f.match(c) && (q === "" || c.name.toLowerCase().includes(q))
     );
     const sorted = [...rows].sort((a, b) => {
@@ -517,7 +543,7 @@ export default function CountriesPage() {
       return dir === "asc" ? cmp : -cmp;
     });
     return sorted;
-  }, [countries, filter, query, sortKey, dir]);
+  }, [liveCountries, filter, query, sortKey, dir]);
 
   function saveEdit(updated: Country) {
     setCountries((cs) => cs.map((c) => (c.code === updated.code ? updated : c)));

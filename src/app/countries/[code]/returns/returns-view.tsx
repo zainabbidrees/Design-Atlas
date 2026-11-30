@@ -81,6 +81,7 @@ import {
   EMPTY_OVERLAY,
   type WizardOverlay,
 } from "@/lib/wizard-data";
+import { submitForApproval, EXPERT } from "@/lib/approvals";
 import { Fin } from "@/components/brand/fin";
 import { FinStatus } from "@/components/brand/fin-status";
 import { Toaster } from "@/components/ui/sonner";
@@ -1016,12 +1017,27 @@ export function ReturnTypesView({ code }: { code: string }) {
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction
                       asChild
-                      onClick={() =>
+                      onClick={() => {
+                        // Actually record the submission so it reaches the Tax
+                        // Expert queue and the consultant's progress tracker — the
+                        // pop-up promised it's sent, so it must really be sent.
+                        submitForApproval({
+                          id: `${country.code}:step2`,
+                          code: country.code,
+                          country: country.name,
+                          step: 2,
+                          stepLabel: "Return Types",
+                          submittedBy: EXPERT,
+                          returnTypesCount: rows.length,
+                          summary: `${rows.length} return type${rows.length === 1 ? "" : "s"} for ${country.name}`,
+                          viewHref: `/countries/${country.code}/returns?view`,
+                          returnHref: `/countries/${country.code}/returns`,
+                        });
                         toast.success("Sent for approval", {
                           description: `${rows.length} return type${rows.length === 1 ? "" : "s"} · ${country.name}`,
                           icon: doneIcon,
-                        })
-                      }
+                        });
+                      }}
                     >
                       <Link href={`/countries/${country.code}/forms`}>Confirm</Link>
                     </AlertDialogAction>

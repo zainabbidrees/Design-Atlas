@@ -1,203 +1,235 @@
 "use client";
 
 import * as React from "react";
-import type { Confidence } from "@/components/confidence";
 
-/* ── Approval store ────────────────────────────────────────────────────────────
-   A step the expert submits for sign-off doesn't advance on its own — it waits
-   for an approver to approve it or send it back with changes. This records that
-   hand-off so three screens stay in step with one another:
+/* ── Approval workflow store ───────────────────────────────────────────────────
+   A country is onboarded one screen at a time, and each screen the consultant
+   fills is submitted for approval on its own. A submitted screen locks and waits
+   for one approver — from the group assigned to that screen — to review it and
+   either approve it or send it back. This records the whole hand-off so every
+   view stays in step:
 
-     • the step itself (Step 4), which blocks "Continue" until it's approved,
-     • the Approvals screen, where the approver reviews and decides,
-     • the sidebar badge, which counts what's still pending.
+     • the step itself, which locks "Continue" until its screen is approved,
+     • the Pending Approvals screen, where an approver reviews and decides,
+     • the consultant's progress tracker, and the sidebar badge.
 
-   It's a front-end stand-in for what the back end really does: the same browser
-   session plays the expert on the step and the approver on /approvals, so the
-   team can walk the whole flow. Persisted to sessionStorage (same store Step 3's
-   drafts and the wizard overlay use), with the same parse-guard so a stale or
-   malformed value is discarded, not crashed on. Writes dispatch a window event
-   so every mounted reader re-reads — sessionStorage doesn't fire `storage` in the
-   same tab. */
+   It's a front-end stand-in for what the back end really does: one browser
+   session plays all three seats (consultant, Tax Expert, Developer) via the role
+   switcher, so the team can walk the whole flow. Persisted to sessionStorage
+   (same store the wizard overlay uses), with a parse-guard so a stale value is
+   dropped, not crashed on. Writes dispatch a window event so every mounted reader
+   re-reads — sessionStorage doesn't fire `storage` in the same tab.
+
+   Approval is SCREEN-LEVEL: one decision finalizes a whole screen (not each row).
+   The reviewer group per screen is an admin Setting (out of scope here), so until
+   that's built the default below stands: every screen → Tax Expert, except the
+   Query Builder → Developer. ─────────────────────────────────────────────────── */
 
 export type Person = { name: string; title: string; email: string; initials: string };
 
-/* The two people in the demo. One session, two hats: the expert builds the step,
-   the approver signs it off. Same @fintua.io domain the rest of the app uses. */
-export const EXPERT: Person = {
+/* ── Roles & people ───────────────────────────────────────────────────────────
+   Three seats. The consultant fills and submits; the two approver groups sign
+   off the screens assigned to them. Same @fintua.io domain the rest uses. */
+export type Role = "consultant" | "tax_expert" | "developer";
+export type Group = "tax_expert" | "developer"; // the approver groups
+
+export const CONSULTANT: Person = {
   name: "Marco Rossi",
-  title: "Tax expert",
+  title: "Tax Consultant",
   email: "marco.rossi@fintua.io",
   initials: "MR",
 };
 
-export const APPROVER: Person = {
+export const TAX_EXPERT: Person = {
   name: "Elena Fischer",
-  title: "Senior Approver",
+  title: "Tax Expert",
   email: "elena.fischer@fintua.io",
   initials: "EF",
 };
 
-/* The steps that go through sign-off, in order. Select Country and Tax Form
-   Retrieval carry no judgement, so they're never reviewed. `step` is the number
-   the store keys a request by (`${code}:step${step}`); `route` is the step's own
-   page, so the progress tracker can link back to it to edit and resubmit. */
-export const APPROVABLE_STEPS: { step: number; label: string; route: string }[] = [
-  { step: 2, label: "Return Types", route: "returns" },
-  { step: 4, label: "Form Annotations & Box Mapping", route: "rules" },
-  { step: 5, label: "Tax Rules Generation", route: "build" },
-  { step: 6, label: "Query Builder", route: "approval" },
+export const DEVELOPER: Person = {
+  name: "Lars Pedersen",
+  title: "Developer",
+  email: "lars.pedersen@fintua.io",
+  initials: "LP",
+};
+
+/* Back-compat aliases for earlier code: the "expert" who filled the wizard is the
+   consultant; the "approver" is the Tax Expert. */
+export const EXPERT = CONSULTANT;
+export const APPROVER = TAX_EXPERT;
+
+export const ROLE_PERSON: Record<Role, Person> = {
+  consultant: CONSULTANT,
+  tax_expert: TAX_EXPERT,
+  developer: DEVELOPER,
+};
+
+export const ROLE_LABEL: Record<Role, string> = {
+  consultant: "Tax Consultant",
+  tax_expert: "Tax Expert",
+  developer: "Developer",
+};
+
+export const GROUP_LABEL: Record<Group, string> = {
+  tax_expert: "Tax Expert",
+  developer: "Developer",
+};
+
+/* The approver who represents a group (one acting member stands in for the group
+   in this demo — one decision is enough, so the rest never need a face). */
+export function personForGroup(group: Group): Person {
+  return group === "developer" ? DEVELOPER : TAX_EXPERT;
+}
+
+/* Which seat a person sits in — used to tag their messages by role. */
+export function roleOf(p: Person): Role {
+  if (p.email === DEVELOPER.email) return "developer";
+  if (p.email === TAX_EXPERT.email) return "tax_expert";
+  return "consultant";
+}
+
+/* ── Approvable screens + their reviewer group ────────────────────────────────
+   Select Country and Tax Form Retrieval carry no judgement, so they're never
+   reviewed. `step` is the number the store keys a request by (`${code}:step${n}`);
+   `route` is the screen's own page. `group` is the DEFAULT assignment that stands
+   in for the admin Setting — every screen to the Tax Expert, bar the Query
+   Builder, which goes to the Developer. */
+export const APPROVABLE_STEPS: {
+  step: number;
+  label: string;
+  route: string;
+  group: Group;
+}[] = [
+  { step: 2, label: "Return Types", route: "returns", group: "tax_expert" },
+  { step: 4, label: "Form Annotations & Box Mapping", route: "rules", group: "tax_expert" },
+  { step: 5, label: "Tax Rules Generation", route: "build", group: "tax_expert" },
+  { step: 6, label: "Query Builder", route: "approval", group: "developer" },
 ];
 
-export type ApprovalStatus = "pending" | "changes_requested" | "approved";
+export function stepMeta(step: number) {
+  return APPROVABLE_STEPS.find((s) => s.step === step);
+}
 
-export type ApprovalDecision = {
-  action: "approved" | "changes_requested";
+export function groupForStep(step: number): Group {
+  return stepMeta(step)?.group ?? "tax_expert";
+}
+
+/* ── Status & the comment thread ──────────────────────────────────────────────
+   A screen with no request is a Draft (editable). Once submitted it's Pending
+   (locked), then Approved (locked) or Rejected (editable, back to the consultant
+   — who can edit and resubmit, or just add a message, after which the approver
+   can still approve it). `edit_requested` is reserved for the edit-request flow. */
+export type ScreenStatus = "pending" | "approved" | "rejected" | "edit_requested";
+
+/* Kept for the progress tracker's status map — the three it renders. */
+export type ApprovalStatus = ScreenStatus;
+
+export type MessageKind =
+  | "submit"
+  | "resubmit"
+  | "comment"
+  | "approved"
+  | "rejected"
+  | "edit_request"
+  | "edit_approved"
+  | "edit_rejected";
+
+export type Message = {
+  id: string;
   by: Person;
-  comment: string;
+  role: Role;
+  kind: MessageKind;
+  body: string; // the comment text; "" for a bare submit/approve
   at: string; // ISO
 };
 
-/* ── Line items ────────────────────────────────────────────────────────────────
-   A submission isn't approved whole — the approver signs off the individual
-   things inside it (each return type, each box mapping) one at a time. An item
-   starts `pending`; the approver either `approved` it (a note is optional) or
-   `rejected` it (a note is required, so the expert knows what to fix). The
-   request's own status is DERIVED from its items — never set directly — so the
-   step page and the sidebar badge stay honest without a second source of truth. */
-export type ItemStatus = "pending" | "approved" | "rejected";
-
-export type ApprovalItem = {
-  id: string; // stable within the request
-  title: string; // the thing being signed off ("VAT Return")
-  detail: string; // one line of what it is
-  confidence?: Confidence; // how sure Fin was, when it filled this
-  reason?: string; // the "why" behind that confidence
-  status: ItemStatus;
-  note?: string; // the approver's comment — optional on approve, required on reject
-  decidedBy?: Person;
-  decidedAt?: string; // ISO
-};
-
-/* What a step hands to the store when it submits — items without their review
-   state yet (they all start pending). */
-export type ApprovalItemSeed = Pick<ApprovalItem, "id" | "title" | "detail" | "confidence" | "reason">;
-
 export type ApprovalRequest = {
-  id: string; // `${code}:step${step}` — one live request per step per country
-  code: string; // country code ("de"), or "" for the illustrative seed rows
+  id: string; // `${code}:step${step}` — one live request per screen per country
+  code: string; // country code ("de"), or a seed's code
   country: string; // display name
   step: number;
   stepLabel: string;
-  status: ApprovalStatus; // derived from items
-  submittedBy: Person;
-  submittedAt: string; // ISO
-  returnTypesCount: number;
-  summary: string; // one line describing what's being approved
-  items: ApprovalItem[]; // the things to sign off, one row each
-  viewHref?: string; // read-only link to the step, for the approver to inspect
-  returnHref?: string; // where the flow returns to once reviewed
-  decision?: ApprovalDecision; // set once every item is resolved
+  route: string;
+  group: Group; // the reviewer group for this screen
+  status: ScreenStatus;
+  submittedBy: Person; // the consultant who submitted
+  submittedAt: string; // ISO — last submit/resubmit
+  decidedBy?: Person; // who approved/rejected, once decided
+  decidedAt?: string; // ISO
+  returnTypesCount?: number;
+  summary?: string; // one line describing what's under review
+  messages: Message[]; // the comment thread, oldest first
+  viewHref?: string; // read-only link to the screen, for the approver
+  returnHref?: string; // where the step page lives, for the consultant
 };
 
 type Store = { requests: ApprovalRequest[]; seeded: boolean };
 
-/* v2: the store now carries per-item review state. A pre-item value from an
-   earlier session has no `items`, so the suffix lets `loadApprovals` ignore it
-   and reseed rather than render a request with nothing to review. */
-const KEY = "atlas:approvals:v2";
+/* v3: screen-level model (one decision per screen) with a comment thread —
+   replaces the earlier per-item shape, so the key bump drops any stale value. */
+const KEY = "atlas:approvals:v3";
 const EVENT = "atlas:approvals:change";
 
-/* A couple of illustrative requests from other desks so the queue isn't empty
-   before Germany's Step 4 lands — they match the "2" the sidebar badge starts on
-   and can be approved or sent back like any other row. Timed into the recent
-   past at seed time so the list reads naturally. */
+let msgSeq = 0;
+function msg(by: Person, kind: MessageKind, body: string, at: string): Message {
+  return { id: `m${Date.now().toString(36)}-${msgSeq++}`, by, role: roleOf(by), kind, body, at };
+}
+
+/* Illustrative submissions from other desks so the queues aren't empty before
+   Germany's screens land — a couple for the Tax Expert group and one for the
+   Developer, timed into the recent past so the list reads naturally. */
 function seedRequests(): ApprovalRequest[] {
   const now = Date.now();
   const ago = (mins: number) => new Date(now - mins * 60_000).toISOString();
-  const pending = (items: ApprovalItemSeed[]): ApprovalItem[] =>
-    items.map((it) => ({ ...it, status: "pending" }));
+  const consultant = (name: string, initials: string): Person => ({
+    name,
+    title: "Tax Consultant",
+    email: `${name.toLowerCase().replace(/[^a-z]+/g, ".")}@fintua.io`,
+    initials,
+  });
+
+  const make = (
+    code: string,
+    country: string,
+    step: number,
+    by: Person,
+    submittedMins: number,
+    returnTypesCount: number,
+    summary: string,
+  ): ApprovalRequest => {
+    const meta = stepMeta(step)!;
+    const at = ago(submittedMins);
+    return {
+      id: `${code}:step${step}`,
+      code,
+      country,
+      step,
+      stepLabel: meta.label,
+      route: meta.route,
+      group: meta.group,
+      status: "pending",
+      submittedBy: by,
+      submittedAt: at,
+      returnTypesCount,
+      summary,
+      messages: [msg(by, "submit", "", at)],
+      viewHref: `/countries/${code}/${meta.route}?view`,
+      returnHref: `/countries/${code}/${meta.route}`,
+    };
+  };
+
+  const priya = consultant("Priya Shah", "PS");
+  const niamh = consultant("Niamh Brennan", "NB");
+  const lucas = consultant("Lucas Moreau", "LM");
 
   return [
-    // A Step 2 submission (Return Types) — waiting since before Germany's lands.
-    recompute({
-      id: "nl:step2",
-      code: "nl",
-      country: "Netherlands",
-      step: 2,
-      stepLabel: "Return Types",
-      status: "pending",
-      submittedBy: { name: "Priya Shah", title: "Tax expert", email: "priya.shah@fintua.io", initials: "PS" },
-      submittedAt: ago(52),
-      returnTypesCount: 3,
-      summary: "Return types and filing frequencies for the Netherlands",
-      items: pending([
-        {
-          id: "vat",
-          title: "VAT Return",
-          detail: "Monthly · standard periodic VAT return",
-          confidence: "high",
-          reason: "Frequency and deadline matched a confirmed source.",
-        },
-        {
-          id: "esl",
-          title: "EC Sales List (VIES)",
-          detail: "Quarterly · intra-Community supplies",
-          confidence: "medium",
-          reason: "Threshold rule inferred — monthly vs. quarterly needs a check.",
-        },
-        {
-          id: "annual",
-          title: "Annual VAT Return",
-          detail: "Annually · year-end reconciliation",
-          confidence: "high",
-          reason: "Deadline resolved from the filing calendar.",
-        },
-      ]),
-    }),
-    // A Step 4 submission (Box Mapping) from another desk.
-    recompute({
-      id: "at:step4",
-      code: "at",
-      country: "Austria",
-      step: 4,
-      stepLabel: "Form Annotations & Box Mapping",
-      status: "pending",
-      submittedBy: { name: "Niamh Brennan", title: "Tax expert", email: "niamh.brennan@fintua.io", initials: "NB" },
-      submittedAt: ago(140),
-      returnTypesCount: 4,
-      summary: "Box mapping across 4 return types for Austria",
-      items: pending([
-        {
-          id: "vat",
-          title: "VAT Return — box mapping",
-          detail: "Taxable turnover and input-tax boxes mapped to source fields",
-          confidence: "high",
-          reason: "Every target box resolved to a schema field.",
-        },
-        {
-          id: "annual",
-          title: "Annual VAT Return — box mapping",
-          detail: "Year-end boxes mapped from the periodic returns",
-          confidence: "medium",
-          reason: "Two carry-forward boxes matched by label, not schema id.",
-        },
-        {
-          id: "esl",
-          title: "EC Sales List (VIES) — box mapping",
-          detail: "Customer VAT number and supply-value boxes",
-          confidence: "high",
-          reason: "All boxes matched the recapitulative schema.",
-        },
-        {
-          id: "intrastat",
-          title: "Intrastat — box mapping",
-          detail: "Dispatch boxes mapped to the statistical schema",
-          confidence: "low",
-          reason: "No schema match for the commodity-code box — needs review.",
-        },
-      ]),
-    }),
+    // Tax Expert queue — Netherlands has two screens pending, Austria one.
+    make("nl", "Netherlands", 2, priya, 52, 3, "Return types and filing frequencies for the Netherlands"),
+    make("nl", "Netherlands", 4, priya, 48, 3, "Box mapping across 3 return types for the Netherlands"),
+    make("at", "Austria", 4, niamh, 140, 4, "Box mapping across 4 return types for Austria"),
+    // Developer queue — Italy's Query Builder.
+    make("it", "Italy", 6, lucas, 95, 4, "Query Builder SQL for Italy's 4 return types"),
   ];
 }
 
@@ -205,10 +237,10 @@ function freshStore(): Store {
   return { requests: seedRequests(), seeded: true };
 }
 
-/* A loaded request is trustworthy only if it carries an items array; anything
-   older is from before v2 and gets dropped so the store reseeds cleanly. */
+/* A loaded request is trustworthy only if it carries a messages array; anything
+   older is from a previous shape and gets dropped so the store reseeds cleanly. */
 function isValidRequest(r: unknown): r is ApprovalRequest {
-  return !!r && typeof r === "object" && Array.isArray((r as ApprovalRequest).items);
+  return !!r && typeof r === "object" && Array.isArray((r as ApprovalRequest).messages);
 }
 
 export function loadApprovals(): Store {
@@ -237,127 +269,187 @@ function save(store: Store) {
   try {
     sessionStorage.setItem(KEY, JSON.stringify(store));
   } catch {
-    /* storage unavailable (private mode) — the in-memory event still updates
-       mounted readers for this session. */
+    /* storage unavailable (private mode) — the event still updates live readers. */
   }
   window.dispatchEvent(new Event(EVENT));
 }
 
-/* Re-read a request's status (and decision) from its items — the single rule the
-   whole app trusts. Still anything pending → the request is pending. Otherwise
-   anything rejected → changes are needed; else it's fully approved. The request
-   decision is a rollup so the step page can show one line without re-deriving it:
-   the lone rejection's note, or a count when several were sent back. */
-export function recompute(r: ApprovalRequest): ApprovalRequest {
-  const pending = r.items.filter((i) => i.status === "pending");
-  const rejected = r.items.filter((i) => i.status === "rejected");
+/* ── Consultant actions ───────────────────────────────────────────────────────── */
 
-  if (pending.length > 0) {
-    r.status = "pending";
-    r.decision = undefined;
-    return r;
-  }
+export type SubmitInput = {
+  id: string;
+  code: string;
+  country: string;
+  step: number;
+  stepLabel: string;
+  submittedBy: Person;
+  returnTypesCount?: number;
+  summary?: string;
+  viewHref?: string;
+  returnHref?: string;
+};
 
-  // Everything is resolved — stamp the decision with the latest item time.
-  const at =
-    r.items
-      .map((i) => i.decidedAt)
-      .filter(Boolean)
-      .sort()
-      .at(-1) ?? new Date().toISOString();
-
-  if (rejected.length > 0) {
-    const comment =
-      rejected.length === 1 && rejected[0].note
-        ? rejected[0].note
-        : `${rejected.length} of ${r.items.length} items sent back for changes.`;
-    r.status = "changes_requested";
-    r.decision = { action: "changes_requested", by: APPROVER, comment, at };
-  } else {
-    r.status = "approved";
-    r.decision = { action: "approved", by: APPROVER, comment: "", at };
-  }
-  return r;
-}
-
-/* Submit (or re-submit) a step for approval. Every item starts `pending`, which
-   makes the request pending, and a fresh request jumps to the top of the queue.
-   Items are passed as seeds (no review state) so a step can't accidentally
-   pre-decide its own rows. */
-export function submitForApproval(
-  req: Omit<ApprovalRequest, "status" | "submittedAt" | "decision" | "items"> & {
-    items: ApprovalItemSeed[];
-  },
-): void {
+/* Submit (new) or resubmit (after a rejection) a screen for approval. Either way
+   the screen goes Pending and jumps to the top of its group's queue; a resubmit
+   keeps the existing thread and appends a resubmit note. */
+export function submitForApproval(input: SubmitInput): void {
   const store = loadApprovals();
-  const full = recompute({
-    ...req,
-    items: req.items.map((it) => ({ ...it, status: "pending" })),
-    status: "pending",
-    submittedAt: new Date().toISOString(),
-    decision: undefined,
-  });
-  const idx = store.requests.findIndex((r) => r.id === req.id);
-  if (idx >= 0) store.requests.splice(idx, 1);
-  store.requests.unshift(full);
-  save(store);
-}
-
-/* The approver's per-item call — sign off one thing, or send just that one back.
-   A rejection carries the required note; an approval's note is optional. The
-   request's status follows from `recompute`. */
-export function decideItem(
-  requestId: string,
-  itemId: string,
-  action: "approved" | "rejected",
-  note: string,
-): void {
-  const store = loadApprovals();
-  const r = store.requests.find((x) => x.id === requestId);
-  if (!r) return;
-  const item = r.items.find((i) => i.id === itemId);
-  if (!item) return;
-  item.status = action;
-  item.note = note.trim() || undefined;
-  item.decidedBy = APPROVER;
-  item.decidedAt = new Date().toISOString();
-  recompute(r);
-  save(store);
-}
-
-/* Reopen a decided item — back to pending, note and stamp cleared. Lets the
-   approver change their mind, and re-derives the request. */
-export function reopenItem(requestId: string, itemId: string): void {
-  const store = loadApprovals();
-  const r = store.requests.find((x) => x.id === requestId);
-  if (!r) return;
-  const item = r.items.find((i) => i.id === itemId);
-  if (!item) return;
-  item.status = "pending";
-  item.note = undefined;
-  item.decidedBy = undefined;
-  item.decidedAt = undefined;
-  recompute(r);
-  save(store);
-}
-
-/* Approve every item still pending in one go — the only bulk action, and it
-   never needs a note (approvals don't). Rejections stay one at a time, because
-   each needs its own reason. */
-export function approveRemaining(requestId: string): void {
-  const store = loadApprovals();
-  const r = store.requests.find((x) => x.id === requestId);
-  if (!r) return;
   const now = new Date().toISOString();
-  for (const item of r.items) {
-    if (item.status === "pending") {
-      item.status = "approved";
-      item.decidedBy = APPROVER;
-      item.decidedAt = now;
-    }
+  const group = groupForStep(input.step);
+  const existing = store.requests.find((r) => r.id === input.id);
+
+  if (existing) {
+    existing.status = "pending";
+    existing.submittedBy = input.submittedBy;
+    existing.submittedAt = now;
+    existing.decidedBy = undefined;
+    existing.decidedAt = undefined;
+    existing.returnTypesCount = input.returnTypesCount;
+    existing.summary = input.summary;
+    existing.messages.push(msg(input.submittedBy, "resubmit", "", now));
+    store.requests = [existing, ...store.requests.filter((r) => r.id !== existing.id)];
+  } else {
+    const full: ApprovalRequest = {
+      id: input.id,
+      code: input.code,
+      country: input.country,
+      step: input.step,
+      stepLabel: input.stepLabel,
+      route: stepMeta(input.step)?.route ?? "",
+      group,
+      status: "pending",
+      submittedBy: input.submittedBy,
+      submittedAt: now,
+      returnTypesCount: input.returnTypesCount,
+      summary: input.summary,
+      messages: [msg(input.submittedBy, "submit", "", now)],
+      viewHref: input.viewHref,
+      returnHref: input.returnHref,
+    };
+    store.requests.unshift(full);
   }
-  recompute(r);
   save(store);
+}
+
+/* Post a plain message on a screen's thread without changing its status — lets
+   the consultant answer a rejection without editing the data, after which the
+   approver can still approve it. Returns false if the body is empty. */
+export function postMessage(id: string, by: Person, body: string): boolean {
+  if (!body.trim()) return false;
+  const store = loadApprovals();
+  const r = store.requests.find((x) => x.id === id);
+  if (!r) return false;
+  r.messages.push(msg(by, "comment", body.trim(), new Date().toISOString()));
+  save(store);
+  return true;
+}
+
+/* ── Approver actions ─────────────────────────────────────────────────────────── */
+
+/* One approver's decision finalizes the whole screen. Approve needs no comment;
+   reject requires one (returns false if it's missing). Once decided the screen
+   leaves the group's actionable queue (approved) or returns to the consultant
+   (rejected) — either way no other group member can still act on a pending item,
+   because the status has moved on. */
+export function decide(
+  id: string,
+  action: "approved" | "rejected",
+  by: Person,
+  comment: string,
+): boolean {
+  if (action === "rejected" && !comment.trim()) return false;
+  const store = loadApprovals();
+  const r = store.requests.find((x) => x.id === id);
+  if (!r) return false;
+  const at = new Date().toISOString();
+  r.status = action;
+  r.decidedBy = by;
+  r.decidedAt = at;
+  r.messages.push(msg(by, action, comment.trim(), at));
+  save(store);
+  return true;
+}
+
+/* ── Edit locking (consultant side) ───────────────────────────────────────────── */
+
+export type LockState = "editable" | "locked";
+
+/* A screen is the consultant's to edit only before it's submitted (Draft) or
+   after it's sent back (Rejected). Pending and Approved are locked. */
+export function lockFor(status: ScreenStatus | undefined): LockState {
+  if (status === undefined || status === "rejected") return "editable";
+  return "locked";
+}
+
+/* ── Queue selectors (approver side) ──────────────────────────────────────────── */
+
+/* A screen still in play for its group — pending review, or rejected (still shown
+   so the group can approve it once the consultant resolves the note). Approved
+   screens have left the queue. */
+export function isActionable(r: ApprovalRequest): boolean {
+  return r.status === "pending" || r.status === "rejected";
+}
+
+/* Every actionable screen assigned to a group, newest first. */
+export function groupQueue(requests: ApprovalRequest[], group: Group): ApprovalRequest[] {
+  return requests
+    .filter((r) => r.group === group && isActionable(r))
+    .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
+}
+
+/* The countries a group has actionable screens in, each with those screens. */
+export function groupCountries(
+  requests: ApprovalRequest[],
+  group: Group,
+): { code: string; country: string; screens: ApprovalRequest[] }[] {
+  const queue = groupQueue(requests, group);
+  const byCode = new Map<string, { code: string; country: string; screens: ApprovalRequest[] }>();
+  for (const r of queue) {
+    const entry = byCode.get(r.code) ?? { code: r.code, country: r.country, screens: [] };
+    entry.screens.push(r);
+    byCode.set(r.code, entry);
+  }
+  // Within a country, list screens by step order.
+  for (const e of byCode.values()) e.screens.sort((a, b) => a.step - b.step);
+  return [...byCode.values()];
+}
+
+/* How many screens a group still has to review (pending only — the badge). */
+export function pendingCountForGroup(requests: ApprovalRequest[], group: Group): number {
+  return requests.filter((r) => r.group === group && r.status === "pending").length;
+}
+
+/* ── Onboarding completion ────────────────────────────────────────────────────
+   A country is fully onboarded only once every approvable screen is Approved.
+   Such a country drops out of the Select Country picker and joins the Countries
+   list. */
+export function isCountryOnboarded(requests: ApprovalRequest[], code: string): boolean {
+  return APPROVABLE_STEPS.every(
+    (s) => requests.find((r) => r.id === `${code}:step${s.step}`)?.status === "approved",
+  );
+}
+
+/* The countries that are fully onboarded, with their display name (from the
+   requests) and the return-type count carried on the submission. */
+export function onboardedCountries(
+  requests: ApprovalRequest[],
+): { code: string; name: string; returnTypesCount: number }[] {
+  const codes = [...new Set(requests.map((r) => r.code))];
+  return codes
+    .filter((code) => isCountryOnboarded(requests, code))
+    .map((code) => {
+      const own = requests.filter((r) => r.code === code);
+      return {
+        code,
+        name: own[0]?.country ?? code,
+        returnTypesCount: own.find((r) => r.returnTypesCount)?.returnTypesCount ?? 0,
+      };
+    });
+}
+
+/* Total pending across every group — the generic sidebar badge fallback. */
+export function pendingCount(requests: ApprovalRequest[]): number {
+  return requests.filter((r) => r.status === "pending").length;
 }
 
 /* ── React bindings ─────────────────────────────────────────────────────────── */
@@ -378,17 +470,41 @@ export function useApprovalRequest(id: string): ApprovalRequest | undefined {
   return requests.find((r) => r.id === id);
 }
 
-export function pendingCount(requests: ApprovalRequest[]): number {
-  return requests.filter((r) => r.status === "pending").length;
+/* ── Current seat (role switcher) ─────────────────────────────────────────────── */
+
+const ROLE_KEY = "atlas:role";
+const ROLE_EVENT = "atlas:role:change";
+
+export function loadRole(): Role {
+  if (typeof window === "undefined") return "consultant";
+  try {
+    const r = sessionStorage.getItem(ROLE_KEY) as Role | null;
+    return r === "tax_expert" || r === "developer" || r === "consultant" ? r : "consultant";
+  } catch {
+    return "consultant";
+  }
 }
 
-/* How many individual things are still waiting on a decision, across the queue —
-   the number the Approvals header leads with. */
-export function pendingItemCount(requests: ApprovalRequest[]): number {
-  return requests.reduce(
-    (n, r) => n + r.items.filter((i) => i.status === "pending").length,
-    0,
-  );
+export function setRole(role: Role): void {
+  try {
+    sessionStorage.setItem(ROLE_KEY, role);
+  } catch {
+    /* ignore — the event still updates live readers */
+  }
+  window.dispatchEvent(new Event(ROLE_EVENT));
+}
+
+/* The seat the session is currently acting as. Starts as the consultant; the
+   switcher moves it to an approver group so the team can walk every perspective. */
+export function useRole(): [Role, (r: Role) => void] {
+  const [role, setRoleState] = React.useState<Role>("consultant");
+  React.useEffect(() => {
+    const read = () => setRoleState(loadRole());
+    read();
+    window.addEventListener(ROLE_EVENT, read);
+    return () => window.removeEventListener(ROLE_EVENT, read);
+  }, []);
+  return [role, setRole];
 }
 
 /* ── Formatting ─────────────────────────────────────────────────────────────── */

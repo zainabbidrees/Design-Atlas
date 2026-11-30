@@ -435,17 +435,16 @@ export function ApprovalView({ country }: { country: Country }) {
                               aria-label="Select all"
                             />
                           </TableHead>
-                          <TableHead className="w-[18%] px-4">
-                            <span className="block">Box number</span>
+                          <TableHead className="w-[14%] px-4">Box number</TableHead>
+                          <TableHead className="w-[11%] px-4">
                             <ConfidenceFilterHeader
                               active={confLevels}
                               onChange={filterConfidence}
                               counts={confCounts}
-                              className="mt-1 text-xs font-normal"
                             />
                           </TableHead>
-                          <TableHead className="w-[42%] pl-16 pr-4">Calculation rules</TableHead>
-                          <TableHead className="w-[40%] pl-16 pr-5">SQL query</TableHead>
+                          <TableHead className="w-[39%] pl-10 pr-4">Calculation rules</TableHead>
+                          <TableHead className="w-[36%] pl-10 pr-5">SQL query</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -634,23 +633,27 @@ function QueryTableRow({
         <Checkbox checked={selected} onCheckedChange={onToggle} aria-label={`Select ${q.boxName}`} />
       </TableCell>
 
-      {/* Box number, with how sure Fin is of its query */}
+      {/* Box number */}
       <TableCell className="px-4 pt-5">
         <div className="flex flex-col items-start gap-0.5">
           <code className="font-mono text-[13px] font-medium text-primary">{q.boxName}</code>
           <span className="text-[13px] text-muted-foreground">{humanName(q)}</span>
-          <ConfidenceBadge level={conf.level} reason={conf.reason} className="mt-1" />
         </div>
       </TableCell>
 
+      {/* Confidence — its own column, consistent with the other steps */}
+      <TableCell className="px-4 pt-5">
+        <ConfidenceBadge level={conf.level} reason={conf.reason} />
+      </TableCell>
+
       {/* Calculation rule — the source SQL from the field map */}
-      <TableCell className="py-4 pl-16 pr-4">
+      <TableCell className="py-4 pl-10 pr-4">
         <p className="mb-1.5 text-[13px] text-muted-foreground">Calculated from the field map</p>
         <SqlView sql={q.query} muted />
       </TableCell>
 
       {/* SQL query — generated from the rule, nudged in from the column edge */}
-      <TableCell className="py-4 pl-16 pr-5">
+      <TableCell className="py-4 pl-10 pr-5">
         {ready ? (
           <SqlView sql={sql} />
         ) : (

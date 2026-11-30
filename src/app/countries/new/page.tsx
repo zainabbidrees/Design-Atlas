@@ -15,6 +15,7 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
+import { useApprovals, onboardedCountries } from "@/lib/approvals";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -267,6 +268,12 @@ function OnboardCountryInner() {
 
   const name = JURISDICTIONS.find((j) => j.code === code)?.name ?? "";
 
+  // A fully-onboarded country (every screen approved) can't be onboarded again,
+  // so it drops out of the picker.
+  const { requests } = useApprovals();
+  const onboarded = new Set(onboardedCountries(requests).map((c) => c.code));
+  const available = JURISDICTIONS.filter((j) => !onboarded.has(j.code));
+
   const baseSources = phase === "done" ? sourcesFor(name) : [];
   const sources = [...baseSources, ...extraSources].filter((s) => !removedSources.has(s.url));
   const baseRows = phase === "done" ? returnTypesFor(code, name) : [];
@@ -415,7 +422,7 @@ function OnboardCountryInner() {
                           <SelectValue placeholder="Select a country…" />
                         </SelectTrigger>
                         <SelectContent>
-                          {JURISDICTIONS.map((j) => (
+                          {available.map((j) => (
                             <SelectItem key={j.code} value={j.code}>
                               {j.name}
                             </SelectItem>

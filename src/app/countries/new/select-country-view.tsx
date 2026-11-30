@@ -8,6 +8,7 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
+import { useApprovals, onboardedCountries } from "@/lib/approvals";
 import { WizardStepper, type WizardStep } from "@/components/wizard-stepper";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -785,6 +786,11 @@ function CountryPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
+  // A country that's fully onboarded (every screen approved) can't be onboarded
+  // again, so it leaves the picker.
+  const { requests } = useApprovals();
+  const onboarded = new Set(onboardedCountries(requests).map((c) => c.code));
+  const available = JURISDICTIONS.filter((j) => !onboarded.has(j.code));
   const current = code ? JURISDICTIONS.find((j) => j.code === code) : null;
 
   function choose(next: string) {
@@ -829,7 +835,7 @@ function CountryPicker({
             <CommandList>
               <CommandEmpty>No country matches.</CommandEmpty>
               <CommandGroup>
-                {JURISDICTIONS.map((j) => (
+                {available.map((j) => (
                   <CommandItem key={j.code} value={`${j.name} ${j.code}`} onSelect={() => choose(j.code)}>
                     <span aria-hidden className="mr-0.5">
                       {j.flag}

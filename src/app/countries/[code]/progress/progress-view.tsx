@@ -55,7 +55,8 @@ const STATE_META: Record<
 > = {
   none: { label: "Not sent yet", variant: "outline", icon: <Minus /> },
   pending: { label: "Waiting for review", variant: "attention", icon: <Clock /> },
-  changes_requested: { label: "Changes requested", variant: "risk", icon: <RotateCcw /> },
+  rejected: { label: "Sent back", variant: "risk", icon: <RotateCcw /> },
+  edit_requested: { label: "Edit requested", variant: "attention", icon: <Clock /> },
   approved: { label: "Approved", variant: "settled", icon: <Check /> },
 };
 
@@ -166,11 +167,16 @@ export function ProgressView({ country }: { country: Country }) {
                     {rows.map((r, i) => {
                       const state: StepState = r.request?.status ?? "none";
                       const meta = STATE_META[state];
-                      const note = r.request?.decision?.comment?.trim();
-                      const by = r.request?.decision?.by ?? APPROVER;
+                      // The reviewer's note comes off the latest decision message.
+                      const decision = r.request?.messages
+                        ?.slice()
+                        .reverse()
+                        .find((m) => m.kind === "approved" || m.kind === "rejected");
+                      const note = decision?.body?.trim();
+                      const by = decision?.by ?? r.request?.decidedBy ?? APPROVER;
                       const isOpen = open.has(r.step);
                       const editHref = `/countries/${country.code}/${r.route}?jump=1`;
-                      const updated = r.request?.decision?.at ?? r.request?.submittedAt;
+                      const updated = r.request?.decidedAt ?? r.request?.submittedAt;
                       const zebra = i % 2 === 0 ? "bg-muted/50" : "";
                       return (
                         <React.Fragment key={r.step}>
@@ -239,7 +245,7 @@ export function ProgressView({ country }: { country: Country }) {
                                         {by.name}
                                       </div>
                                       <div className="truncate text-xs text-muted-foreground">
-                                        {r.request?.decision ? fmtWhen(r.request.decision.at) : ""}
+                                        {decision ? fmtWhen(decision.at) : ""}
                                       </div>
                                     </div>
                                   </div>
