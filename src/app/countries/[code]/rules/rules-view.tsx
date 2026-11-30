@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   ArrowRight,
@@ -233,6 +234,7 @@ function fieldMapConfidence(row: string[]): Scored {
 /* ── The screen ────────────────────────────────────────────────────────────── */
 
 export function RulesView({ country }: { country: Country }) {
+  const router = useRouter();
   const review = useReviewMode();
   const [loading, setLoading] = React.useState(!useSkipIntro());
   // Cross-step overlay — return types added by hand on an earlier step join the
@@ -267,12 +269,14 @@ export function RulesView({ country }: { country: Country }) {
   const [goReady, setGoReady] = React.useState(false); // "Go to approvals" revealed
   const [decisionOpen, setDecisionOpen] = React.useState(false); // approved / changes modal
 
-  // On arrival, surface the right modal for where the approval stands — but never
-  // in read-only review mode, where the approver is only inspecting the step.
+  // On arrival, surface the approver's verdict if there is one — but never in
+  // read-only review mode, where the approver is only inspecting the step. The
+  // "waiting on approval" gate no longer blocks here: Step 4's Continue advances
+  // straight to Step 5 (approval is kept on the dashboard, but doesn't gate the
+  // flow). The gate code below is left in place, just no longer triggered.
   React.useEffect(() => {
     if (review) return;
-    if (status === "pending") setGateOpen(true);
-    else if (status === "approved" || status === "changes_requested") setDecisionOpen(true);
+    if (status === "approved" || status === "changes_requested") setDecisionOpen(true);
   }, [status, review]);
 
   // The "Go to approvals" button surfaces a beat after the gate opens — the
@@ -287,6 +291,31 @@ export function RulesView({ country }: { country: Country }) {
   }, [gateOpen]);
 
   function submitForReview() {
+    // One review item per return type, each carrying the box count and the
+    // confidence rolled up from its own boxes — the worst level present, so a
+    // single low box surfaces on the item, never an invented score.
+    const items = returnTypes.map((rt) => {
+      const rows = FIELD_MAP_BY_RETURN[rt] ?? [];
+      const counts = tallyConfidence(rows.map(fieldMapConfidence));
+      const total = counts.high + counts.medium + counts.low;
+      const level: Confidence | undefined =
+        total === 0 ? undefined : counts.low > 0 ? "low" : counts.medium > 0 ? "medium" : "high";
+      const reason =
+        level === "low"
+          ? `${counts.low} box${counts.low === 1 ? "" : "es"} still need${counts.low === 1 ? "s" : ""} a fix before this return can compute.`
+          : level === "medium"
+            ? `${counts.medium} box${counts.medium === 1 ? "" : "es"} mapped without a description — worth confirming.`
+            : level === "high"
+              ? `All ${total} boxes mapped from the source data.`
+              : undefined;
+      return {
+        id: rt.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+        title: `${rt} — box mapping`,
+        detail: total > 0 ? `${total} box${total === 1 ? "" : "es"} mapped to source fields` : "No boxes to map yet",
+        confidence: level,
+        reason,
+      };
+    });
     submitForApproval({
       id: requestId,
       code: country.code,
@@ -296,6 +325,7 @@ export function RulesView({ country }: { country: Country }) {
       submittedBy: EXPERT,
       returnTypesCount: returnTypes.length,
       summary: `Box mapping for ${returnTypes.length} return type${returnTypes.length === 1 ? "" : "s"} in ${country.name}`,
+      items,
       viewHref: `/countries/${country.code}/rules?view`,
       returnHref: `/countries/${country.code}/rules`,
     });
@@ -303,7 +333,10 @@ export function RulesView({ country }: { country: Country }) {
       description: `Box mapping · ${returnTypes.length} return type${returnTypes.length === 1 ? "" : "s"} · ${country.name}`,
       icon: finDone,
     });
-    setGateOpen(true);
+    // Gate removed: submitting still records the request on the Approvals
+    // dashboard, but the step advances straight to Tax Rules Generation rather
+    // than waiting on sign-off.
+    router.push(`/countries/${country.code}/build`);
   }
 
   function commitAddBox({
@@ -471,10 +504,12 @@ export function RulesView({ country }: { country: Country }) {
                   </Link>
                 </Button>
               ) : status === "pending" ? (
-                // Submitted and waiting — Continue reopens the "who we're waiting
-                // on" gate instead of advancing.
-                <Button onClick={() => setGateOpen(true)}>
-                  Continue <ArrowRight />
+                // Submitted and waiting — Continue advances to Step 5 now that the
+                // approval gate is removed (the request still sits on the dashboard).
+                <Button asChild>
+                  <Link href={`/countries/${country.code}/build`}>
+                    Continue <ArrowRight />
+                  </Link>
                 </Button>
               ) : (
                 // Not yet submitted, or sent back for changes — Continue asks to
@@ -535,9 +570,10 @@ export function RulesView({ country }: { country: Country }) {
         onAdd={commitAddBox}
       />
 
-      {/* Waiting-on-approval gate — blocks Step 5 while the box mapping is out
-          for review. "Go to approvals" appears a beat later. */}
-      <Dialog open={gateOpen} onOpenChange={setGateOpen}>
+      {/* Waiting-on-approval gate — the approval gate was removed, so this never
+          opens (hard-pinned closed, even for a request left pending in storage).
+          The code is kept in place to switch back on later: restore `open={gateOpen}`. */}
+      <Dialog open={false} onOpenChange={setGateOpen}>
         <DialogContent className="gap-6 p-8 sm:max-w-2xl">
           <DialogHeader className="gap-4">
             <div className="flex items-center gap-4">
@@ -562,8 +598,8 @@ export function RulesView({ country }: { country: Country }) {
           </PersonRow>
 
           <DialogFooter className="gap-2 sm:gap-2">
-            <Button variant="outline" onClick={() => setGateOpen(false)}>
-              Keep editing
+            <Button variant="outline" asChild>
+              <Link href={`/countries/${country.code}/progress`}>Show progress</Link>
             </Button>
             {goReady ? (
               <Button asChild>
