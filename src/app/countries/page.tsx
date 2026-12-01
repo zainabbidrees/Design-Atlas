@@ -47,14 +47,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
-import {
-  Pagination,
-  PaginationContent,
-  PaginationItem,
-  PaginationLink,
-  PaginationPrevious,
-  PaginationNext,
-} from "@/components/ui/pagination";
+import { Pager } from "@/components/pager";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import {
   Globe,
@@ -173,10 +166,15 @@ const COUNTRIES: Country[] = [
 
 const PAGE_SIZE = 10;
 
-type FilterKey = "all" | "awaiting" | "draft" | "published";
+type FilterKey = "all" | "awaiting" | "progress" | "draft" | "published";
+// "Progress" gathers the mid-flow states — the agent is moving the country
+// forward (being worked, in test, or with an approver) and it isn't waiting on
+// you, a bare draft, or already published.
+const PROGRESS_STATUSES: StatusKind[] = ["in-progress", "in-test", "with-approver"];
 const FILTERS: { key: FilterKey; label: string; match: (c: Country) => boolean }[] = [
   { key: "all", label: "All", match: () => true },
   { key: "awaiting", label: "Awaiting you", match: (c) => c.status === "awaiting" },
+  { key: "progress", label: "Progress", match: (c) => PROGRESS_STATUSES.includes(c.status) },
   { key: "draft", label: "Drafts", match: (c) => c.status === "draft" },
   { key: "published", label: "Published", match: (c) => c.status === "published" },
 ];
@@ -879,48 +877,7 @@ export default function CountriesPage() {
                           filtered.length
                         )} of ${filtered.length}`}
                   </span>
-                  {pageCount > 1 && (
-                    <Pagination className="mx-0 w-auto justify-end">
-                      <PaginationContent>
-                        <PaginationItem>
-                          <PaginationPrevious
-                            href="#"
-                            aria-disabled={safePage === 1}
-                            className={safePage === 1 ? "pointer-events-none opacity-50" : ""}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              setPage((p) => Math.max(1, p - 1));
-                            }}
-                          />
-                        </PaginationItem>
-                        {Array.from({ length: pageCount }).map((_, i) => (
-                          <PaginationItem key={i}>
-                            <PaginationLink
-                              href="#"
-                              isActive={safePage === i + 1}
-                              onClick={(e) => {
-                                e.preventDefault();
-                                setPage(i + 1);
-                              }}
-                            >
-                              {i + 1}
-                            </PaginationLink>
-                          </PaginationItem>
-                        ))}
-                        <PaginationItem>
-                          <PaginationNext
-                            href="#"
-                            aria-disabled={safePage === pageCount}
-                            className={safePage === pageCount ? "pointer-events-none opacity-50" : ""}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              setPage((p) => Math.min(pageCount, p + 1));
-                            }}
-                          />
-                        </PaginationItem>
-                      </PaginationContent>
-                    </Pagination>
-                  )}
+                  <Pager page={safePage} pageCount={pageCount} onPageChange={setPage} />
                 </div>
               </div>
             )}

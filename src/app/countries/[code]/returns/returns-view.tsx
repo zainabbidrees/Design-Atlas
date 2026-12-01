@@ -19,6 +19,7 @@ import { countryName } from "@/lib/countries";
 import { OnboardStepper } from "@/components/onboard-stepper";
 import { useReviewMode, useSkipIntro, ReadOnlyFieldset, ViewOnlyBanner } from "@/components/read-only";
 import { Button } from "@/components/ui/button";
+import { Pager } from "@/components/pager";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -32,11 +33,6 @@ import {
 import { FREQUENCIES, DEADLINES } from "@/lib/fixed-fields";
 import { returnsForCountry, deadlineReading } from "@/lib/country-returns";
 import { ReturnTypeCombobox } from "@/components/return-type-combobox";
-import {
-  Popover,
-  PopoverTrigger,
-  PopoverContent,
-} from "@/components/ui/popover";
 import {
   Table,
   TableHeader,
@@ -122,10 +118,6 @@ const BE = "https://finances.belgium.be";
 const EU_DIR =
   "https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=celex:32006L0112";
 
-/* Which single value a pencil edits — each pencil opens a popup scoped to its
-   own field, not one combined form. */
-type EditField = "freq" | "deadline" | "nwd";
-
 type SourceKind = "guide" | "portal" | "directive" | "listing" | "note";
 type SourceRef = { label: string; url?: string; cite?: string; kind: SourceKind };
 type RowStatus = "cross-checked" | "requires-review" | "confirmed";
@@ -168,9 +160,24 @@ type Row = {
   nwdNote?: string;
   sources: SourceRef[];
   offsetStages: OffsetStages;
+  /** File names attached when the row was added by hand — no column of their
+      own any more, so they surface as a chip under the return-type name. */
+  attachments?: string[];
   status: RowStatus;
   concern?: string;
   selected: boolean;
+};
+
+/* What the "Add row" dialog hands back — a whole return type at once. */
+type NewReturn = {
+  name: string;
+  freq: string; // "" → not set yet
+  deadline: string | null;
+  deadlineNote?: string;
+  nextDue?: string | null;
+  nwd: number | null;
+  offsetStages: OffsetStages;
+  attachments: string[];
 };
 
 
@@ -438,9 +445,10 @@ export function ReturnTypesView({ code }: { code: string }) {
   const { overlay, hydrated, update: updateOverlay } = useWizardData(code);
   const [rows, setRows] = useState<Row[]>(() => makeRows(code, EMPTY_OVERLAY));
   const [query, setQuery] = useState("");
-  const [offsetId, setOffsetId] = useState<string | null>(null);
-  const [edit, setEdit] = useState<{ id: string; field: EditField } | null>(null);
+  // One Edit button per row opens the combined editor for that row.
+  const [editRowId, setEditRowId] = useState<string | null>(null);
   const [openRow, setOpenRow] = useState<Row | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
 
   // Re-seed the table from the saved overlay once it has hydrated (before any
   // edits here), so return types added on Step 1 appear and the ones not carried
@@ -537,19 +545,24 @@ export function ReturnTypesView({ code }: { code: string }) {
     }
     toast("Return type removed", reason ? { description: `Reason: ${reason}` } : undefined);
   }
-  function addRow(name: string) {
+  // The hand-add flow now collects the whole row up front — name, schedule,
+  // deadline, non-working days, offset and any files — rather than a bare name.
+  function addRow(data: NewReturn) {
     const id = `new-${Date.now()}`;
     setRows((p) => [
       ...p,
       {
         id,
-        ret: name,
-        freq: "Not set",
+        ret: data.name,
+        freq: data.freq || "Not set",
         isDefault: 0,
-        deadline: null,
-        nwd: null,
+        deadline: data.deadline,
+        deadlineNote: data.deadlineNote,
+        nextDue: data.nextDue ?? null,
+        nwd: data.nwd,
         sources: [{ label: "Added by hand", kind: "note" }],
-        offsetStages: { ...ZERO_OFFSET },
+        offsetStages: data.offsetStages,
+        attachments: data.attachments.length ? data.attachments : undefined,
         status: "requires-review",
         selected: true,
       },
@@ -559,46 +572,55 @@ export function ReturnTypesView({ code }: { code: string }) {
     const canonical = new Set(returnsForCountry(code).map((r) => r.ret));
     updateOverlay((o) => ({
       ...o,
-      removedReturnTypes: o.removedReturnTypes.filter((n) => n !== name),
+      removedReturnTypes: o.removedReturnTypes.filter((n) => n !== data.name),
       addedReturnTypes:
-        canonical.has(name) || o.addedReturnTypes.some((a) => a.name === name)
+        canonical.has(data.name) || o.addedReturnTypes.some((a) => a.name === data.name)
           ? o.addedReturnTypes
-          : [...o.addedReturnTypes, { name }],
+          : [...o.addedReturnTypes, { name: data.name }],
     }));
-    setEdit({ id, field: "freq" });
-    toast("Return type added", { description: `${name} — set its frequency and deadline.` });
+    toast("Return type added", {
+      description: data.freq ? `${data.name} · ${data.freq}` : `${data.name} — set its frequency.`,
+    });
   }
-  function attach(r: Row) {
-    toast.success("Attachment added", { description: `${r.ret} · ${r.freq}`, icon: doneIcon });
-  }
-  function saveOffset(
+  // The single row editor saves every field at once — schedule, deadline,
+  // non-working days and the manual offset — as one audit entry.
+  function saveRow(
     id: string,
-    stages: OffsetStages,
-    opts: { isDefault: boolean; applyToOthers: boolean },
+    data: {
+      freq: string;
+      deadline: string | null;
+      deadlineNote?: string;
+      nextDue?: string | null;
+      nwd: number | null;
+      offsetStages: OffsetStages;
+      isDefault: boolean;
+      applyOffsetToOthers: boolean;
+    },
   ) {
     setRows((p) =>
       p.map((r) => {
-        if (r.id === id) return { ...r, offsetStages: stages, isDefault: opts.isDefault ? 1 : 0 };
-        if (opts.applyToOthers && offsetTotal(r.offsetStages) === 0)
-          return { ...r, offsetStages: { ...stages } };
+        if (r.id === id)
+          return {
+            ...r,
+            freq: data.freq || r.freq,
+            deadline: data.deadline,
+            deadlineNote: data.deadlineNote,
+            nextDue: data.nextDue ?? null,
+            nwd: data.nwd,
+            offsetStages: data.offsetStages,
+            isDefault: data.isDefault ? 1 : 0,
+          };
+        if (data.applyOffsetToOthers && offsetTotal(r.offsetStages) === 0)
+          return { ...r, offsetStages: { ...data.offsetStages } };
         return r;
       }),
     );
-    toast.success("Offset saved", {
-      description:
-        offsetTotal(stages) === 0 ? "Set to no offset." : `${offsetTotal(stages)} days across the stages.`,
-      icon: doneIcon,
-    });
-  }
-  function saveEdit(id: string, patch: Partial<Row>) {
-    setRows((p) => p.map((r) => (r.id === id ? { ...r, ...patch } : r)));
     toast.success("Row updated", { icon: doneIcon });
   }
 
-  const offsetting = rows.find((r) => r.id === offsetId) ?? null;
-  const editing = edit ? rows.find((r) => r.id === edit.id) ?? null : null;
+  const editingRow = rows.find((r) => r.id === editRowId) ?? null;
   const otherZeroCount = rows.filter(
-    (r) => r.id !== offsetId && offsetTotal(r.offsetStages) === 0,
+    (r) => r.id !== editRowId && offsetTotal(r.offsetStages) === 0,
   ).length;
 
   return (
@@ -694,16 +716,13 @@ export function ReturnTypesView({ code }: { code: string }) {
                     </button>
                   )}
                 </div>
-                <ReturnTypeCombobox
-                  existing={rows.map((r) => r.ret)}
-                  onSelect={addRow}
-                  align="end"
-                  trigger={
-                    <Button variant="outline" className="h-10 shrink-0 px-4">
-                      <Plus /> Add return type
-                    </Button>
-                  }
-                />
+                <Button
+                  variant="outline"
+                  className="h-10 shrink-0 px-4"
+                  onClick={() => setAddOpen(true)}
+                >
+                  <Plus /> Add row
+                </Button>
               </div>
             </div>
 
@@ -711,7 +730,7 @@ export function ReturnTypesView({ code }: { code: string }) {
             <div className="overflow-hidden rounded-lg border border-border bg-card">
               {/* Dashboard-style listing: clean 14px row rhythm, no hard row
                   dividers, white card with alternating gray rows. */}
-              <Table className="w-full min-w-[1800px] table-fixed [&_td]:whitespace-normal [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr:nth-child(even)]:bg-muted/50 [&_tbody_tr:hover]:bg-muted">
+              <Table className="w-full min-w-[1600px] table-fixed [&_td]:whitespace-normal [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr:nth-child(even)]:bg-muted/50 [&_tbody_tr:hover]:bg-muted">
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-[3%]">
@@ -721,12 +740,15 @@ export function ReturnTypesView({ code }: { code: string }) {
                         aria-label="Select all"
                       />
                     </TableHead>
-                    <TableHead className="w-[11%]">Return type</TableHead>
+                    <TableHead className="w-[6%]">
+                      <span className="sr-only">Edit</span>
+                    </TableHead>
+                    <TableHead className="w-[13%]">Return type</TableHead>
                     <TableHead className="w-[11%] !px-2">Filing frequency</TableHead>
-                    <TableHead className="w-[12%]">Filing deadline</TableHead>
+                    <TableHead className="w-[13%]">Filing deadline</TableHead>
                     <TableHead className="w-[11%] text-center">Non-working days</TableHead>
-                    <TableHead className="w-[10%]">Sources</TableHead>
-                    <TableHead className="w-[10%]">
+                    <TableHead className="w-[11%]">Sources</TableHead>
+                    <TableHead className="w-[11%]">
                       <span className="inline-flex items-center gap-1.5">
                         Offset
                         <span className="rounded border border-border px-1 text-[10px] font-normal text-muted-foreground">
@@ -734,15 +756,14 @@ export function ReturnTypesView({ code }: { code: string }) {
                         </span>
                       </span>
                     </TableHead>
-                    <TableHead className="w-[8%]">Attachments</TableHead>
-                    <TableHead className="w-[8%]">
+                    <TableHead className="w-[9%]">
                       <ConfidenceFilterHeader
                         active={confLevels}
                         onChange={setConfLevels}
                         counts={confCounts}
                       />
                     </TableHead>
-                    <TableHead className="w-[9%] text-right">Status</TableHead>
+                    <TableHead className="w-[12%] text-right">Status</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -783,20 +804,44 @@ export function ReturnTypesView({ code }: { code: string }) {
                           />
                         </TableCell>
 
+                        {/* edit — leading action, beside the checkbox */}
+                        <TableCell>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setEditRowId(r.id)}
+                            aria-label={`Edit ${r.ret} ${r.freq}`}
+                          >
+                            <Pencil /> Edit
+                          </Button>
+                        </TableCell>
+
                         {/* return type */}
                         <TableCell>
-                          <div className="flex flex-col">
+                          <div className="flex flex-col gap-1">
                             <span className="text-[15px] font-medium text-foreground">{r.ret}</span>
                             {r.local && <span className="text-sm text-muted-foreground">{r.local}</span>}
+                            {r.attachments && r.attachments.length > 0 && (
+                              <span
+                                className="inline-flex w-fit items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[12px] text-muted-foreground"
+                                title={r.attachments.join(", ")}
+                              >
+                                <Paperclip className="size-3" aria-hidden />
+                                {r.attachments.length} file{r.attachments.length > 1 ? "s" : ""}
+                              </span>
+                            )}
                           </div>
                         </TableCell>
 
-                        {/* filing frequency (editable) */}
+                        {/* filing frequency — edited from the row's Edit button */}
                         <TableCell className="!px-2">
                           <div className="flex flex-col gap-0.5">
-                            <span className="flex items-center gap-1.5 text-foreground">
+                            <span
+                              className={
+                                r.freq === "Not set" ? "text-muted-foreground" : "text-foreground"
+                              }
+                            >
                               {r.freq}
-                              <EditPencil onClick={() => setEdit({ id: r.id, field: "freq" })} label={`Edit ${r.ret} frequency`} />
                             </span>
                             {r.freqNote && (
                               <span className="text-[13px] text-muted-foreground">{r.freqNote}</span>
@@ -804,39 +849,29 @@ export function ReturnTypesView({ code }: { code: string }) {
                           </div>
                         </TableCell>
 
-                        {/* filing deadline (editable / set) */}
+                        {/* filing deadline — edited from the row's Edit button */}
                         <TableCell>
                           {r.deadline ? (
                             <DeadlineCell
                               deadline={r.deadline}
                               deadlineNote={r.deadlineNote}
                               nextDue={r.nextDue}
-                              onEdit={() => setEdit({ id: r.id, field: "deadline" })}
-                              editLabel={`Edit ${r.ret} deadline`}
                             />
                           ) : (
-                            <Button variant="link" size="xs" className="h-auto p-0" onClick={() => setEdit({ id: r.id, field: "deadline" })}>
-                              <Pencil /> Set deadline
-                            </Button>
+                            <span className="text-muted-foreground">Not set</span>
                           )}
                         </TableCell>
 
-                        {/* non-working days (editable) */}
+                        {/* non-working days — edited from the row's Edit button */}
                         <TableCell className="text-center">
                           <div className="flex flex-col items-center gap-0.5">
-                            <span className="inline-flex items-center gap-1.5">
-                              {r.nwd === null ? (
-                                <span className="text-muted-foreground">—</span>
-                              ) : (
-                                <span className="text-foreground" data-numeric>
-                                  {r.nwd}
-                                </span>
-                              )}
-                              <EditPencil
-                                onClick={() => setEdit({ id: r.id, field: "nwd" })}
-                                label={`Edit ${r.ret} non-working days`}
-                              />
-                            </span>
+                            {r.nwd === null ? (
+                              <span className="text-muted-foreground">—</span>
+                            ) : (
+                              <span className="text-foreground" data-numeric>
+                                {r.nwd}
+                              </span>
+                            )}
                             {r.nwdNote && <span className="text-[13px] text-muted-foreground">{r.nwdNote}</span>}
                           </div>
                         </TableCell>
@@ -853,43 +888,15 @@ export function ReturnTypesView({ code }: { code: string }) {
                           </button>
                         </TableCell>
 
-                        {/* offset */}
+                        {/* offset — manual; edited from the row's Edit button */}
                         <TableCell>
-                          <div className="flex flex-col items-start gap-1">
-                            <span className="text-sm text-muted-foreground">
-                              {offsetTotal(r.offsetStages) === 0 ? (
-                                "No offset"
-                              ) : (
-                                <span className="text-foreground" data-numeric>
-                                  {offsetTotal(r.offsetStages)} days
-                                </span>
-                              )}
+                          {offsetTotal(r.offsetStages) === 0 ? (
+                            <span className="text-sm text-muted-foreground">No offset</span>
+                          ) : (
+                            <span className="text-sm text-foreground" data-numeric>
+                              {offsetTotal(r.offsetStages)} days
                             </span>
-                            <Button variant="link" size="xs" className="h-auto p-0" onClick={() => setOffsetId(r.id)}>
-                              <Pencil /> Set offset
-                            </Button>
-                          </div>
-                        </TableCell>
-
-                        {/* attachments */}
-                        <TableCell>
-                          <Popover>
-                            <PopoverTrigger asChild>
-                              <Button variant="outline">
-                                <Paperclip /> Attach
-                              </Button>
-                            </PopoverTrigger>
-                            <PopoverContent align="end" className="w-80 p-2">
-                              <div className="flex flex-col gap-3 rounded-lg border border-dashed border-border p-4">
-                                <p className="text-sm text-muted-foreground">
-                                  Add a file for this return type.
-                                </p>
-                                <Button variant="outline" size="sm" className="w-fit" onClick={() => attach(r)}>
-                                  <Paperclip /> Attach a file
-                                </Button>
-                              </div>
-                            </PopoverContent>
-                          </Popover>
+                          )}
                         </TableCell>
 
                         {/* confidence — how sure Fin is of this row's filled values */}
@@ -957,15 +964,9 @@ export function ReturnTypesView({ code }: { code: string }) {
               </Table>
             </div>
 
-            {/* Pagination */}
-            <div className="flex items-center justify-end gap-2 text-sm text-muted-foreground">
-              <Button variant="ghost" size="sm" disabled>
-                <ChevronLeft /> Previous
-              </Button>
-              <span data-numeric>Page 1 of 1</span>
-              <Button variant="ghost" size="sm" disabled>
-                Next <ChevronRight />
-              </Button>
+            {/* Pagination — the shared pager; hidden while the list fits one page. */}
+            <div className="flex items-center justify-end">
+              <Pager page={1} pageCount={1} onPageChange={() => {}} />
             </div>
           </ReadOnlyFieldset>
           </div>
@@ -1049,24 +1050,24 @@ export function ReturnTypesView({ code }: { code: string }) {
         </footer>
       </SidebarInset>
 
-      <OffsetDialog
-        key={offsetting?.id ?? "none-offset"}
-        row={offsetting}
-        otherZeroCount={otherZeroCount}
-        onClose={() => setOffsetId(null)}
-        onSave={(stages, opts) => {
-          if (offsetting) saveOffset(offsetting.id, stages, opts);
-          setOffsetId(null);
+      <AddRowDialog
+        key={addOpen ? "add-open" : "add-closed"}
+        open={addOpen}
+        existing={rows.map((r) => r.ret)}
+        onClose={() => setAddOpen(false)}
+        onAdd={(data) => {
+          addRow(data);
+          setAddOpen(false);
         }}
       />
-      <EditFieldDialog
-        key={edit ? `${edit.id}-${edit.field}` : "none-edit"}
-        row={editing}
-        field={edit?.field ?? null}
-        onClose={() => setEdit(null)}
-        onSave={(patch) => {
-          if (editing) saveEdit(editing.id, patch);
-          setEdit(null);
+      <EditRowDialog
+        key={editingRow?.id ?? "none-edit"}
+        row={editingRow}
+        otherZeroCount={otherZeroCount}
+        onClose={() => setEditRowId(null)}
+        onSave={(data) => {
+          if (editingRow) saveRow(editingRow.id, data);
+          setEditRowId(null);
         }}
       />
 
@@ -1196,20 +1197,6 @@ function EvidenceSection({ ev }: { ev: Evidence }) {
   );
 }
 
-/* ── Small parts ────────────────────────────────────────────────────────────── */
-function EditPencil({ onClick, label }: { onClick: () => void; label: string }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={label}
-      className="rounded-sm text-muted-foreground outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring/50"
-    >
-      <Pencil className="size-3.5" aria-hidden />
-    </button>
-  );
-}
-
 /* Removing a researched return type is an audit event, so Fin asks for the
    reason before it goes — the note rides along to the audit trail. */
 function DeleteReturnDialog({
@@ -1284,14 +1271,10 @@ function DeadlineCell({
   deadline,
   deadlineNote,
   nextDue,
-  onEdit,
-  editLabel,
 }: {
   deadline: string;
   deadlineNote?: string;
   nextDue?: string | null;
-  onEdit: () => void;
-  editLabel: string;
 }) {
   const [showNote, setShowNote] = useState(false);
   return (
@@ -1316,7 +1299,6 @@ function DeadlineCell({
             {deadline}
           </span>
         )}
-        <EditPencil onClick={onEdit} label={editLabel} />
       </span>
       {deadlineNote && showNote && (
         <span className="text-[13px] text-muted-foreground">{deadlineNote}</span>
@@ -1347,158 +1329,264 @@ function StatusTag({ status }: { status: RowStatus }) {
   return null;
 }
 
-/* ── Edit field dialog — one value at a time ─────────────────────────────────
-   Each pencil opens a popup scoped to the value it sits beside: frequency,
-   deadline (with its detail + next due), or non-working days — never one
-   combined form. Larger type and inputs for an easy, readable edit. */
-function EditFieldDialog({
-  row,
-  field,
+/* ── Add row dialog — the whole return type in one pass ───────────────────────
+   The hand-add flow collects everything a researched row carries: the return
+   type, its schedule and deadline, non-working days, the staged offset, and any
+   supporting files — so a hand-added row lands as complete as Fin's own. */
+function AddRowDialog({
+  open,
+  existing,
   onClose,
-  onSave,
+  onAdd,
 }: {
-  row: Row | null;
-  field: EditField | null;
+  open: boolean;
+  existing: string[];
   onClose: () => void;
-  onSave: (patch: Partial<Row>) => void;
+  onAdd: (data: NewReturn) => void;
 }) {
-  const [freq, setFreq] = useState(row?.freq ?? "");
-  const [deadline, setDeadline] = useState(row?.deadline ?? "");
-  const [nextDue, setNextDue] = useState(row?.nextDue ?? "");
-  const [note, setNote] = useState(row?.deadlineNote ?? "");
-  const [nwd, setNwd] = useState(row?.nwd != null ? String(row.nwd) : "");
+  const [name, setName] = useState("");
+  const [freq, setFreq] = useState("");
+  const [deadline, setDeadline] = useState("");
+  const [note, setNote] = useState("");
+  const [nextDue, setNextDue] = useState("");
+  const [nwd, setNwd] = useState("");
+  const [offset, setOffset] = useState<Record<keyof OffsetStages, string>>({
+    dataDue: "",
+    prepare: "",
+    review: "",
+    approve: "",
+    submit: "",
+  });
+  const [files, setFiles] = useState<string[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
 
-  if (!row || !field) return null;
-
-  const title =
-    field === "freq"
-      ? "Edit filing frequency"
-      : field === "deadline"
-        ? "Edit filing deadline"
-        : "Edit non-working days";
+  const num = (s: string) => {
+    const n = parseInt(s, 10);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (field === "freq") {
-      onSave({ freq: freq.trim() || row!.freq });
-    } else if (field === "deadline") {
-      onSave({
-        deadline: deadline.trim() || null,
-        deadlineNote: note.trim() || undefined,
-        nextDue: nextDue.trim() || null,
-      });
-    } else {
-      onSave({ nwd: nwd.trim() === "" ? null : Number(nwd) });
-    }
+    if (!name) return;
+    onAdd({
+      name,
+      freq,
+      deadline: deadline.trim() || null,
+      deadlineNote: note.trim() || undefined,
+      nextDue: nextDue.trim() || null,
+      nwd: nwd.trim() === "" ? null : Number(nwd),
+      offsetStages: {
+        dataDue: num(offset.dataDue),
+        prepare: num(offset.prepare),
+        review: num(offset.review),
+        approve: num(offset.approve),
+        submit: num(offset.submit),
+      },
+      attachments: files,
+    });
   }
 
   return (
-    <Dialog open={!!row} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="gap-6 p-7 data-[size=default]:sm:max-w-xl">
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[90vh] gap-6 overflow-y-auto p-8 sm:max-w-2xl">
         <DialogHeader className="gap-3">
           <div className="flex items-center gap-3">
             <Fin state="listening" size={36} className="shrink-0 text-primary" decorative />
-            <DialogTitle className="text-xl">{title}</DialogTitle>
+            <DialogTitle className="text-xl">Add a row</DialogTitle>
           </div>
           <DialogDescription className="text-[15px]">
-            <span className="font-medium text-foreground">{row.ret}</span> — changes are kept in the audit trail.
+            Fill in what you know — it lands as a row to review, and flows on to the later steps.
           </DialogDescription>
         </DialogHeader>
-        <form id="edit-field-form" className="py-1" onSubmit={submit}>
+
+        <form id="add-row-form" className="py-1" onSubmit={submit}>
           <FieldGroup>
-            {field === "freq" && (
-              <Field>
-                <FieldLabel htmlFor="e-freq" className="text-[15px]">
-                  Filing frequency
-                </FieldLabel>
-                <Select value={freq} onValueChange={setFreq}>
-                  <SelectTrigger id="e-freq" className="h-11 w-full text-[15px]">
-                    <SelectValue placeholder="Select a frequency" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {FREQUENCIES.map((f) => (
-                      <SelectItem key={f} value={f}>
-                        {f}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-            )}
+            {/* return type — the one required value */}
+            <Field>
+              <FieldLabel className="text-[15px]">
+                Return type <span className="text-attention-foreground">*</span>
+              </FieldLabel>
+              <ReturnTypeCombobox
+                existing={existing}
+                onSelect={setName}
+                align="start"
+                trigger={
+                  <button
+                    type="button"
+                    className="flex h-11 w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 text-[15px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                  >
+                    <span className={name ? "text-foreground" : "text-muted-foreground"}>
+                      {name || "Select a return type"}
+                    </span>
+                    <ChevronRight className="size-4 shrink-0 rotate-90 text-muted-foreground" aria-hidden />
+                  </button>
+                }
+              />
+            </Field>
 
-            {field === "deadline" && (
-              <>
-                <Field>
-                  <FieldLabel htmlFor="e-deadline" className="text-[15px]">
-                    Filing deadline
-                  </FieldLabel>
-                  <Select value={deadline} onValueChange={setDeadline}>
-                    <SelectTrigger id="e-deadline" className="h-11 w-full text-[15px]">
-                      <SelectValue placeholder="Select a deadline" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {DEADLINES.map((d) => (
-                        <SelectItem key={d} value={d}>
-                          {d}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="e-note" className="text-[15px]">
-                    Deadline detail
-                  </FieldLabel>
-                  <Textarea
-                    id="e-note"
-                    rows={2}
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                    className="text-[15px]"
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="e-next" className="text-[15px]">
-                    Next due
-                  </FieldLabel>
-                  <Input
-                    id="e-next"
-                    value={nextDue}
-                    placeholder="e.g. 20 Dec 2026"
-                    onChange={(e) => setNextDue(e.target.value)}
-                    className="h-11 text-[15px]"
-                  />
-                </Field>
-              </>
-            )}
+            {/* filing frequency */}
+            <Field>
+              <FieldLabel htmlFor="a-freq" className="text-[15px]">
+                Filing frequency
+              </FieldLabel>
+              <Select value={freq} onValueChange={setFreq}>
+                <SelectTrigger id="a-freq" className="h-11 w-full text-[15px]">
+                  <SelectValue placeholder="Select a frequency" />
+                </SelectTrigger>
+                <SelectContent>
+                  {FREQUENCIES.map((f) => (
+                    <SelectItem key={f} value={f}>
+                      {f}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
 
-            {field === "nwd" && (
-              <Field>
-                <FieldLabel htmlFor="e-nwd" className="text-[15px]">
-                  Non-working days
-                </FieldLabel>
-                <Input
-                  id="e-nwd"
-                  inputMode="numeric"
-                  value={nwd}
-                  placeholder="e.g. 3"
-                  onChange={(e) => setNwd(e.target.value.replace(/[^0-9]/g, ""))}
-                  className="h-11 w-28 text-[15px]"
-                  autoFocus
-                />
-                <p className="text-[13px] text-muted-foreground">
-                  How many non-working days fall inside this filing window. Leave blank for none.
-                </p>
-              </Field>
-            )}
+            {/* filing deadline + detail + next due */}
+            <Field>
+              <FieldLabel htmlFor="a-deadline" className="text-[15px]">
+                Filing deadline
+              </FieldLabel>
+              <Select value={deadline} onValueChange={setDeadline}>
+                <SelectTrigger id="a-deadline" className="h-11 w-full text-[15px]">
+                  <SelectValue placeholder="Select a deadline" />
+                </SelectTrigger>
+                <SelectContent>
+                  {DEADLINES.map((d) => (
+                    <SelectItem key={d} value={d}>
+                      {d}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="a-note" className="text-[15px]">
+                Deadline detail <span className="text-muted-foreground">(optional)</span>
+              </FieldLabel>
+              <Textarea
+                id="a-note"
+                rows={2}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="e.g. moves to the next working day on a weekend or holiday"
+                className="text-[15px]"
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="a-next" className="text-[15px]">
+                Next due <span className="text-muted-foreground">(optional)</span>
+              </FieldLabel>
+              <Input
+                id="a-next"
+                value={nextDue}
+                placeholder="e.g. 20 Dec 2026"
+                onChange={(e) => setNextDue(e.target.value)}
+                className="h-11 text-[15px]"
+              />
+            </Field>
+
+            {/* non-working days */}
+            <Field>
+              <FieldLabel htmlFor="a-nwd" className="text-[15px]">
+                Non-working days
+              </FieldLabel>
+              <Input
+                id="a-nwd"
+                inputMode="numeric"
+                value={nwd}
+                placeholder="e.g. 3"
+                onChange={(e) => setNwd(e.target.value.replace(/[^0-9]/g, ""))}
+                className="h-11 w-28 text-[15px]"
+              />
+              <p className="text-[13px] text-muted-foreground">
+                How many non-working days fall inside the filing window. Leave blank for none.
+              </p>
+            </Field>
+
+            {/* offset — the staged days before submission is due */}
+            <Field>
+              <FieldLabel className="text-[15px]">
+                Offset <span className="text-muted-foreground">(days per stage)</span>
+              </FieldLabel>
+              <div className="flex flex-wrap gap-3">
+                {OFFSET_STAGES.map((s) => (
+                  <div key={s.key} className="flex flex-col gap-1">
+                    <label htmlFor={`a-off-${s.key}`} className="text-[13px] text-muted-foreground">
+                      {s.label}
+                    </label>
+                    <Input
+                      id={`a-off-${s.key}`}
+                      inputMode="numeric"
+                      value={offset[s.key]}
+                      placeholder="0"
+                      onChange={(e) =>
+                        setOffset((p) => ({ ...p, [s.key]: e.target.value.replace(/[^0-9]/g, "") }))
+                      }
+                      className="h-11 w-16 text-center text-[15px]"
+                    />
+                  </div>
+                ))}
+              </div>
+            </Field>
+
+            {/* attachments — real files the user picks, shown as chips */}
+            <Field>
+              <FieldLabel className="text-[15px]">
+                Attachments <span className="text-muted-foreground">(optional)</span>
+              </FieldLabel>
+              <input
+                ref={fileInput}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const picked = Array.from(e.target.files ?? []).map((f) => f.name);
+                  if (picked.length) setFiles((p) => [...p, ...picked]);
+                  e.target.value = "";
+                }}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-fit"
+                onClick={() => fileInput.current?.click()}
+              >
+                <Paperclip /> Attach a file
+              </Button>
+              {files.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {files.map((f, idx) => (
+                    <span
+                      key={`${f}-${idx}`}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-muted py-1 pl-2.5 pr-1 text-[13px] text-foreground"
+                    >
+                      <Paperclip className="size-3 text-muted-foreground" aria-hidden />
+                      <span className="max-w-[16rem] truncate">{f}</span>
+                      <button
+                        type="button"
+                        onClick={() => setFiles((p) => p.filter((_, j) => j !== idx))}
+                        aria-label={`Remove ${f}`}
+                        className="flex size-5 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </Field>
           </FieldGroup>
         </form>
+
         <DialogFooter>
           <DialogClose asChild>
             <Button variant="ghost">Cancel</Button>
           </DialogClose>
-          <Button type="submit" form="edit-field-form">
-            Save
+          <Button type="submit" form="add-row-form" disabled={!name}>
+            <Plus /> Add row
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1506,8 +1594,12 @@ function EditFieldDialog({
   );
 }
 
-/* ── Offset editor ──────────────────────────────────────────────────────────── */
-function OffsetDialog({
+/* ── Edit row dialog — every editable value of a row, in one place ─────────────
+   One Edit button per row opens this: filing frequency, deadline (with its
+   detail and next due), non-working days, and the manual offset — the fields
+   that used to each carry their own pencil. Offset is flagged Manual, since it
+   is set by hand rather than researched. */
+function EditRowDialog({
   row,
   otherZeroCount,
   onClose,
@@ -1516,113 +1608,215 @@ function OffsetDialog({
   row: Row | null;
   otherZeroCount: number;
   onClose: () => void;
-  onSave: (stages: OffsetStages, opts: { isDefault: boolean; applyToOthers: boolean }) => void;
+  onSave: (data: {
+    freq: string;
+    deadline: string | null;
+    deadlineNote?: string;
+    nextDue?: string | null;
+    nwd: number | null;
+    offsetStages: OffsetStages;
+    isDefault: boolean;
+    applyOffsetToOthers: boolean;
+  }) => void;
 }) {
   const seed = row?.offsetStages ?? ZERO_OFFSET;
-  const [vals, setVals] = useState<Record<keyof OffsetStages, string>>({
-    dataDue: String(seed.dataDue),
-    prepare: String(seed.prepare),
-    review: String(seed.review),
-    approve: String(seed.approve),
-    submit: String(seed.submit),
+  const [freq, setFreq] = useState(row?.freq && row.freq !== "Not set" ? row.freq : "");
+  const [deadline, setDeadline] = useState(row?.deadline ?? "");
+  const [note, setNote] = useState(row?.deadlineNote ?? "");
+  const [nextDue, setNextDue] = useState(row?.nextDue ?? "");
+  const [nwd, setNwd] = useState(row?.nwd != null ? String(row.nwd) : "");
+  const [offset, setOffset] = useState<Record<keyof OffsetStages, string>>({
+    dataDue: seed.dataDue ? String(seed.dataDue) : "",
+    prepare: seed.prepare ? String(seed.prepare) : "",
+    review: seed.review ? String(seed.review) : "",
+    approve: seed.approve ? String(seed.approve) : "",
+    submit: seed.submit ? String(seed.submit) : "",
   });
   const [isDefault, setIsDefault] = useState(row?.isDefault === 1);
   const [applyOthers, setApplyOthers] = useState(false);
 
   if (!row) return null;
+
   const num = (s: string) => {
     const n = parseInt(s, 10);
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
 
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    onSave({
+      freq,
+      deadline: deadline.trim() || null,
+      deadlineNote: note.trim() || undefined,
+      nextDue: nextDue.trim() || null,
+      nwd: nwd.trim() === "" ? null : Number(nwd),
+      offsetStages: {
+        dataDue: num(offset.dataDue),
+        prepare: num(offset.prepare),
+        review: num(offset.review),
+        approve: num(offset.approve),
+        submit: num(offset.submit),
+      },
+      isDefault,
+      applyOffsetToOthers: applyOthers,
+    });
+  }
+
   return (
     <Dialog open={!!row} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <div className="flex items-center gap-2.5">
-            <Fin state="listening" size={28} className="shrink-0 text-primary" decorative />
-            <DialogTitle>Offset</DialogTitle>
+      <DialogContent className="max-h-[90vh] gap-6 overflow-y-auto p-8 sm:max-w-2xl">
+        <DialogHeader className="gap-3">
+          <div className="flex items-center gap-3">
+            <Fin state="listening" size={36} className="shrink-0 text-primary" decorative />
+            <DialogTitle className="text-xl">Edit row</DialogTitle>
           </div>
-          <p className="text-sm font-medium text-foreground">
-            {row.ret} · {row.freq}
-          </p>
-          <DialogDescription>
-            The number of days each stage takes before submission is due. Leave a stage blank
-            for zero days.
+          <DialogDescription className="text-[15px]">
+            <span className="font-medium text-foreground">{row.ret}</span> — changes are kept in the audit trail.
           </DialogDescription>
         </DialogHeader>
-        <form
-          id="offset-form"
-          className="py-1"
-          onSubmit={(e) => {
-            e.preventDefault();
-            onSave(
-              {
-                dataDue: num(vals.dataDue),
-                prepare: num(vals.prepare),
-                review: num(vals.review),
-                approve: num(vals.approve),
-                submit: num(vals.submit),
-              },
-              { isDefault, applyToOthers: applyOthers },
-            );
-          }}
-        >
-          <div className="relative flex flex-col pl-7">
-            <span className="absolute bottom-4 left-[9px] top-1.5 w-px bg-border" aria-hidden />
-            {OFFSET_STAGES.map((s) => (
-              <div key={s.key} className="relative pb-4">
-                <span className="absolute -left-7 top-0.5 size-3.5 rounded-full border-2 border-border bg-background" aria-hidden />
-                <label htmlFor={`off-${s.key}`} className="text-sm font-medium text-foreground">
-                  {s.label}
-                </label>
-                <div className="mt-1.5 flex items-center gap-2">
-                  <Input
-                    id={`off-${s.key}`}
-                    inputMode="numeric"
-                    value={vals[s.key]}
-                    onChange={(e) => setVals((p) => ({ ...p, [s.key]: e.target.value.replace(/[^0-9]/g, "") }))}
-                    className="w-16 text-center"
-                  />
-                  <span className="text-sm text-muted-foreground">days</span>
-                </div>
-              </div>
-            ))}
-            <div className="relative">
-              <span className="absolute -left-7 top-0.5 size-3.5 rounded-full bg-primary" aria-hidden />
-              <span className="text-sm font-medium text-primary">Submission due</span>
-            </div>
-          </div>
 
-          <div className="my-4 h-px bg-border" />
+        <form id="edit-row-form" className="py-1" onSubmit={submit}>
+          <FieldGroup>
+            {/* filing frequency */}
+            <Field>
+              <FieldLabel htmlFor="er-freq" className="text-[15px]">
+                Filing frequency
+              </FieldLabel>
+              <Select value={freq} onValueChange={setFreq}>
+                <SelectTrigger id="er-freq" className="h-11 w-full text-[15px]">
+                  <SelectValue placeholder="Select a frequency" />
+                </SelectTrigger>
+                <SelectContent>
+                  {FREQUENCIES.map((f) => (
+                    <SelectItem key={f} value={f}>
+                      {f}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
 
-          <div className="flex flex-col gap-3">
-            <label className="flex items-start gap-2.5">
-              <Checkbox checked={isDefault} onCheckedChange={(v) => setIsDefault(v === true)} className="mt-0.5" />
-              <span className="flex flex-col">
-                <span className="text-sm font-medium text-foreground">Default frequency for {row.ret}</span>
-                <span className="text-xs text-muted-foreground">Used for a client whose frequency is not set.</span>
-              </span>
-            </label>
-            {otherZeroCount > 0 && (
-              <label className="flex items-center gap-2.5">
-                <Checkbox checked={applyOthers} onCheckedChange={(v) => setApplyOthers(v === true)} />
-                <span className="text-sm text-foreground">
-                  Use this offset for the {otherZeroCount} other row{otherZeroCount > 1 ? "s" : ""} still at zero
+            {/* filing deadline + detail + next due */}
+            <Field>
+              <FieldLabel htmlFor="er-deadline" className="text-[15px]">
+                Filing deadline
+              </FieldLabel>
+              <Select value={deadline} onValueChange={setDeadline}>
+                <SelectTrigger id="er-deadline" className="h-11 w-full text-[15px]">
+                  <SelectValue placeholder="Select a deadline" />
+                </SelectTrigger>
+                <SelectContent>
+                  {DEADLINES.map((d) => (
+                    <SelectItem key={d} value={d}>
+                      {d}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="er-note" className="text-[15px]">
+                Deadline detail <span className="text-muted-foreground">(optional)</span>
+              </FieldLabel>
+              <Textarea
+                id="er-note"
+                rows={2}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="e.g. moves to the next working day on a weekend or holiday"
+                className="text-[15px]"
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="er-next" className="text-[15px]">
+                Next due <span className="text-muted-foreground">(optional)</span>
+              </FieldLabel>
+              <Input
+                id="er-next"
+                value={nextDue}
+                placeholder="e.g. 20 Dec 2026"
+                onChange={(e) => setNextDue(e.target.value)}
+                className="h-11 text-[15px]"
+              />
+            </Field>
+
+            {/* non-working days */}
+            <Field>
+              <FieldLabel htmlFor="er-nwd" className="text-[15px]">
+                Non-working days
+              </FieldLabel>
+              <Input
+                id="er-nwd"
+                inputMode="numeric"
+                value={nwd}
+                placeholder="e.g. 3"
+                onChange={(e) => setNwd(e.target.value.replace(/[^0-9]/g, ""))}
+                className="h-11 w-28 text-[15px]"
+              />
+              <p className="text-[13px] text-muted-foreground">
+                How many non-working days fall inside the filing window. Leave blank for none.
+              </p>
+            </Field>
+
+            {/* offset — set by hand, so flagged Manual */}
+            <Field>
+              <FieldLabel className="flex items-center gap-2 text-[15px]">
+                Offset
+                <span className="rounded border border-border px-1 text-[10px] font-normal text-muted-foreground">
+                  Manual
                 </span>
-              </label>
-            )}
-          </div>
+                <span className="text-[13px] font-normal text-muted-foreground">(days per stage)</span>
+              </FieldLabel>
+              <div className="flex flex-wrap gap-3">
+                {OFFSET_STAGES.map((s) => (
+                  <div key={s.key} className="flex flex-col gap-1">
+                    <label htmlFor={`er-off-${s.key}`} className="text-[13px] text-muted-foreground">
+                      {s.label}
+                    </label>
+                    <Input
+                      id={`er-off-${s.key}`}
+                      inputMode="numeric"
+                      value={offset[s.key]}
+                      placeholder="0"
+                      onChange={(e) =>
+                        setOffset((p) => ({ ...p, [s.key]: e.target.value.replace(/[^0-9]/g, "") }))
+                      }
+                      className="h-11 w-16 text-center text-[15px]"
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="mt-3 flex flex-col gap-3">
+                <label className="flex items-start gap-2.5">
+                  <Checkbox checked={isDefault} onCheckedChange={(v) => setIsDefault(v === true)} className="mt-0.5" />
+                  <span className="flex flex-col">
+                    <span className="text-sm font-medium text-foreground">Default offset for {row.ret}</span>
+                    <span className="text-xs text-muted-foreground">Used for a client whose offset is not set.</span>
+                  </span>
+                </label>
+                {otherZeroCount > 0 && (
+                  <label className="flex items-center gap-2.5">
+                    <Checkbox checked={applyOthers} onCheckedChange={(v) => setApplyOthers(v === true)} />
+                    <span className="text-sm text-foreground">
+                      Use this offset for the {otherZeroCount} other row{otherZeroCount > 1 ? "s" : ""} still at zero
+                    </span>
+                  </label>
+                )}
+              </div>
+            </Field>
+          </FieldGroup>
         </form>
+
         <DialogFooter>
           <DialogClose asChild>
             <Button variant="ghost">Cancel</Button>
           </DialogClose>
-          <Button type="submit" form="offset-form">
-            Save offset
+          <Button type="submit" form="edit-row-form">
+            Save changes
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
+

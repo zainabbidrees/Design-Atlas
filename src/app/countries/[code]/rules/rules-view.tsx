@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
+import { Pager } from "@/components/pager";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -170,11 +171,25 @@ const RULES_SUBTASKS = ["Form boxes", "Field-map matches"];
 type TabKey = "field-map" | "list-columns" | "is-required" | "dropdown" | "mandatory";
 
 /* A box the expert added by hand on a form page (via "Add a box on this page"). */
-/* A box position on the form, as a percentage of the page (0–100 on each axis). */
-type BoxCoord = { x: number; y: number };
-type AddedBox = { name: string; description: string; pos?: BoxCoord };
+/* A box region on the form, as a rectangle in percent of the page (0–100 on each
+   axis): (x1,y1) is one corner, (x2,y2) the opposite one — like a crop. */
+type BoxRect = { x1: number; y1: number; x2: number; y2: number };
+type AddedBox = { name: string; description: string; pos?: BoxRect };
 
 const clampPct = (n: number) => Math.min(100, Math.max(0, Math.round(n)));
+
+/* Order the corners so x1/y1 is top-left and x2/y2 bottom-right, whichever way
+   the rectangle was dragged. */
+const normRect = (r: BoxRect): BoxRect => ({
+  x1: Math.min(r.x1, r.x2),
+  y1: Math.min(r.y1, r.y2),
+  x2: Math.max(r.x1, r.x2),
+  y2: Math.max(r.y1, r.y2),
+});
+
+/* A centred starting rectangle shown when a page is first chosen — drag over the
+   form to redraw it, or nudge an edge with the coordinate inputs. */
+const DEFAULT_RECT: BoxRect = { x1: 35, y1: 45, x2: 65, y2: 55 };
 
 /* Fin marks every toast — the agent's voice on a status message (same pattern as
    the earlier steps), so an alert never reads as a bare system notice. */
@@ -277,7 +292,10 @@ export function RulesView({ country }: { country: Country }) {
   React.useEffect(() => {
     if (review) return;
     if (status === "pending") setGateOpen(true);
-    else if (status === "approved" || status === "rejected") setDecisionOpen(true);
+    // An approved step already shows the locked "approved" banner, so arriving
+    // here (e.g. stepping forward from Step 3) shouldn't be interrupted by the
+    // decision modal. Only a sent-back step auto-surfaces — the expert must act.
+    else if (status === "rejected") setDecisionOpen(true);
   }, [status, review]);
 
   // The "Go to approvals" button surfaces a beat after the gate opens — the
@@ -320,7 +338,7 @@ export function RulesView({ country }: { country: Country }) {
     name: string;
     description: string;
     page: number | null;
-    pos: BoxCoord | null;
+    pos: BoxRect | null;
   }) {
     const key = `field-map:${returnType}`;
     // Build over the same visible (non-confidential) columns the field-map table
@@ -332,7 +350,7 @@ export function RulesView({ country }: { country: Country }) {
       .map((i) => BOX_COLUMNS[i])
       .map((c) =>
         c.key === "iso_code"
-          ? "DE"
+          ? country.code.toUpperCase()
           : c.key === "box_name"
             ? name
             : c.key === "page_reference"
@@ -447,6 +465,7 @@ export function RulesView({ country }: { country: Country }) {
               {/* Box mapping tabs + table */}
               <BoxMappingCard
                 returnType={returnType}
+                iso={country.code.toUpperCase()}
                 tab={tab}
                 onTab={setTab}
                 overrides={tableOverrides}
@@ -925,7 +944,7 @@ function PageViewer({
               {showBoxes &&
                 added
                   .filter((b) => b.pos)
-                  .map((b) => <CoordPin key={b.name} x={b.pos!.x} y={b.pos!.y} label={b.name} />)}
+                  .map((b) => <CoordRect key={b.name} rect={b.pos!} label={b.name} />)}
             </div>
           </div>
 
@@ -967,7 +986,7 @@ function PageViewer({
                           className="ml-auto shrink-0 rounded bg-background px-1.5 py-0.5 text-[11px] text-muted-foreground"
                           data-numeric
                         >
-                          X {b.pos.x} · Y {b.pos.y}
+                          {b.pos.x1},{b.pos.y1} · {b.pos.x2},{b.pos.y2}
                         </span>
                       )}
                     </div>
@@ -1315,6 +1334,7 @@ const PAGE_SIZE = 10;
 
 function BoxMappingCard({
   returnType,
+  iso,
   tab,
   onTab,
   overrides,
@@ -1322,6 +1342,9 @@ function BoxMappingCard({
   onAddBox,
 }: {
   returnType: string;
+  // The onboarded country's ISO code, shown in the iso_code column (the source
+  // workbook is Germany's, so the stored value is always "DE").
+  iso: string;
   tab: TabKey;
   onTab: (t: TabKey) => void;
   // Edits, keyed by `${tab}:${returnType}`. Lifted to the parent so the page
@@ -1358,7 +1381,7 @@ function BoxMappingCard({
       return {
         columns: keepIdx.map((i) => BOX_COLUMNS[i].label),
         letters: keepIdx.map((i) => BOX_COLUMNS[i].letter),
-        rows: allRows.map((r) => keepIdx.map((i) => r[i])),
+        rows: allRows.map((r) => keepIdx.map((i) => (BOX_COLUMNS[i].key === "iso_code" ? iso : r[i]))),
         blurb: `${allRows.length} return boxes — the mapping the SQL spec is built from.`,
       };
     }
@@ -1670,17 +1693,11 @@ function BoxMappingCard({
       </Table>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-4">
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" disabled={pageSafe === 0} onClick={() => setPage(pageSafe - 1)}>
-            <ChevronLeft /> Previous
-          </Button>
-          <span className="text-sm text-muted-foreground" data-numeric>
-            Page {pageSafe + 1} of {pageCount}
-          </span>
-          <Button variant="outline" size="sm" disabled={pageSafe >= pageCount - 1} onClick={() => setPage(pageSafe + 1)}>
-            Next <ChevronRight />
-          </Button>
-        </div>
+        <Pager
+          page={pageSafe + 1}
+          pageCount={pageCount}
+          onPageChange={(p) => setPage(p - 1)}
+        />
         <div className="flex items-center gap-3">
           {dirty && <span className="text-sm text-attention-foreground" aria-live="polite">Unsaved changes</span>}
           <Button variant="outline" size="sm" onClick={() => toast("Exporting CSV…", { icon: finWorking })}>
@@ -1922,163 +1939,144 @@ function BoxEvidenceSection({ ev }: { ev: BoxEvidence }) {
 
 /* ── Add a box — the dialog behind "Add a box on this page" / "Add box" ──────── */
 
-/* A marker at a page coordinate (percent of the page on each axis). Used both on
-   the live page in the viewer and inside the Add-a-box position picker. */
-function CoordPin({ x, y, label }: { x: number; y: number; label?: string }) {
+/* The box region drawn on the page (a rectangle in percent of the page, like a
+   crop). Used both on the live page in the viewer and inside the Add-a-box
+   position picker; the corner handles mark (x1,y1) and (x2,y2). */
+function CoordRect({ rect, label }: { rect: BoxRect; label?: string }) {
+  const r = normRect(rect);
+  const handle =
+    "absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-primary shadow";
   return (
     <span
-      className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2"
-      style={{ left: `${x}%`, top: `${y}%` }}
+      className="pointer-events-none absolute z-10 rounded-sm border-2 border-primary bg-primary/15"
+      style={{
+        left: `${r.x1}%`,
+        top: `${r.y1}%`,
+        width: `${r.x2 - r.x1}%`,
+        height: `${r.y2 - r.y1}%`,
+      }}
       aria-hidden
     >
-      <span className="relative grid place-items-center">
-        <span className="absolute size-5 rounded-full bg-primary/25" />
-        <span className="size-2.5 rounded-full border-2 border-white bg-primary shadow" />
-        {label && (
-          <span
-            className="absolute left-1/2 top-4 -translate-x-1/2 whitespace-nowrap rounded bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground shadow"
-            data-numeric
-          >
-            {label}
-          </span>
-        )}
-      </span>
+      <span className={cn(handle, "left-0 top-0")} />
+      <span className={cn(handle, "left-full top-full")} />
+      {label && (
+        <span
+          className="absolute bottom-full left-0 mb-0.5 whitespace-nowrap rounded bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground shadow"
+          data-numeric
+        >
+          {label}
+        </span>
+      )}
     </span>
   );
 }
 
-/* The box-position picker: drag anywhere on the page preview to place the box, or
-   type the X / Y coordinates. Both stay in sync; coordinates are a percent of the
-   page, so they line up with the marker shown on the live form. */
+/* The box-region picker: drag a rectangle over the page preview to mark the box
+   — like a crop — or type the X1 / Y1 / X2 / Y2 coordinates. Both stay in sync;
+   coordinates are a percent of the page, so the rectangle lines up with the one
+   shown on the live form. */
 function BoxPositionField({
   page,
   pos,
   onChange,
 }: {
   page: AnnPage;
-  pos: BoxCoord | null;
-  onChange: (c: BoxCoord) => void;
+  pos: BoxRect | null;
+  onChange: (r: BoxRect) => void;
 }) {
   const surfaceRef = React.useRef<HTMLDivElement>(null);
-  const dragging = React.useRef(false);
-  // After a drop, the surface magnifies so the placement can be checked and
-  // nudged precisely; the zoom is anchored on a fixed point (the drop spot) so
-  // the view stays steady while the pin is dragged, and × returns to full page.
-  const [zoomed, setZoomed] = React.useState(false);
-  const [origin, setOrigin] = React.useState<BoxCoord>({ x: 50, y: 50 });
-  const ZOOM = 2.6;
+  // While a drag is in progress we hold the fixed corner the rectangle grows from.
+  const drawing = React.useRef(false);
+  const start = React.useRef<{ x: number; y: number } | null>(null);
 
-  // Screen fraction → page fraction. While zoomed the content is scaled around
-  // `origin`, so the pointer is un-projected through that same transform.
-  function coordsFromEvent(e: React.PointerEvent): BoxCoord | null {
+  // Pointer → page fraction, as a whole-percent point clamped to the page.
+  function pointFromEvent(e: React.PointerEvent): { x: number; y: number } | null {
     const el = surfaceRef.current;
     if (!el) return null;
     const rect = el.getBoundingClientRect();
-    let fx = (e.clientX - rect.left) / rect.width;
-    let fy = (e.clientY - rect.top) / rect.height;
-    if (zoomed) {
-      fx = origin.x / 100 + (fx - origin.x / 100) / ZOOM;
-      fy = origin.y / 100 + (fy - origin.y / 100) / ZOOM;
-    }
-    return { x: clampPct(fx * 100), y: clampPct(fy * 100) };
+    return {
+      x: clampPct(((e.clientX - rect.left) / rect.width) * 100),
+      y: clampPct(((e.clientY - rect.top) / rect.height) * 100),
+    };
   }
 
-  function setFromEvent(e: React.PointerEvent) {
-    const c = coordsFromEvent(e);
-    if (c) onChange(c);
+  // One cell per coordinate — edits keep the other three, so you can nudge a
+  // single edge after drawing the crop.
+  function setCoord(key: keyof BoxRect, value: number) {
+    const base = pos ?? { x1: 0, y1: 0, x2: 0, y2: 0 };
+    onChange({ ...base, [key]: clampPct(value) });
   }
+
+  const fields: { key: keyof BoxRect; label: string }[] = [
+    { key: "x1", label: "X1 %" },
+    { key: "y1", label: "Y1 %" },
+    { key: "x2", label: "X2 %" },
+    { key: "y2", label: "Y2 %" },
+  ];
 
   return (
     <div className="flex flex-col gap-2">
       <div ref={surfaceRef} className="relative overflow-hidden rounded-lg border border-border bg-white">
-        {/* paper + pin scale together, anchored on the fixed drop point so the
-            view holds steady while the pin is dragged around inside it */}
-        <div
-          className="pointer-events-none select-none transition-transform duration-300 ease-out"
-          style={{
-            transform: zoomed ? `scale(${ZOOM})` : undefined,
-            transformOrigin: `${origin.x}% ${origin.y}%`,
-          }}
-        >
-          <AnnotatedPaperPage page={page} showBoxes={false} base={7.2} />
-          {pos && <CoordPin x={pos.x} y={pos.y} />}
+        <div className="pointer-events-none select-none">
+          <AnnotatedPaperPage page={page} showBoxes base={11} />
+          {pos && <CoordRect rect={pos} />}
         </div>
 
-        {/* drag surface — stays active zoomed in and out. Dropping while zoomed
-            out magnifies around the drop point; zoomed in, it nudges the pin. */}
+        {/* drag surface — press and drag to draw the rectangle; dragging again
+            redraws it from the new starting corner. */}
         <div
           className="absolute inset-0 cursor-crosshair touch-none"
           onPointerDown={(e) => {
-            dragging.current = true;
+            const p = pointFromEvent(e);
+            if (!p) return;
+            drawing.current = true;
+            start.current = p;
             e.currentTarget.setPointerCapture(e.pointerId);
-            setFromEvent(e);
+            onChange({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
           }}
           onPointerMove={(e) => {
-            if (dragging.current) setFromEvent(e);
+            if (!drawing.current || !start.current) return;
+            const p = pointFromEvent(e);
+            if (!p) return;
+            onChange({ x1: start.current.x, y1: start.current.y, x2: p.x, y2: p.y });
           }}
           onPointerUp={(e) => {
-            dragging.current = false;
+            if (drawing.current && start.current) {
+              const p = pointFromEvent(e);
+              if (p) onChange(normRect({ x1: start.current.x, y1: start.current.y, x2: p.x, y2: p.y }));
+            }
+            drawing.current = false;
+            start.current = null;
             try {
               e.currentTarget.releasePointerCapture(e.pointerId);
             } catch {}
-            if (!zoomed) {
-              const c = coordsFromEvent(e);
-              if (c) {
-                setOrigin(c);
-                setZoomed(true);
-              }
-            }
           }}
           onPointerCancel={() => {
-            dragging.current = false;
+            drawing.current = false;
+            start.current = null;
           }}
         />
-
-        {/* zoom-out */}
-        {zoomed && (
-          <button
-            type="button"
-            onClick={() => setZoomed(false)}
-            className="absolute right-2 top-2 z-10 flex items-center gap-1 rounded-md border border-border bg-background/90 px-2 py-1 text-xs font-medium text-foreground shadow-sm backdrop-blur transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            aria-label="Zoom out to the full page"
-          >
-            <X className="size-3.5" aria-hidden /> Zoom out
-          </button>
-        )}
       </div>
 
-      <div className="flex items-end gap-3">
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="box-x" className="text-xs text-muted-foreground">
-            X %
-          </Label>
-          <Input
-            id="box-x"
-            type="number"
-            min={0}
-            max={100}
-            className="h-10 w-24 text-base"
-            data-numeric
-            value={pos?.x ?? ""}
-            onChange={(e) => onChange({ x: clampPct(Number(e.target.value) || 0), y: pos?.y ?? 0 })}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="box-y" className="text-xs text-muted-foreground">
-            Y %
-          </Label>
-          <Input
-            id="box-y"
-            type="number"
-            min={0}
-            max={100}
-            className="h-10 w-24 text-base"
-            data-numeric
-            value={pos?.y ?? ""}
-            onChange={(e) => onChange({ x: pos?.x ?? 0, y: clampPct(Number(e.target.value) || 0) })}
-          />
-        </div>
-        <span className="pb-1.5 text-xs text-muted-foreground">Drag to place it — it zooms in so you can check the spot; drag again to nudge, or × to zoom out. Or type the coordinates.</span>
+      <div className="flex flex-wrap items-end gap-3">
+        {fields.map(({ key, label }) => (
+          <div key={key} className="flex flex-col gap-1">
+            <Label htmlFor={`box-${key}`} className="text-xs text-muted-foreground">
+              {label}
+            </Label>
+            <Input
+              id={`box-${key}`}
+              type="number"
+              min={0}
+              max={100}
+              className="h-10 w-20 text-base"
+              data-numeric
+              value={pos?.[key] ?? ""}
+              onChange={(e) => setCoord(key, Number(e.target.value) || 0)}
+            />
+          </div>
+        ))}
+        <span className="pb-1.5 text-xs text-muted-foreground">Drag a rectangle over the area, like a crop — drag again to redraw. Or type the X1 / Y1 / X2 / Y2 percentages.</span>
       </div>
     </div>
   );
@@ -2095,12 +2093,12 @@ function AddBoxDialog({
   pages: AnnPage[];
   defaultPage: number | null;
   onClose: () => void;
-  onAdd: (b: { name: string; description: string; page: number | null; pos: BoxCoord | null }) => void;
+  onAdd: (b: { name: string; description: string; page: number | null; pos: BoxRect | null }) => void;
 }) {
   const [name, setName] = React.useState("");
   const [description, setDescription] = React.useState("");
   const [page, setPage] = React.useState<number | null>(defaultPage);
-  const [pos, setPos] = React.useState<BoxCoord | null>(defaultPage !== null ? { x: 50, y: 50 } : null);
+  const [pos, setPos] = React.useState<BoxRect | null>(defaultPage !== null ? DEFAULT_RECT : null);
 
   // Reset the form each time the dialog opens (render-time pattern, not an effect).
   const [wasOpen, setWasOpen] = React.useState(open);
@@ -2110,7 +2108,7 @@ function AddBoxDialog({
       setName("");
       setDescription("");
       setPage(defaultPage);
-      setPos(defaultPage !== null ? { x: 50, y: 50 } : null);
+      setPos(defaultPage !== null ? DEFAULT_RECT : null);
     }
   }
 
@@ -2121,77 +2119,123 @@ function AddBoxDialog({
   // and description — and the box is placed on the form from the page viewer.
   const showPlacement = defaultPage !== null;
 
-  // Choosing a page gives it a default centre marker; "No page" clears the position.
+  // Choosing a page gives it a default centre rectangle to adjust; "No page" clears it.
   function choosePage(i: number | null) {
     setPage(i);
-    setPos(i === null ? null : (pos ?? { x: 50, y: 50 }));
+    setPos(i === null ? null : (pos ?? DEFAULT_RECT));
   }
 
+  const nameField = (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor="add-box-name">Box name</Label>
+      <Input
+        id="add-box-name"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        placeholder="e.g. box_99"
+      />
+      <span className="text-xs text-muted-foreground">As the return names it — letters, numbers and underscores.</span>
+    </div>
+  );
+  const descField = (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor="add-box-desc">Description</Label>
+      <Input
+        id="add-box-desc"
+        value={description}
+        onChange={(e) => setDescription(e.target.value)}
+        placeholder="What the box reports"
+      />
+      <span className="text-xs text-muted-foreground">Optional. You can fill in the rest of its columns in the field map.</span>
+    </div>
+  );
+  const submit = () =>
+    onAdd({ name: name.trim(), description: description.trim(), page, pos: page !== null ? pos : null });
+
+  // Placed from the form card: a near-full-page modal so the form is large and
+  // readable (boxes and all), with the big crop surface on the left and the
+  // naming + page controls in a side rail — mirrors the page viewer.
+  if (showPlacement) {
+    return (
+      <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+        <DialogContent className="flex h-[90vh] w-[calc(100%-2rem)] max-w-[72rem] flex-col gap-0 overflow-hidden p-0 sm:max-w-[72rem]">
+          <DialogHeader className="space-y-1 border-b border-border p-4 pr-12 text-left">
+            <DialogTitle className="text-primary">Add a box</DialogTitle>
+            <DialogDescription>
+              Draw the box on the form, then name it. It joins the field map as an unsaved row until you save.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+            {/* big crop surface */}
+            <div className="flex-1 overflow-auto bg-muted/40 p-6">
+              {page !== null ? (
+                <div className="mx-auto w-full max-w-[42rem]">
+                  <BoxPositionField key={page} page={pages[page]} pos={pos} onChange={setPos} />
+                </div>
+              ) : (
+                <div className="grid h-full place-items-center">
+                  <p className="rounded-lg border border-dashed border-border bg-background p-4 text-sm text-muted-foreground">
+                    Pick a page in the rail to place the box, or leave it off the form.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* rail */}
+            <aside className="flex w-full flex-col overflow-hidden border-t border-border md:w-[22rem] md:border-l md:border-t-0">
+              <div className="flex flex-1 flex-col gap-5 overflow-auto p-5">
+                {nameField}
+                {descField}
+                {pages.length > 0 && (
+                  <div className="flex flex-col gap-2">
+                    <Label>Where on the form</Label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {pages.map((p, i) => (
+                        <PageChoice key={p.n} selected={page === i} dimmed={page === null} onClick={() => choosePage(i)} title={`Page ${p.n}`} sub={p.code} />
+                      ))}
+                      <PageChoice selected={page === null} onClick={() => choosePage(null)} title="No page" sub="Not on the form" />
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div className="flex justify-end gap-2 border-t border-border p-4">
+                <Button variant="ghost" onClick={onClose}>
+                  Cancel
+                </Button>
+                <Button disabled={!valid} onClick={submit}>
+                  Add box
+                </Button>
+              </div>
+            </aside>
+          </div>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
+  // Added from a table: a plain name + description dialog — the box is placed on
+  // the form later from the page viewer.
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className={showPlacement ? "max-h-[92vh] overflow-y-auto sm:max-w-4xl" : "sm:max-w-lg"}>
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="text-primary">Add a box</DialogTitle>
           <DialogDescription>
-            {showPlacement
-              ? "Place it on the form, then name it. It joins the field map as an unsaved row until you save."
-              : "Name the box. It joins the field map as an unsaved row until you save."}
+            Name the box. It joins the field map as an unsaved row until you save.
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-4">
-          {showPlacement && pages.length > 0 && (
-            <div className="flex flex-col gap-2">
-              <Label>Where on the form</Label>
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                {pages.map((p, i) => (
-                  <PageChoice key={p.n} selected={page === i} dimmed={page === null} onClick={() => choosePage(i)} title={`Page ${p.n}`} sub={p.code} />
-                ))}
-                <PageChoice selected={page === null} onClick={() => choosePage(null)} title="No page" sub="Not on the form" />
-              </div>
-              {page !== null ? (
-                <BoxPositionField key={page} page={pages[page]} pos={pos} onChange={setPos} />
-              ) : (
-                <p className="rounded-lg border border-dashed border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-                  Pick a page to set the box’s position, or leave it off the form.
-                </p>
-              )}
-            </div>
-          )}
-
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="add-box-name">Box name</Label>
-            <Input
-              id="add-box-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. box_99"
-            />
-            <span className="text-xs text-muted-foreground">As the return names it — letters, numbers and underscores.</span>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="add-box-desc">Description</Label>
-            <Input
-              id="add-box-desc"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="What the box reports"
-            />
-            <span className="text-xs text-muted-foreground">Optional. You can fill in the rest of its columns in the field map.</span>
-          </div>
+          {nameField}
+          {descField}
         </div>
 
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            disabled={!valid}
-            onClick={() =>
-              onAdd({ name: name.trim(), description: description.trim(), page, pos: page !== null ? pos : null })
-            }
-          >
+          <Button disabled={!valid} onClick={submit}>
             Add box
           </Button>
         </DialogFooter>

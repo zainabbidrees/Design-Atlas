@@ -429,6 +429,31 @@ export function isCountryOnboarded(requests: ApprovalRequest[], code: string): b
   );
 }
 
+/* The countries a consultant has started the approval process for — any country
+   with at least one screen they submitted — with its display name. */
+export function consultantCountries(
+  requests: ApprovalRequest[],
+  person: Person,
+): { code: string; country: string }[] {
+  const byCode = new Map<string, string>();
+  for (const r of requests) {
+    if (r.submittedBy.email === person.email && !byCode.has(r.code)) {
+      byCode.set(r.code, r.country);
+    }
+  }
+  return [...byCode].map(([code, country]) => ({ code, country }));
+}
+
+/* The status of one screen for a country — the store status, or "none" when the
+   consultant hasn't submitted that step yet. */
+export function screenStatusFor(
+  requests: ApprovalRequest[],
+  code: string,
+  step: number,
+): ScreenStatus | "none" {
+  return requests.find((r) => r.id === `${code}:step${step}`)?.status ?? "none";
+}
+
 /* The countries that are fully onboarded, with their display name (from the
    requests) and the return-type count carried on the submission. */
 export function onboardedCountries(

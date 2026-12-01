@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
+import { Pager } from "@/components/pager";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -464,27 +465,11 @@ export function ApprovalView({ country }: { country: Country }) {
                 )}
 
                 {/* Pagination */}
-                <div className="flex items-center justify-center gap-3 border-t border-border p-4">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={pageNow <= 1}
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  >
-                    <ChevronLeft /> Previous
-                  </Button>
-                  <span className="text-sm text-muted-foreground" data-numeric>
-                    Page {pageNow} of {pageCount}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={pageNow >= pageCount}
-                    onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
-                  >
-                    Next <ChevronRight />
-                  </Button>
-                </div>
+                {pageCount > 1 && (
+                  <div className="flex items-center justify-center border-t border-border p-4">
+                    <Pager page={pageNow} pageCount={pageCount} onPageChange={setPage} />
+                  </div>
+                )}
               </div>
             </div>
           )}

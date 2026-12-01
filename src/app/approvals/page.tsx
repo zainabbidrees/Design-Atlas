@@ -32,6 +32,7 @@ import {
   CornerUpLeft,
   MessageSquare,
   Globe,
+  Minus,
 } from "lucide-react";
 import { Fin } from "@/components/brand/fin";
 import {
@@ -43,9 +44,11 @@ import {
   type ScreenStatus,
   ROLE_PERSON,
   GROUP_LABEL,
+  APPROVABLE_STEPS,
   useRole,
   useApprovals,
-  groupQueue,
+  consultantCountries,
+  screenStatusFor,
   decide,
   postMessage,
   fmtWhen,
@@ -162,9 +165,18 @@ export default function ApprovalsPage() {
   // Only an approver has a queue here. The group IS the role for approvers.
   const group: Group | null = role === "consultant" ? null : role;
 
-  // Every actionable screen for this group, across all countries — the dashboard
-  // shows them together rather than hiding them behind a country drill-down.
-  const queue = group ? groupQueue(requests, group) : [];
+  // Every screen for this group, across all countries — pending and sent-back
+  // first (the to-do), then the ones already approved, so nothing is hidden.
+  const statusRank = (s: ScreenStatus) => (s === "approved" ? 2 : s === "rejected" ? 1 : 0);
+  const queue = group
+    ? requests
+        .filter((r) => r.group === group)
+        .sort(
+          (a, b) =>
+            statusRank(a.status) - statusRank(b.status) ||
+            b.submittedAt.localeCompare(a.submittedAt),
+        )
+    : [];
   const queueCountries = [...new Map(queue.map((r) => [r.code, r.country] as const))].map(
     ([code, country]) => ({ code, country }),
   );
@@ -228,7 +240,7 @@ export default function ApprovalsPage() {
         {/* Body */}
         <main className="mx-auto w-full max-w-[1400px] flex-1 px-5 py-7 sm:px-8">
           {!group ? (
-            <ConsultantNotice role={role} />
+            <ConsultantApprovals role={role} requests={requests} />
           ) : (
             <div className="flex flex-col gap-8">
               {/* Welcome header — greets the approver, Fin on top */}
@@ -324,19 +336,127 @@ export default function ApprovalsPage() {
   );
 }
 
-/* The consultant doesn't review — point them at the seat switcher. */
-function ConsultantNotice({ role }: { role: Role }) {
+/* The consultant's side of the approvals screen: every country they started the
+   process for, and where each step stands. */
+const CONSULTANT_STEP_STATE: Record<
+  ScreenStatus | "none",
+  { label: string; variant: "outline" | "attention" | "risk" | "settled"; icon: React.ReactNode }
+> = {
+  none: { label: "Not sent", variant: "outline", icon: <Minus /> },
+  pending: { label: "Waiting", variant: "attention", icon: <Clock /> },
+  rejected: { label: "Sent back", variant: "risk", icon: <RotateCcw /> },
+  edit_requested: { label: "Edit requested", variant: "attention", icon: <Clock /> },
+  approved: { label: "Approved", variant: "settled", icon: <Check /> },
+};
+
+function ConsultantApprovals({ role, requests }: { role: Role; requests: ApprovalRequest[] }) {
+  const me = ROLE_PERSON[role];
+  const countries = consultantCountries(requests, me);
+  const mine = requests.filter((r) => r.submittedBy.email === me.email);
+  const awaiting = mine.filter((r) => r.status === "pending").length;
+  const approved = mine.filter((r) => r.status === "approved").length;
+  const sentBack = mine.filter((r) => r.status === "rejected").length;
+
   return (
-    <div className="mx-auto flex max-w-3xl flex-col items-center gap-5 rounded-2xl border border-dashed border-border px-8 py-24 text-center">
-      <Fin state="listening" size={104} title="Fin" className="text-primary" />
+    <div className="flex flex-col gap-8">
+      {/* Welcome header */}
+      <div className="flex flex-col gap-3">
+        <Fin state="idle" size={52} title="Fin" className="text-primary" />
+        <div className="flex flex-col gap-1">
+          <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">
+            Welcome back, {me.name.split(" ")[0]}.
+          </h1>
+          <p className="text-[15px] text-muted-foreground">
+            The countries you&rsquo;ve submitted for approval, and where each step stands.
+          </p>
+        </div>
+      </div>
+
+      {countries.length === 0 ? (
+        <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-20 text-center">
+          <Inbox className="size-8 text-muted-foreground" />
+          <p className="max-w-[46ch] text-sm text-muted-foreground">
+            You haven&rsquo;t sent any screens for approval yet. Open a country from Countries and
+            submit a step to track its status here.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+            <StatTile label="Countries" value={countries.length} tone="neutral" icon={<Globe />} />
+            <StatTile label="Awaiting review" value={awaiting} tone="attention" icon={<Clock />} />
+            <StatTile label="Sent back" value={sentBack} tone="risk" icon={<RotateCcw />} />
+            <StatTile label="Approved" value={approved} tone="settled" icon={<Check />} />
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            {countries.map((c) => (
+              <ConsultantCountryCard
+                key={c.code}
+                code={c.code}
+                country={c.country}
+                requests={requests}
+              />
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* One country the consultant started — each approvable step with its status, and
+   a link into the full progress tracker. */
+function ConsultantCountryCard({
+  code,
+  country,
+  requests,
+}: {
+  code: string;
+  country: string;
+  requests: ApprovalRequest[];
+}) {
+  const steps = APPROVABLE_STEPS.map((s) => ({
+    ...s,
+    status: screenStatusFor(requests, code, s.step),
+  }));
+  const approvedN = steps.filter((s) => s.status === "approved").length;
+
+  return (
+    <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="truncate text-[15px] font-semibold text-foreground">{country}</h3>
+          <p className="text-xs text-muted-foreground" data-numeric>
+            {approvedN} of {steps.length} steps approved
+          </p>
+        </div>
+        <Button size="sm" variant="outline" asChild>
+          <Link href={`/countries/${code}/progress`}>View progress</Link>
+        </Button>
+      </div>
+
       <div className="flex flex-col gap-2">
-        <p className="text-xl font-semibold text-foreground">
-          Pending Approvals is the approver&rsquo;s screen
-        </p>
-        <p className="mx-auto max-w-[52ch] text-[15px] leading-relaxed text-muted-foreground">
-          You&rsquo;re viewing as {ROLE_PERSON[role].name}, {ROLE_PERSON[role].title}. Switch to the
-          Tax Expert or Developer seat (bottom-left) to review the screens assigned to that group.
-        </p>
+        {steps.map((s) => {
+          const meta = CONSULTANT_STEP_STATE[s.status];
+          return (
+            <div
+              key={s.step}
+              className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2"
+            >
+              <span className="min-w-0 truncate text-sm text-foreground">
+                <span className="mr-1.5 text-xs text-muted-foreground" data-numeric>
+                  {s.step}
+                </span>
+                {s.label}
+              </span>
+              <Badge variant={meta.variant}>
+                {meta.icon}
+                {meta.label}
+              </Badge>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

@@ -9,7 +9,8 @@ import {
   ArrowRight,
   ExternalLink,
   Download,
-  Replace,
+  Plus,
+  Trash2,
   RotateCcw,
   Paperclip,
   TriangleAlert,
@@ -203,7 +204,15 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
   const reviewCount = allForms.filter(
     ({ f }) => f.status === "editions" || f.status === "not-found",
   ).length;
-  const allReady = reviewCount === 0;
+  // Continue needs at least one page selected somewhere: a return type can carry
+  // a partial selection (notes unticked is expected), but continuing with nothing
+  // selected at all would hand the next step an empty spec.
+  const anyPageSelected = readyForms.some(({ f }) => f.card!.pages.some((p) => p.selected));
+  const allReady = reviewCount === 0 && anyPageSelected;
+  const continueBlockReason =
+    reviewCount > 0
+      ? `Resolve the ${reviewCount} return ${reviewCount === 1 ? "type" : "types"} still to review`
+      : "Select at least one page from a return type to continue";
 
   function updateForm(returnId: string, formId: string, fn: (f: RetrievedForm) => RetrievedForm) {
     setForms((prev) =>
@@ -310,6 +319,39 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
         icon: finError,
       });
     }, 1400);
+  }
+
+  // Delete one retrieved form from a return. If others remain, the return keeps
+  // them; if it was the last form, the return drops to an empty "no form" slot so
+  // a new one can be added (or the return discarded). Reversible via the toast.
+  function deleteForm(returnId: string, formId: string) {
+    const r = forms.find((x) => x.id === returnId);
+    if (!r) return;
+    const snapshot = forms;
+    const remaining = r.forms.filter((f) => f.id !== formId);
+    setForms((prev) =>
+      prev.map((x) => {
+        if (x.id !== returnId) return x;
+        if (remaining.length > 0) return { ...x, forms: remaining };
+        return {
+          ...x,
+          forms: [
+            {
+              id: "form",
+              status: "not-found",
+              notFound: {
+                message: `No form for ${x.name} yet — add one, or discard the return type.`,
+              },
+            },
+          ],
+        };
+      }),
+    );
+    toast("Form deleted", {
+      description: `A form was removed from ${r.name}.`,
+      icon: finDone,
+      action: { label: "Undo", onClick: () => setForms(snapshot) },
+    });
   }
 
   // No form, no information for this return type — so discard it rather than
@@ -510,6 +552,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
                   onKeepAllEditions={(formId) => keepAllEditions(r.id, formId)}
                   onRetry={(formId) => retry(r.id, formId)}
                   onDiscard={(formId, name) => setDiscardForm({ returnId: r.id, formId, name })}
+                  onDelete={(formId) => deleteForm(r.id, formId)}
                   onResume={(formId) => resumeRetrieval(r.id, formId)}
                   onReopenEditions={(formId) => reopenEditions(r.id, formId)}
                 />
@@ -569,7 +612,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
                       </Button>
                     </span>
                   </TooltipTrigger>
-                  <TooltipContent>Resolve the {reviewCount} return types still to review</TooltipContent>
+                  <TooltipContent>{continueBlockReason}</TooltipContent>
                 </Tooltip>
               )}
             </ReadOnlyFieldset>
@@ -631,6 +674,7 @@ function ReturnCard({
   onKeepAllEditions,
   onRetry,
   onDiscard,
+  onDelete,
   onResume,
   onReopenEditions,
 }: {
@@ -644,6 +688,7 @@ function ReturnCard({
   onKeepAllEditions: (formId: string) => void;
   onRetry: (formId: string) => void;
   onDiscard: (formId: string, name: string) => void;
+  onDelete: (formId: string) => void;
   onResume: (formId: string) => void;
   onReopenEditions: (formId: string) => void;
 }) {
@@ -740,6 +785,7 @@ function ReturnCard({
             onKeepAllEditions={() => onKeepAllEditions(f.id)}
             onRetry={() => onRetry(f.id)}
             onDiscard={() => onDiscard(f.id, formDisplayName(r, f))}
+            onDelete={() => onDelete(f.id)}
             onResume={() => onResume(f.id)}
             onReopenEditions={() => onReopenEditions(f.id)}
           />
@@ -783,6 +829,7 @@ function FormBlock({
   onKeepAllEditions,
   onRetry,
   onDiscard,
+  onDelete,
   onResume,
   onReopenEditions,
 }: {
@@ -799,6 +846,7 @@ function FormBlock({
   onKeepAllEditions: () => void;
   onRetry: () => void;
   onDiscard: () => void;
+  onDelete: () => void;
   onResume: () => void;
   onReopenEditions: () => void;
 }) {
@@ -817,6 +865,7 @@ function FormBlock({
         onToggleSelectAll={onToggleSelectAll}
         onOpenPage={(i) => onOpenPage(i)}
         onReopenEditions={onReopenEditions}
+        onDelete={onDelete}
       />
     );
   }
@@ -836,6 +885,7 @@ function FormBlock({
         onOpenPage={(editionId, i) => onOpenPage(i, editionId)}
         onUseEdition={onUseEdition}
         onKeepAllEditions={onKeepAllEditions}
+        onDelete={onDelete}
       />
     );
   }
@@ -871,6 +921,7 @@ function ReadyFormBlock({
   onToggleSelectAll,
   onOpenPage,
   onReopenEditions,
+  onDelete,
 }: {
   id: string;
   name: string;
@@ -882,6 +933,7 @@ function ReadyFormBlock({
   onToggleSelectAll: () => void;
   onOpenPage: (index: number) => void;
   onReopenEditions: () => void;
+  onDelete: () => void;
 }) {
   const [open, setOpen] = React.useState(defaultOpen);
   const selected = selectedOf(card);
@@ -952,7 +1004,7 @@ function ReadyFormBlock({
                 <RotateCcw /> Change edition
               </Button>
             )}
-            <ReplaceButton name={ariaName} />
+            <FormControls name={ariaName} onDelete={onDelete} />
           </div>
           <a
             href={card.sourceUrl}
@@ -1021,6 +1073,7 @@ function EditionsFormBlock({
   onOpenPage,
   onUseEdition,
   onKeepAllEditions,
+  onDelete,
 }: {
   id: string;
   name: string;
@@ -1030,6 +1083,7 @@ function EditionsFormBlock({
   onOpenPage: (editionId: string, index: number) => void;
   onUseEdition: (editionId: string) => void;
   onKeepAllEditions: () => void;
+  onDelete: () => void;
 }) {
   const label = multi ? f.role ?? name : name;
   return (
@@ -1045,7 +1099,7 @@ function EditionsFormBlock({
             <TriangleAlert /> {countWord(editions.length)} editions found
           </Badge>
         </div>
-        <ReplaceButton name={label} />
+        <FormControls name={label} onDelete={onDelete} />
       </div>
 
       <div className="flex flex-col gap-5 p-5">
@@ -1919,10 +1973,12 @@ function DiscardFormDialog({
 
 /* ── Buttons backed by a (prototype) file picker ───────────────────────────── */
 
-function ReplaceButton({ name }: { name: string }) {
+/* A form's own controls: add another form to the return (prototype file picker),
+   or delete this one. */
+function FormControls({ name, onDelete }: { name: string; onDelete: () => void }) {
   const ref = React.useRef<HTMLInputElement>(null);
   return (
-    <>
+    <div className="flex items-center gap-1.5">
       <input
         ref={ref}
         type="file"
@@ -1930,14 +1986,22 @@ function ReplaceButton({ name }: { name: string }) {
         className="hidden"
         onChange={(e) => {
           if (e.target.files?.length)
-            toast.success("Form replaced", { description: `A new file was attached to ${name}.` });
+            toast.success("Form added", { description: `A form was added to ${name}.` });
           e.target.value = "";
         }}
       />
       <Button variant="outline" size="sm" onClick={() => ref.current?.click()}>
-        <Replace /> Replace form
+        <Plus /> Add form
       </Button>
-    </>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={onDelete}
+        className="text-risk-foreground hover:bg-risk-quiet hover:text-risk-foreground"
+      >
+        <Trash2 /> Delete form
+      </Button>
+    </div>
   );
 }
 

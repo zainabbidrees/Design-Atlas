@@ -11,6 +11,7 @@ import {
   Search,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Pager } from "@/components/pager";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
@@ -437,34 +438,15 @@ export function BuildView({ country }: { country: Country }) {
                   </div>
                 )}
 
-                <div className="flex items-center justify-center gap-3 border-t border-border p-4">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={paged.page <= 1}
-                    onClick={() =>
-                      setPages((p) => ({ ...p, [current.id]: Math.max(1, paged.page - 1) }))
-                    }
-                  >
-                    Previous
-                  </Button>
-                  <span className="text-sm text-muted-foreground" data-numeric>
-                    Page {paged.page} of {paged.pages}
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={paged.page >= paged.pages}
-                    onClick={() =>
-                      setPages((p) => ({
-                        ...p,
-                        [current.id]: Math.min(paged.pages, paged.page + 1),
-                      }))
-                    }
-                  >
-                    Next
-                  </Button>
-                </div>
+                {paged.pages > 1 && (
+                  <div className="flex items-center justify-center border-t border-border p-4">
+                    <Pager
+                      page={paged.page}
+                      pageCount={paged.pages}
+                      onPageChange={(n) => setPages((p) => ({ ...p, [current.id]: n }))}
+                    />
+                  </div>
+                )}
               </div>
               </ReadOnlyFieldset>
             </div>
