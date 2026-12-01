@@ -14,3 +14,12 @@ Clone the repository:
 ```bash
 git clone git@ssh.bitbucket.org:taxback-international/atlas-design.git
 ```
+
+Install dependencies and start the Next.js development server:
+
+```bash
+npm install
+npm run dev
+```
+
+Then open [http://localhost:3000](http://localhost:3000).

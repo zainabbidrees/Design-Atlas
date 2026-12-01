@@ -1,0 +1,346 @@
+"use client";
+
+import * as React from "react";
+import { Check, Copy, Pencil, Trash2, X } from "lucide-react";
+import { cn } from "cn";
+import {
+  ConfidenceBadge,
+  ConfidenceFilterHeader,
+  type Scored,
+  type Confidence,
+  type ConfidenceCounts,
+} from "@/components/confidence";
+
+/** The sheet's column letters, so a cell can be traced back to the workbook. */
+export function columnLetter(index: number): string {
+  let n = index + 1;
+  let out = "";
+  while (n > 0) {
+    const r = (n - 1) % 26;
+    out = String.fromCharCode(65 + r) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+/* Box references and rate codes keep tabular figures so they sit in step. */
+const NUMERIC = /return box|^Rate$|^Code$|Hungary|date/i;
+
+/* Generous gutters between columns, and the table always spans the card: a
+   short sheet like Rates spreads across the width rather than huddling left. */
+const HEAD = "border-b border-border px-6 pb-2.5 pt-3 text-left align-bottom font-medium";
+const CELL = "h-12 border-b border-border px-6 align-middle";
+
+/* A row action: the pen, duplicate and delete share one square. */
+const ACTION = "inline-flex size-8 shrink-0 items-center justify-center rounded-md transition-colors";
+
+/* The first column sits on the card's 16px inset, level with the line of
+   text above the table. */
+const FIRST = "pl-4";
+
+/**
+ * One generated sheet, as the workbook holds it: a row number and its pen,
+ * then the sheet's own headers under its column letters.
+ *
+ * Every row is editable, one at a time: the pen opens it — the row tints and
+ * its cells become fields — and a tick closes it. Edits are held as a draft
+ * until Save changes; a closed row with unsaved edits carries a dot.
+ *
+ * Columns size to their content, so headers and values never clip; only a
+ * long comment is capped, with the full text on hover. The number, the pen and
+ * the leading columns stay pinned while the rest scroll sideways — their
+ * offsets are read from the laid-out table, since content decides the widths.
+ */
+export function RuleSheet({
+  columns,
+  entries,
+  pinned = 2,
+  nameOf,
+  isEditing,
+  isChanged,
+  onEdit,
+  onDone,
+  onCancel,
+  onDuplicate,
+  onDelete,
+  onCellChange,
+  addedColumn,
+  onDeleteColumn,
+  confidenceOf,
+  confidenceFilter,
+}: {
+  columns: readonly string[];
+  /** How sure Fin is of a generated row, from the row's own cells — a pinned
+      leading column when given. `null` for a row Fin didn't generate (added by
+      hand), which shows no score. Omit the prop to hide the column entirely. */
+  confidenceOf?: (row: string[]) => Scored;
+  /** Turns the Confidence header into a filter (funnel → High/Medium/Low). The
+      parent owns the selection and does the row filtering; this just renders the
+      control in the header. Only used when `confidenceOf` is given. */
+  confidenceFilter?: {
+    active: Set<Confidence>;
+    onChange: (next: Set<Confidence>) => void;
+    counts: ConfidenceCounts;
+  };
+  /** For a column the expert added, what it holds — shown under its name;
+      undefined for the sheet's own columns. */
+  addedColumn?: (name: string) => { typeLabel?: string } | undefined;
+  /** Takes out a column the expert added; absent once it can no longer go. */
+  onDeleteColumn?: (name: string) => void;
+  /** The rows to show, each with its index in the full sheet — what the
+      number, and every edit, refer to. */
+  entries: { row: string[]; index: number }[];
+  /** How many of the sheet's own columns stay pinned after the number and pen. */
+  pinned?: number;
+  /** What a row is called, for its actions' labels. */
+  nameOf: (row: string[]) => string;
+  isEditing: (row: number) => boolean;
+  isChanged: (row: number) => boolean;
+  /** Opens a row's pen. */
+  onEdit: (row: number) => void;
+  /** Closes the pen, keeping the edits. */
+  onDone: (row: number) => void;
+  /** Backs out of the pen, putting the row back as it was. */
+  onCancel: (row: number) => void;
+  onDuplicate: (row: number) => void;
+  onDelete: (row: number) => void;
+  onCellChange: (row: number, col: number, value: string) => void;
+}) {
+  const headRef = React.useRef<HTMLTableRowElement>(null);
+  /* Left offsets of the leading column (the actions) and each pinned column. */
+  const [left, setLeft] = React.useState<number[]>([]);
+  /* The actions, then the confidence column when shown, lead the pinned region. */
+  const leading = confidenceOf ? 2 : 1;
+  const lastPinned = leading + pinned - 1;
+
+  React.useLayoutEffect(() => {
+    const cells = headRef.current?.children;
+    if (!cells) return;
+    const offsets: number[] = [];
+    let x = 0;
+    for (let i = 0; i <= lastPinned; i++) {
+      offsets.push(x);
+      x += (cells[i] as HTMLElement).offsetWidth;
+    }
+    /* Entries are a fresh array each render, so only a real change in the
+       offsets sets state — otherwise this would re-render without end. */
+    setLeft((prev) =>
+      prev.length === offsets.length && prev.every((x, i) => x === offsets[i]) ? prev : offsets,
+    );
+  }, [columns, entries, lastPinned]);
+
+  /* `i` counts the actions as 0 and the sheet's first column as 1.
+     Pinned cells carry their row's background, so an open row stays tinted. */
+  const pin = (i: number, background = "bg-card") =>
+    i <= lastPinned
+      ? {
+          className: cn(
+            "sticky z-[1]",
+            background,
+            i === lastPinned && "shadow-[inset_-1px_0_0_var(--border)]",
+          ),
+          style: { left: left[i] ?? 0 } as React.CSSProperties,
+        }
+      : { className: undefined, style: undefined };
+
+  return (
+    <div className="overflow-x-auto [scrollbar-width:thin]">
+      <table className="w-max min-w-full border-separate border-spacing-0 whitespace-nowrap text-[13px]">
+        <thead className="bg-card">
+          <tr ref={headRef}>
+            {/* `w-px` keeps the actions at their content's width when the
+                table stretches to fill the card. */}
+            <th style={pin(0).style} className={cn(HEAD, "w-px pl-4 pr-1", pin(0).className)}>
+              <span className="sr-only">Edit</span>
+            </th>
+            {confidenceOf && (
+              <th style={pin(1).style} className={cn(HEAD, "w-px pl-2 pr-5", pin(1).className)}>
+                <span className="block text-[11px] leading-4 text-muted-foreground/70">Fin</span>
+                {confidenceFilter ? (
+                  <ConfidenceFilterHeader
+                    active={confidenceFilter.active}
+                    onChange={confidenceFilter.onChange}
+                    counts={confidenceFilter.counts}
+                    className="text-[12px] leading-4 text-muted-foreground"
+                  />
+                ) : (
+                  <span className="block text-[12px] leading-4 text-muted-foreground">Confidence</span>
+                )}
+              </th>
+            )}
+            {columns.map((col, i) => (
+              <th
+                key={col + i}
+                style={pin(i + leading).style}
+                className={cn(HEAD, pin(i + leading).className)}
+              >
+                <span className="block text-[11px] leading-4 text-muted-foreground/70" data-numeric>
+                  {columnLetter(i)}
+                </span>
+                {(() => {
+                  const addc = addedColumn?.(col);
+                  return (
+                    <span className="flex items-end gap-1.5">
+                      <span>
+                        <span className="block text-[12px] leading-4 text-muted-foreground">{col}</span>
+                        {addc?.typeLabel && (
+                          <span className="block text-[11px] leading-4 text-muted-foreground/70">
+                            {addc.typeLabel}
+                          </span>
+                        )}
+                      </span>
+                      {/* Only a column the expert added can be taken out, and
+                          only until the country is published. */}
+                      {addc && onDeleteColumn && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteColumn(col)}
+                          aria-label={`Delete column ${col}`}
+                          title={`Delete column ${col}`}
+                          className="-mb-0.5 grid size-5 place-items-center rounded text-muted-foreground/70 transition-colors hover:bg-risk-quiet hover:text-risk"
+                        >
+                          <X className="size-3.5" />
+                        </button>
+                      )}
+                    </span>
+                  );
+                })()}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {entries.map(({ row, index: r }) => {
+            const editing = isEditing(r);
+            const background = editing ? "bg-brand-quiet" : "bg-card";
+            const name = nameOf(row);
+            const label = editing ? `Done editing ${name}` : `Edit ${name}`;
+            return (
+              <tr key={r} className={background}>
+                <td
+                  style={pin(0, background).style}
+                  className={cn(CELL, "w-px pl-4 pr-1", pin(0, background).className)}
+                >
+                  {/* Edit, Duplicate, Delete — as on the spec sheets. While the
+                      row is open they give way to its tick and a cross: finish
+                      the edit, or back out of it and leave the row as it was
+                      (for a pen opened by mistake). Delete and cancel take the
+                      risk colour on hover only; at rest the actions are equal
+                      and quiet. The pair holds the same width, so the columns
+                      never shift. */}
+                  <span className="relative flex w-[104px] items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => (editing ? onDone(r) : onEdit(r))}
+                      aria-pressed={editing}
+                      aria-label={label}
+                      title={label}
+                      className={cn(
+                        ACTION,
+                        editing
+                          ? "bg-brand text-white hover:bg-brand-hover"
+                          : "text-muted-foreground/70 hover:bg-muted hover:text-foreground",
+                      )}
+                    >
+                      {editing ? <Check className="size-4" /> : <Pencil className="size-3.5" />}
+                    </button>
+                    {editing ? (
+                      <button
+                        type="button"
+                        onClick={() => onCancel(r)}
+                        aria-label={`Cancel editing ${name}`}
+                        title={`Cancel editing ${name}`}
+                        className={cn(ACTION, "text-muted-foreground/70 hover:bg-risk-quiet hover:text-risk")}
+                      >
+                        <X className="size-4" />
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onDuplicate(r)}
+                          aria-label={`Duplicate ${name}`}
+                          title={`Duplicate ${name}`}
+                          className={cn(ACTION, "text-muted-foreground/70 hover:bg-muted hover:text-foreground")}
+                        >
+                          <Copy className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDelete(r)}
+                          aria-label={`Delete ${name}`}
+                          title={`Delete ${name}`}
+                          className={cn(ACTION, "text-muted-foreground/70 hover:bg-risk-quiet hover:text-risk")}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </>
+                    )}
+                    {/* An unsaved change, marked on the row it lives in. */}
+                    {isChanged(r) && !editing && (
+                      <span
+                        aria-label="Unsaved changes"
+                        className="absolute left-[26px] top-0.5 size-1.5 rounded-full bg-brand"
+                      />
+                    )}
+                  </span>
+                </td>
+                {confidenceOf && (() => {
+                  const sc = confidenceOf(row);
+                  return (
+                    <td
+                      style={pin(1, background).style}
+                      className={cn(CELL, "w-px pl-2 pr-5", pin(1, background).className)}
+                    >
+                      {sc ? (
+                        <ConfidenceBadge level={sc.level} reason={sc.reason} />
+                      ) : (
+                        <span className="text-muted-foreground/70">—</span>
+                      )}
+                    </td>
+                  );
+                })()}
+                {columns.map((col, i) => {
+                  const raw = row[i] ?? "";
+                  const value = raw.replace(/\s*\n\s*/g, " ");
+                  const numeric = NUMERIC.test(col) ? "" : undefined;
+                  return (
+                    <td
+                      key={col + i}
+                      style={pin(i + leading, background).style}
+                      className={cn(
+                        CELL,
+                        value ? "text-foreground" : "text-muted-foreground/70",
+                        pin(i + leading, background).className,
+                      )}
+                      data-numeric={numeric}
+                    >
+                      {editing ? (
+                        /* The field grows with its text and sits on the same
+                           edge as the read-only value, so opening a row does
+                           not shift its columns. */
+                        <input
+                          type="text"
+                          value={raw}
+                          onChange={(e) => onCellChange(r, i, e.target.value)}
+                          aria-label={`${col} ${name}`}
+                          placeholder="—"
+                          data-numeric={numeric}
+                          className="-mx-2 h-8 min-w-12 max-w-[360px] rounded-md border border-brand-edge bg-card px-2 text-[13px] text-foreground [field-sizing:content] placeholder:text-muted-foreground/70 focus:border-brand focus:outline-none"
+                        />
+                      ) : (
+                        <span className="block max-w-[360px] truncate" title={value || undefined}>
+                          {value || "—"}
+                        </span>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

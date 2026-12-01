@@ -1,0 +1,366 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ──────────────────────────────────────────────────────────────────────────
+   Fintua ATLAS — design tokens
+
+   Base: shadcn (radix primitives). The system is BLACK-AND-WHITE first — a
+   pure neutral (zinc) ramp carries all the chrome, for a mature, quiet feel.
+   Hue is rationed and only earns its place two ways:
+     • PRIMARY PURPLE (#38125f) — the one action that wants attention: primary
+       buttons, the selected state, the focus ring. Nothing else is purple.
+     • THE ALERT LAYER (attention / risk / settled + destructive) — colour that
+       carries status/outcome meaning, per design.md "colour carries meaning,
+       not decoration." No gradients.
+
+   Brand source values are exact from the book. Anything tagged "derived" in a
+   trailing comment is a tint/step proposed for sign-off, not brand-given.
+   ────────────────────────────────────────────────────────────────────────── */
+
+@theme inline {
+  /* shadcn standard roles */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  /* Deep spine = shadcn sidebar tokens (sidebar + auth panel) */
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* Brand (Electric Blue action + Purple identity) */
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-quiet: var(--brand-quiet);
+  --color-brand-edge: var(--brand-edge);
+  --color-heading: var(--heading);
+
+  /* Semantic meaning layer */
+  --color-attention: var(--attention);
+  --color-attention-quiet: var(--attention-quiet);
+  --color-attention-edge: var(--attention-edge);
+  --color-attention-foreground: var(--attention-foreground);
+  --color-risk: var(--risk);
+  --color-risk-quiet: var(--risk-quiet);
+  --color-risk-edge: var(--risk-edge);
+  --color-risk-foreground: var(--risk-foreground);
+  --color-settled: var(--settled);
+  --color-settled-quiet: var(--settled-quiet);
+  --color-settled-edge: var(--settled-edge);
+  --color-settled-foreground: var(--settled-foreground);
+
+  /* Deep family (named, for the auth panel beyond the sidebar component) */
+  --color-deep: var(--deep);
+  --color-deep-raised: var(--deep-raised);
+  --color-deep-border: var(--deep-border);
+  --color-deep-text: var(--deep-text);
+  --color-deep-text-faint: var(--deep-text-faint);
+  --color-on-deep: var(--on-deep);
+  --color-auth: var(--auth);
+
+  /* Comply product accent */
+  --color-product-comply: var(--product-comply);
+  --color-product-comply-quiet: var(--product-comply-quiet);
+
+  /* Fonts */
+  --font-sans: var(--font-mona-sans), ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", sans-serif;
+  --font-heading: var(--font-sans);
+  --font-mono: var(--font-mona-sans-mono), ui-monospace, SFMono-Regular, monospace;
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+}
+
+:root {
+  --radius: 0.625rem;
+
+  /* ── Neutrals — a PURE neutral (zinc) ramp. Black-and-white is the base of
+        the whole system; these greys carry every surface, text and hairline. */
+  --background: #fafafa;              /* canvas / page            — neutral */
+  --foreground: #18181b;              /* primary text (near-black)— neutral */
+  --card: #ffffff;                    /* surface / raised         — neutral */
+  --card-foreground: #18181b;         /* neutral */
+  --popover: #ffffff;                 /* neutral */
+  --popover-foreground: #18181b;      /* neutral */
+  --secondary: #f4f4f5;              /* flat neutral control     — neutral */
+  --secondary-foreground: #18181b;   /* neutral */
+  --muted: #f4f4f5;                   /* sunken / inert           — neutral */
+  --muted-foreground: #71717a;        /* muted text (AA on canvas)— neutral */
+  --border: #e4e4e7;                  /* hairline                 — neutral */
+  --input: #d4d4d8;                   /* input border (stronger)  — neutral */
+
+  /* ── Primary = the ONE action that wants attention (primary buttons, the
+        selected state, the focus ring). Brand Purple #38125f, nothing else. */
+  --primary: #38125f;                 /* Purple (user swatch) — BRAND */
+  --primary-foreground: #ffffff;      /* white clears AA (~13:1) */
+  --brand: #38125f;                   /* alias — BRAND */
+  --brand-hover: #4a1c78;             /* derived */
+  --brand-quiet: #f1ecf8;             /* light purple wash — selected/attention only */
+  --brand-edge: #d6c8e6;              /* border on a brand tint   — derived */
+  --ring: #38125f;                    /* focus = the purple accent — BRAND */
+
+  /* Accent = NEUTRAL hover (menus, ghost buttons). Purple is not a hover colour. */
+  --accent: #f4f4f5;                  /* neutral */
+  --accent-foreground: #18181b;       /* neutral */
+
+  /* Headings are near-black — hierarchy by size/weight, not hue. */
+  --heading: #18181b;                 /* neutral (= foreground) */
+
+  /* ── Semantic meaning layer. Base colours are the brand's secondary palette,
+        which the book designates for "indicating status or outcomes". Quiet /
+        edge / foreground steps are derived for legibility. */
+  --attention: #ffad00;               /* needs a decision — Orange, BRAND */
+  --attention-quiet: #fff3df;         /* derived */
+  --attention-edge: #f6cf94;          /* derived */
+  --attention-foreground: #8a4e00;    /* dark readable amber      — derived */
+
+  --risk: #ff4f40;                    /* conflict / status — Red, BRAND */
+  --risk-quiet: #ffece9;              /* derived */
+  --risk-edge: #ffc6bf;               /* derived */
+  --risk-foreground: #b3261e;         /* derived */
+  /* Destructive BUTTON fill — deepened red so white text clears AA (~4.6:1).
+     The pure brand red (#ff4f40) stays for status marks/borders above. */
+  --destructive: #e02e1e;             /* derived (AA) */
+  --destructive-foreground: #ffffff;
+
+  --settled: #1dbf73;                 /* confirmed — Green, BRAND */
+  --settled-quiet: #e4f8ee;           /* derived */
+  --settled-edge: #a8e6c8;            /* derived */
+  --settled-foreground: #0f7a49;      /* derived */
+
+  /* ── Charts — Fintua primary + secondary palette, for an on-brand data set */
+  --chart-1: #0064ff;                 /* Electric Blue — BRAND */
+  --chart-2: #1dbf73;                 /* Green         — BRAND */
+  --chart-3: #8f42ed;                 /* Mid Purple    — BRAND */
+  --chart-4: #ffad00;                 /* Orange        — BRAND */
+  --chart-5: #00b5ae;                 /* Aqua          — BRAND */
+
+  /* ── Chrome / spine — now LIGHT. A white panel on the soft-grey canvas,
+        near-black text, hairline borders; the active item is primary purple.
+        (Was a dark purple spine; neutralised for the black-and-white base.) */
+  --sidebar: #ffffff;                 /* light panel */
+  --sidebar-foreground: #3f3f46;      /* nav text (quiet)         — neutral */
+  --sidebar-primary: #38125f;         /* active item = purple — BRAND */
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #f4f4f5;          /* hover = neutral grey     — neutral */
+  --sidebar-accent-foreground: #18181b;
+  --sidebar-border: #e4e4e7;          /* hairline                 — neutral */
+  --sidebar-ring: #38125f;            /* focus = purple — BRAND */
+
+  --deep: #ffffff;                    /* light panel */
+  --deep-raised: #f4f4f5;             /* neutral */
+  --deep-border: #e4e4e7;             /* neutral */
+  --deep-text: #18181b;               /* near-black text on light */
+  --deep-text-faint: #71717a;         /* neutral */
+  --on-deep: #18181b;                 /* text on the light panel is dark now */
+  --auth: #fafafa;                    /* light auth backdrop      — neutral */
+
+  /* ── Comply product accent (ATLAS onboards into Comply) */
+  --product-comply: #8f99cf;          /* Comply Pale Purple — BRAND */
+  --product-comply-quiet: #edeff7;    /* selected-row wash        — derived */
+}
+
+/* Dark theme deferred (light-only for now). The @custom-variant above keeps
+   the structure ready: add a `.dark { … }` block of Fintua dark values here. */
+
+@layer base {
+  * {
+    border-color: var(--border);
+    outline-color: var(--ring);
+  }
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    text-rendering: optimizeLegibility;
+  }
+  html {
+    font-family: var(--font-sans);
+  }
+
+  /* Headings sit tighter and carry the brand Purple — hierarchy by hue, so a
+     heading need not go heavy to stand apart (design.md §4). */
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.015em;
+    color: var(--heading);
+  }
+
+  /* Numbers that sit in columns must align. */
+  [data-numeric] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background-color: var(--brand-quiet);
+  }
+}
+
+/* Entrance cascade — transform + opacity only, nothing that forces layout.
+   Staggered by --index, disabled under reduced-motion (design.md §6). */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@utility rise {
+  animation: rise 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--index, 0) * 70ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise {
+    animation: none;
+  }
+}
+
+/* Fin — the Fintua agent mascot. The logo opens into a face; the state class on
+   the svg drives the expression. Colour comes from currentColor. The seven loop
+   states are below; waking/sleeping (the logo↔face morph) run in the component.
+   Under reduced motion each state holds a static, still-distinct frame. */
+.fin {
+  fill: currentColor;
+  overflow: visible;
+}
+.fin .frame,
+.fin .tr,
+.fin .bl,
+.fin .eyes,
+.fin .dots,
+.fin .ring {
+  transform-origin: 50px 50px;
+}
+.fin .eye {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.fin .happy,
+.fin .flat,
+.fin .dots,
+.fin .ring,
+.fin .mark,
+.fin .pct {
+  opacity: 0;
+}
+
+/* idle — blink, arrows breathe inward */
+.fin.idle .eye { animation: fin-blink 4s infinite; }
+.fin.idle .tr { animation: fin-inTR 3s ease-in-out infinite; }
+.fin.idle .bl { animation: fin-inBL 3s ease-in-out infinite; }
+@keyframes fin-blink { 0%, 90%, 100% { transform: scaleY(1); } 94% { transform: scaleY(0.1); } }
+@keyframes fin-inTR { 50% { transform: translate(-1.5px, 1.5px); } }
+@keyframes fin-inBL { 50% { transform: translate(1.5px, -1.5px); } }
+
+/* listening — arrows open out, eyes widen, a ring pulses */
+.fin.listening .tr { animation: fin-openTR 1.4s ease-in-out infinite; }
+.fin.listening .bl { animation: fin-openBL 1.4s ease-in-out infinite; }
+.fin.listening .eye { animation: fin-attn 1.4s ease-in-out infinite; }
+.fin.listening .ring { opacity: 1; animation: fin-ring 1.4s ease-out infinite; }
+@keyframes fin-openTR { 50% { transform: translate(2.5px, -2.5px); } }
+@keyframes fin-openBL { 50% { transform: translate(-2.5px, 2.5px); } }
+@keyframes fin-attn { 50% { transform: scale(1.12); } }
+@keyframes fin-ring { 0% { transform: scale(0.85); opacity: 0.5; } 100% { transform: scale(1.25); opacity: 0; } }
+
+/* thinking — raised brow, eyes look up, three dots */
+.fin.thinking .tr { animation: fin-brow 2.4s ease-in-out infinite; }
+.fin.thinking .eyes { animation: fin-look 2.4s ease-in-out infinite; }
+.fin.thinking .dots { opacity: 1; }
+.fin.thinking .dots circle { animation: fin-dot 1.2s infinite; }
+.fin.thinking .dots circle:nth-child(2) { animation-delay: 0.2s; }
+.fin.thinking .dots circle:nth-child(3) { animation-delay: 0.4s; }
+@keyframes fin-brow { 0%, 100% { transform: translate(0, 0); } 30%, 70% { transform: translate(3px, -5px); } }
+@keyframes fin-look { 0%, 100% { transform: translate(0, 0); } 30%, 70% { transform: translate(4px, -4px); } }
+@keyframes fin-dot { 0%, 100% { opacity: 0.2; } 50% { opacity: 1; } }
+
+/* working — arrows orbit in 90° steps, eyes follow */
+.fin.working .frame { animation: fin-orbit 3.2s cubic-bezier(0.7, 0, 0.3, 1) infinite; }
+.fin.working .eyes { animation: fin-follow 3.2s cubic-bezier(0.7, 0, 0.3, 1) infinite; }
+@keyframes fin-orbit { 0%, 15% { transform: rotate(0); } 25%, 40% { transform: rotate(90deg); } 50%, 65% { transform: rotate(180deg); } 75%, 90% { transform: rotate(270deg); } 100% { transform: rotate(360deg); } }
+@keyframes fin-follow { 0%, 15%, 100% { transform: translate(2px, -2px); } 25%, 40% { transform: translate(2px, 2px); } 50%, 65% { transform: translate(-2px, 2px); } 75%, 90% { transform: translate(-2px, -2px); } }
+
+/* needs input — head tilts, eyes peek, a "!" taps */
+.fin.needs-input .frame { animation: fin-tilt 2s ease-in-out infinite; }
+.fin.needs-input .eyes { animation: fin-peek 2s ease-in-out infinite; }
+.fin.needs-input .mark { opacity: 1; animation: fin-tap 1s ease-in-out infinite; }
+@keyframes fin-tilt { 0%, 100% { transform: rotate(0); } 30%, 70% { transform: rotate(-8deg); } }
+@keyframes fin-peek { 0%, 100% { transform: translate(0, 0); } 30%, 70% { transform: translate(-3px, 3px); } }
+@keyframes fin-tap { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+
+/* done — happy eyes, arrows hug in */
+.fin.done .eye { opacity: 0; }
+.fin.done .happy { opacity: 1; }
+.fin.done .tr { animation: fin-hugTR 1.6s ease-in-out infinite; }
+.fin.done .bl { animation: fin-hugBL 1.6s ease-in-out infinite; }
+@keyframes fin-hugTR { 0%, 100% { transform: translate(0, 0); } 40% { transform: translate(-4px, 4px); } }
+@keyframes fin-hugBL { 0%, 100% { transform: translate(0, 0); } 40% { transform: translate(4px, -4px); } }
+
+/* error — flat eyes, a short shake */
+.fin.error .eye { opacity: 0; }
+.fin.error .flat { opacity: 1; }
+.fin.error .frame,
+.fin.error .eyes { animation: fin-shake 2.2s ease-in-out infinite; }
+@keyframes fin-shake { 0%, 30%, 100% { transform: translateX(0); } 5%, 15%, 25% { transform: translateX(-3px); } 10%, 20% { transform: translateX(3px); } }
+
+/* filing — Fin sips the VAT percent through its slash (a straw into the mouth);
+   a bubble travels down the straw and the eyes glance up at the drink. */
+.fin.filing .eye { animation: fin-blink 4s infinite; }
+.fin.filing .eyes { animation: fin-glance 2.6s ease-in-out infinite; }
+.fin.filing .pct { opacity: 1; }
+.fin.filing .sip { animation: fin-sip 2.2s ease-in-out infinite; }
+@keyframes fin-glance { 0%, 100% { transform: translate(0, 0); } 45%, 70% { transform: translate(2px, 2px); } }
+@keyframes fin-sip {
+  0% { transform: translate(0, 0); opacity: 0; }
+  16% { opacity: 1; }
+  84% { opacity: 1; }
+  100% { transform: translate(-45px, -40px); opacity: 0; }
+}
+
+/* sleeping — the morph holds the logo (set in the component); no eyes */
+.fin.sleeping .eye { opacity: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .fin * { animation: none !important; }
+}
+
+/* mascot: Fin states (rebuilt) */

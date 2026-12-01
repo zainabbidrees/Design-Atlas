@@ -1,0 +1,543 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import {
+  SidebarInset,
+  SidebarProvider,
+  SidebarTrigger,
+} from "@/components/ui/sidebar";
+import { AppSidebar } from "@/components/app-sidebar";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Textarea } from "@/components/ui/textarea";
+import { Separator } from "@/components/ui/separator";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { toast } from "sonner";
+import { Toaster } from "@/components/ui/sonner";
+import {
+  ClipboardCheck,
+  ChevronRight,
+  Check,
+  Clock,
+  RotateCcw,
+  Eye,
+  Inbox,
+  CornerUpLeft,
+  MessageSquare,
+  Globe,
+} from "lucide-react";
+import { Fin } from "@/components/brand/fin";
+import {
+  type Role,
+  type Group,
+  type Person,
+  type ApprovalRequest,
+  type Message,
+  type ScreenStatus,
+  ROLE_PERSON,
+  GROUP_LABEL,
+  useRole,
+  useApprovals,
+  groupQueue,
+  decide,
+  postMessage,
+  fmtWhen,
+} from "@/lib/approvals";
+
+/* ───────────────────────────────────────────────────────────────────────────
+   Pending Approvals — the approver's shared screen.
+
+   One screen for both approver groups (Tax Expert and Developer); each sees only
+   the countries with screens assigned to their group that are still awaiting a
+   decision. Pick a country to see its pending screens, open one read-only to
+   review it, then approve it or send it back with a required comment — one
+   decision finalizes the screen for the whole group. A front-end stand-in for a
+   real reviewer role, driven by the role switcher in the sidebar and the shared
+   approval store, so a decision here unlocks (or returns) the consultant's step.
+
+   ATLAS language: black-and-white chrome, the alert layer carrying status
+   (attention = pending, risk = rejected, settled = approved), purple reserved
+   for the one primary action.
+   ─────────────────────────────────────────────────────────────────────────── */
+
+const STATUS_BADGE: Record<
+  ScreenStatus,
+  { label: string; variant: "attention" | "risk" | "settled" | "neutral"; icon: React.ReactNode }
+> = {
+  pending: { label: "Pending approval", variant: "attention", icon: <Clock /> },
+  rejected: { label: "Rejected", variant: "risk", icon: <RotateCcw /> },
+  approved: { label: "Approved", variant: "settled", icon: <Check /> },
+  edit_requested: { label: "Edit requested", variant: "attention", icon: <Clock /> },
+};
+
+function Avatar({ person, className = "" }: { person: Person; className?: string }) {
+  return (
+    <span
+      className={`flex size-8 shrink-0 items-center justify-center rounded-full bg-sidebar-primary text-[11px] font-medium text-sidebar-primary-foreground ${className}`}
+    >
+      {person.initials}
+    </span>
+  );
+}
+
+/* An overview number — label, tally, tone-tinted icon. */
+const TILE_TONE: Record<"attention" | "neutral" | "risk" | "settled", string> = {
+  attention: "bg-attention-quiet text-attention-foreground",
+  neutral: "bg-muted text-muted-foreground",
+  risk: "bg-risk-quiet text-risk-foreground",
+  settled: "bg-settled-quiet text-settled-foreground",
+};
+
+function StatTile({
+  label,
+  value,
+  tone,
+  icon,
+}: {
+  label: string;
+  value: number;
+  tone: "attention" | "neutral" | "risk" | "settled";
+  icon: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm text-muted-foreground">{label}</span>
+        <span className={`flex size-7 shrink-0 items-center justify-center rounded-full [&_svg]:size-3.5 ${TILE_TONE[tone]}`}>
+          {icon}
+        </span>
+      </div>
+      <span className="text-2xl font-semibold text-foreground" data-numeric>
+        {value}
+      </span>
+    </div>
+  );
+}
+
+/* A country filter pill for the dashboard. */
+function FilterChip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 ${
+        active
+          ? "bg-brand-quiet font-medium text-primary"
+          : "text-muted-foreground hover:bg-muted hover:text-foreground"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function ChipCount({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="text-xs text-muted-foreground" data-numeric>
+      {children}
+    </span>
+  );
+}
+
+export default function ApprovalsPage() {
+  const [role] = useRole();
+  const { requests } = useApprovals();
+
+  // Only an approver has a queue here. The group IS the role for approvers.
+  const group: Group | null = role === "consultant" ? null : role;
+
+  // Every actionable screen for this group, across all countries — the dashboard
+  // shows them together rather than hiding them behind a country drill-down.
+  const queue = group ? groupQueue(requests, group) : [];
+  const queueCountries = [...new Map(queue.map((r) => [r.code, r.country] as const))].map(
+    ([code, country]) => ({ code, country }),
+  );
+
+  // An optional country filter narrows the list; "All" (null) is the default.
+  const [countryFilter, setCountryFilter] = React.useState<string | null>(null);
+  const activeFilter =
+    countryFilter && queueCountries.some((c) => c.code === countryFilter) ? countryFilter : null;
+  const shown = activeFilter ? queue.filter((r) => r.code === activeFilter) : queue;
+
+  // Overview tallies for the group.
+  const groupReqs = group ? requests.filter((r) => r.group === group) : [];
+  const pendingN = groupReqs.filter((r) => r.status === "pending").length;
+  const rejectedN = groupReqs.filter((r) => r.status === "rejected").length;
+  const approvedN = groupReqs.filter((r) => r.status === "approved").length;
+
+  // The screen opened for full review (thread + decision) in a focused dialog —
+  // keeps the dashboard itself to compact summary cards.
+  const [reviewingId, setReviewingId] = React.useState<string | null>(null);
+  const reviewing = queue.find((r) => r.id === reviewingId) ?? null;
+
+  return (
+    <SidebarProvider>
+      <AppSidebar active="approvals" />
+      <SidebarInset className="bg-card">
+        <Toaster />
+
+        {/* Header */}
+        <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
+          <div className="mx-auto flex w-full max-w-[1400px] items-center justify-between gap-4 px-5 py-4 sm:px-8">
+            <div className="flex items-center gap-3">
+              <SidebarTrigger className="text-muted-foreground [&_svg]:size-5!" />
+              <nav className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                  <ClipboardCheck className="size-4 text-primary" /> Pending Approvals
+                </span>
+                {group && activeFilter ? (
+                  <>
+                    <ChevronRight className="size-3.5" />
+                    <span className="text-foreground">
+                      {queueCountries.find((c) => c.code === activeFilter)?.country}
+                    </span>
+                  </>
+                ) : null}
+              </nav>
+            </div>
+            {group ? (
+              <div className="hidden items-center gap-2.5 rounded-full border border-brand-edge bg-brand-quiet px-3 py-1.5 sm:flex">
+                <Avatar person={ROLE_PERSON[role]} className="size-7" />
+                <div className="leading-tight">
+                  <div className="text-xs font-medium text-foreground">
+                    Reviewing as {ROLE_PERSON[role].name}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">{GROUP_LABEL[group]} group</div>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </header>
+
+        {/* Body */}
+        <main className="mx-auto w-full max-w-[1400px] flex-1 px-5 py-7 sm:px-8">
+          {!group ? (
+            <ConsultantNotice role={role} />
+          ) : (
+            <div className="flex flex-col gap-8">
+              {/* Welcome header — greets the approver, Fin on top */}
+              <div className="flex flex-col gap-3">
+                <Fin state="idle" size={52} title="Fin" className="text-primary" />
+                <div className="flex flex-col gap-1">
+                  <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">
+                    Welcome back, {ROLE_PERSON[role].name.split(" ")[0]}.
+                  </h1>
+                  <p className="text-[15px] text-muted-foreground">
+                    Review the screens assigned to the {GROUP_LABEL[group]} group, then approve them
+                    or send them back with a note.
+                  </p>
+                </div>
+              </div>
+
+              {/* Overview tiles — the whole group's numbers at a glance */}
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                <StatTile label="Awaiting review" value={pendingN} tone="attention" icon={<Clock />} />
+                <StatTile label="Countries" value={queueCountries.length} tone="neutral" icon={<Globe />} />
+                <StatTile label="Sent back" value={rejectedN} tone="risk" icon={<RotateCcw />} />
+                <StatTile label="Approved" value={approvedN} tone="settled" icon={<Check />} />
+              </div>
+
+              {queue.length === 0 ? (
+                <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-20 text-center">
+                  <Inbox className="size-8 text-muted-foreground" />
+                  <p className="text-sm text-muted-foreground">
+                    Nothing is waiting for the {GROUP_LABEL[group]} group right now.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-4">
+                  {/* Country filter chips — "All" is the default dashboard view */}
+                  {queueCountries.length > 1 ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <FilterChip active={!activeFilter} onClick={() => setCountryFilter(null)}>
+                        All <ChipCount>{queue.length}</ChipCount>
+                      </FilterChip>
+                      {queueCountries.map((c) => (
+                        <FilterChip
+                          key={c.code}
+                          active={activeFilter === c.code}
+                          onClick={() => setCountryFilter(c.code)}
+                        >
+                          {c.country}{" "}
+                          <ChipCount>{queue.filter((r) => r.code === c.code).length}</ChipCount>
+                        </FilterChip>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {shown.map((screen) => (
+                      <ScreenCard
+                        key={screen.id}
+                        screen={screen}
+                        onReview={() => setReviewingId(screen.id)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+
+        {/* Focused review — the thread and the decision live here, off the grid */}
+        <Dialog open={!!reviewing} onOpenChange={(o) => !o && setReviewingId(null)}>
+          <DialogContent className="max-h-[85vh] gap-5 overflow-y-auto p-6 sm:max-w-xl">
+            {reviewing ? (
+              <>
+                <DialogHeader className="gap-1.5 text-left">
+                  <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                    {reviewing.country}
+                  </span>
+                  <DialogTitle className="text-xl">{reviewing.stepLabel}</DialogTitle>
+                  <DialogDescription>
+                    Requested by {reviewing.submittedBy.name} · {fmtWhen(reviewing.submittedAt)}
+                  </DialogDescription>
+                </DialogHeader>
+                <ScreenReview
+                  screen={reviewing}
+                  role={role}
+                  onDone={() => setReviewingId(null)}
+                />
+              </>
+            ) : null}
+          </DialogContent>
+        </Dialog>
+      </SidebarInset>
+    </SidebarProvider>
+  );
+}
+
+/* The consultant doesn't review — point them at the seat switcher. */
+function ConsultantNotice({ role }: { role: Role }) {
+  return (
+    <div className="mx-auto flex max-w-3xl flex-col items-center gap-5 rounded-2xl border border-dashed border-border px-8 py-24 text-center">
+      <Fin state="listening" size={104} title="Fin" className="text-primary" />
+      <div className="flex flex-col gap-2">
+        <p className="text-xl font-semibold text-foreground">
+          Pending Approvals is the approver&rsquo;s screen
+        </p>
+        <p className="mx-auto max-w-[52ch] text-[15px] leading-relaxed text-muted-foreground">
+          You&rsquo;re viewing as {ROLE_PERSON[role].name}, {ROLE_PERSON[role].title}. Switch to the
+          Tax Expert or Developer seat (bottom-left) to review the screens assigned to that group.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/* A compact dashboard card for one submitted screen — country, status, title,
+   a one-line summary and meta, with Review (opens the full thread + decision in a
+   dialog) and Open (read-only). Keeps the dashboard light. */
+function ScreenCard({ screen, onReview }: { screen: ApprovalRequest; onReview: () => void }) {
+  const badge = STATUS_BADGE[screen.status];
+  const viewHref = screen.viewHref ?? `/countries/${screen.code}/${screen.route}?view`;
+  const dot =
+    screen.status === "rejected"
+      ? "bg-risk"
+      : screen.status === "approved"
+        ? "bg-settled"
+        : "bg-attention";
+  const comments = screen.messages.filter(
+    (m) => m.kind === "comment" || ((m.kind === "approved" || m.kind === "rejected") && m.body),
+  ).length;
+
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+          <span className={`size-1.5 rounded-full ${dot}`} aria-hidden />
+          {screen.country}
+        </span>
+        <Badge variant={badge.variant}>
+          {badge.icon}
+          {badge.label}
+        </Badge>
+      </div>
+
+      <div className="flex flex-col gap-1">
+        <h3 className="text-[15px] font-semibold text-foreground">{screen.stepLabel}</h3>
+        {screen.summary ? (
+          <p className="line-clamp-2 text-sm text-muted-foreground">{screen.summary}</p>
+        ) : null}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        <span>
+          Requested by <span className="text-foreground">{screen.submittedBy.name}</span>
+        </span>
+        <span>· {fmtWhen(screen.submittedAt)}</span>
+        {screen.returnTypesCount ? (
+          <span data-numeric>
+            · {screen.returnTypesCount} return type{screen.returnTypesCount === 1 ? "" : "s"}
+          </span>
+        ) : null}
+      </div>
+
+      <div className="mt-1 flex items-center gap-2 border-t border-border pt-3">
+        <Button size="sm" onClick={onReview}>
+          Review
+        </Button>
+        <Button size="sm" variant="outline" asChild>
+          <Link href={viewHref}>
+            <Eye /> Open
+          </Link>
+        </Button>
+        {comments > 0 ? (
+          <span className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground">
+            <MessageSquare className="size-3.5" /> {comments}
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/* One submitted screen — the review card: name (opens read-only), who submitted
+   it, the comment thread, and the decision controls. */
+function ScreenReview({
+  screen,
+  role,
+  onDone,
+}: {
+  screen: ApprovalRequest;
+  role: Role;
+  onDone?: () => void;
+}) {
+  const me = ROLE_PERSON[role];
+  const [note, setNote] = React.useState("");
+  const viewHref = screen.viewHref ?? `/countries/${screen.code}/${screen.route}?view`;
+
+  function onApprove() {
+    if (decide(screen.id, "approved", me, note)) {
+      toast.success("Approved", {
+        description: `${screen.country} · ${screen.stepLabel}`,
+        icon: <Check className="size-4 text-settled" />,
+      });
+      setNote("");
+      onDone?.();
+    }
+  }
+
+  function onReject() {
+    if (!note.trim()) {
+      toast.error("Add a comment", {
+        description: "A rejection needs a note so the consultant knows what to fix.",
+      });
+      return;
+    }
+    if (decide(screen.id, "rejected", me, note)) {
+      toast("Sent back for changes", {
+        description: `${screen.country} · ${screen.stepLabel}`,
+        icon: <CornerUpLeft className="size-4" />,
+      });
+      setNote("");
+      onDone?.();
+    }
+  }
+
+  function onComment() {
+    if (postMessage(screen.id, me, note)) setNote("");
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Button variant="outline" size="sm" className="w-fit" asChild>
+        <Link href={viewHref}>
+          <Eye /> Open screen (read-only)
+        </Link>
+      </Button>
+
+      <Separator />
+
+      {/* Comment thread */}
+      <Thread messages={screen.messages} />
+
+      {/* Decision + comment box */}
+      <div className="flex flex-col gap-2.5">
+        <Textarea
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder={`Leave a note for ${screen.submittedBy.name.split(" ")[0]}…`}
+          className="min-h-20 resize-none"
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button variant="ghost" size="sm" onClick={onComment} disabled={!note.trim()}>
+            <MessageSquare /> Add comment
+          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={onReject}>
+              <CornerUpLeft /> Reject
+            </Button>
+            <Button size="sm" onClick={onApprove}>
+              <Check /> Approve
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* The message history for one screen — events (submit/resubmit/decision) read as
+   status lines, plain comments as bubbles. */
+function Thread({ messages }: { messages: Message[] }) {
+  if (messages.length === 0) {
+    return <p className="text-sm text-muted-foreground">No messages yet.</p>;
+  }
+  return (
+    <ol className="flex flex-col gap-3">
+      {messages.map((m) => (
+        <li key={m.id} className="flex items-start gap-2.5">
+          <Avatar person={m.by} className="size-7" />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="text-sm font-medium text-foreground">{m.by.name}</span>
+              <span className="text-xs text-muted-foreground">{fmtWhen(m.at)}</span>
+            </div>
+            <MessageBody message={m} />
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function MessageBody({ message: m }: { message: Message }) {
+  switch (m.kind) {
+    case "submit":
+      return <p className="text-sm text-muted-foreground">Submitted this screen for approval.</p>;
+    case "resubmit":
+      return <p className="text-sm text-muted-foreground">Resubmitted this screen after changes.</p>;
+    case "approved":
+      return (
+        <p className="text-sm text-settled-foreground">
+          Approved this screen{m.body ? <> — &ldquo;{m.body}&rdquo;</> : "."}
+        </p>
+      );
+    case "rejected":
+      return (
+        <p className="text-sm text-risk-foreground">
+          Sent back for changes — &ldquo;{m.body}&rdquo;
+        </p>
+      );
+    default:
+      return <p className="text-sm text-foreground">{m.body}</p>;
+  }
+}
