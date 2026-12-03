@@ -60,11 +60,23 @@ export type AnnPage = {
   rows: Row[];
 };
 
+/* One form within a return type's annotated set — the main form, an annex, a kept
+   edition, or a manually-added upload. Pages are numbered within the form, so each
+   form reads as its own document in its tab. */
+export type AnnForm = {
+  id: string;
+  title: string; // the form's document title
+  role?: string; // "Main form", "Annex · …", edition label — the tab's label
+  addedManually?: boolean;
+  pages: AnnPage[];
+};
+
 export type AnnotatedForm = {
   returnType: string; // "Annual VAT Return"
   docTitle: string; // "Umsatzsteuererklärung 2025 (official PDF)"
   authority: string;
-  pages: AnnPage[];
+  forms: AnnForm[]; // the return's forms, each with its own pages (for the per-form tabs)
+  pages: AnnPage[]; // every form's pages, flattened + renumbered (box table + counts)
 };
 
 /* ── Page 1 — Identifikation & allgemeine Angaben ───────────────────────────── */
@@ -821,5 +833,8 @@ export const ANNUAL_VAT_FORM: AnnotatedForm = {
   returnType: "Annual VAT Return",
   docTitle: "Umsatzsteuererklärung 2025 (official PDF)",
   authority: "Bundesministerium der Finanzen",
+  forms: [
+    { id: "main", title: "Umsatzsteuererklärung 2025", role: "Main form", pages: [P1, P2, P3, P4, P5, P6] },
+  ],
   pages: [P1, P2, P3, P4, P5, P6],
 };

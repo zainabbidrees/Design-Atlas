@@ -36,11 +36,14 @@ export type WizardDoc = {
   tagName: string;
 };
 
-/* A return type the expert added by hand (not in the researched set). */
+/* A return type the expert added by hand (not in the researched set). `source` is
+   the optional reference they attached when adding it, kept so it survives a
+   reload and carries forward with the return type. */
 export type AddedReturnType = {
   name: string;
   rationale?: string;
   localName?: string;
+  source?: WizardSource;
 };
 
 /* A return box the expert added by hand on Step 4. */

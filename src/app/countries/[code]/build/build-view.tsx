@@ -5,10 +5,14 @@ import Link from "next/link";
 import {
   ChevronLeft,
   ArrowRight,
+  ArrowLeft,
   Undo2,
   Plus,
   Columns3,
   Search,
+  Clock,
+  Mail,
+  Check,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Pager } from "@/components/pager";
@@ -43,7 +47,25 @@ import { Toaster } from "@/components/ui/sonner";
 import { toast } from "sonner";
 import { AppSidebar } from "@/components/app-sidebar";
 import { OnboardStepper } from "@/components/onboard-stepper";
-import { useReviewMode, useSkipIntro, ReadOnlyFieldset, ViewOnlyBanner } from "@/components/read-only";
+import { PAGE_FRAME } from "@/lib/page-frame";
+import {
+  useReviewMode,
+  useSkipIntro,
+  useFromApprovals,
+  ReadOnlyFieldset,
+  ViewOnlyBanner,
+  BackToApprovalsLink,
+} from "@/components/read-only";
+import { StepReviewPanel } from "@/components/step-review-panel";
+import {
+  EXPERT,
+  APPROVER,
+  type Person,
+  type ApprovalRequest,
+  submitForApproval,
+  useApprovalRequest,
+  fmtWhen,
+} from "@/lib/approvals";
 import { Fin } from "@/components/brand/fin";
 import { AgentWorking, type WorkPhase } from "@/components/agent-working";
 import { matchesConfidence, tallyConfidence, type Scored, type Confidence } from "@/components/confidence";
@@ -153,6 +175,65 @@ function paginate<T>(items: T[], page: number, size = 10) {
  */
 export function BuildView({ country }: { country: Country }) {
   const review = useReviewMode();
+  const fromApprovals = useFromApprovals();
+
+  // ── Step-5 approval gate ────────────────────────────────────────────────────
+  // This is the last step a consultant builds: Continue submits the generated tax
+  // rules for approval, and the Query Builder stays locked until the approver
+  // signs off. Status reads from the shared approval store, so this screen and the
+  // Approvals screen move together. (`undefined` = never submitted.)
+  const requestId = `${country.code}:step5`;
+  const request = useApprovalRequest(requestId);
+  const status = request?.status;
+  // The consultant keeps edit access on every step, including while this one is
+  // out for approval — the step is read-only only when an approver opens it in
+  // review mode, the same as steps one through four. Submitting still gates the
+  // Query Builder until sign-off; it just no longer freezes this screen.
+  const readOnly = review;
+  const [gateOpen, setGateOpen] = React.useState(false); // "waiting on approval" modal
+  const [goReady, setGoReady] = React.useState(false); // "Go to approvals" revealed
+  const [decisionOpen, setDecisionOpen] = React.useState(false); // approved / changes modal
+
+  // On arrival, surface the right modal for where the approval stands — but never
+  // in read-only review mode, where the approver is only inspecting the step. A
+  // pending step reminds the consultant it's with the approver; a sent-back step
+  // surfaces the note so they can act on it. Neither freezes the screen.
+  React.useEffect(() => {
+    if (review) return;
+    if (status === "pending") setGateOpen(true);
+    else if (status === "rejected") setDecisionOpen(true);
+  }, [status, review]);
+
+  // The "Go to approvals" button surfaces a beat after the gate opens — the
+  // request is reaching the approver first.
+  React.useEffect(() => {
+    if (!gateOpen) {
+      setGoReady(false);
+      return;
+    }
+    const t = setTimeout(() => setGoReady(true), 3200);
+    return () => clearTimeout(t);
+  }, [gateOpen]);
+
+  function submitForReview() {
+    submitForApproval({
+      id: requestId,
+      code: country.code,
+      country: country.name,
+      step: 5,
+      stepLabel: "Tax Rules Generation",
+      submittedBy: EXPERT,
+      summary: `Generated tax rules for ${country.name}`,
+      viewHref: `/countries/${country.code}/build?view`,
+      returnHref: `/countries/${country.code}/build`,
+    });
+    toast.success("Sent for approval", {
+      description: `Tax rules · ${country.name}`,
+      icon: finDone,
+    });
+    setGateOpen(true);
+  }
+
   const [loading, setLoading] = React.useState(!useSkipIntro());
   const [tab, setTab] = React.useState<SheetId>("rates");
   const current = SHEETS.find((s) => s.id === tab) ?? SHEETS[0];
@@ -281,14 +362,6 @@ export function BuildView({ country }: { country: Country }) {
     sales: edits.rows.sales.length,
     purchases: edits.rows.purchases.length,
   };
-  const noun: Record<SheetId, string> = {
-    rates: "rates",
-    sales: "sales rules",
-    purchases: "purchase rules",
-  };
-  const hint = `${counts[current.id]} ${noun[current.id]}, columns A to ${columnLetter(
-    edits.columns[current.id].length - 1,
-  )}.`;
 
   return (
     <SidebarProvider>
@@ -298,7 +371,7 @@ export function BuildView({ country }: { country: Country }) {
 
         {/* Header */}
         <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
-          <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 px-4 py-4 sm:px-8">
+          <div className={`${PAGE_FRAME} flex flex-col gap-4 py-4`}>
             <Link
               href="/countries"
               className="inline-flex w-fit items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
@@ -311,7 +384,7 @@ export function BuildView({ country }: { country: Country }) {
         </header>
 
         {/* Body */}
-        <main className="mx-auto w-full max-w-[1500px] flex-1 px-4 py-8 sm:px-8">
+        <main className={`${PAGE_FRAME} flex-1 py-6`}>
           {loading ? (
             <div className="rounded-xl border border-border bg-card p-6 sm:p-8">
               <AgentWorking
@@ -323,11 +396,20 @@ export function BuildView({ country }: { country: Country }) {
             </div>
           ) : (
             <div className="flex flex-col gap-6">
+              {!review && fromApprovals && <BackToApprovalsLink />}
               {review && <ViewOnlyBanner code={country.code} />}
-              <ReadOnlyFieldset active={review} className="flex flex-col gap-6">
+              {review && (
+                <StepReviewPanel
+                  code={country.code}
+                  step={5}
+                  stepLabel="Tax Rules Generation"
+                  country={country.name}
+                />
+              )}
+              <ReadOnlyFieldset active={readOnly} className="flex flex-col gap-6">
               <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-2">
                 <div className="min-w-0">
-                  <h2 className="text-2xl font-semibold text-primary">Tax Rules Generation</h2>
+                  <h2 className="text-xl font-semibold text-foreground">Tax Rules Generation</h2>
                   <p className="mt-1.5 max-w-[62ch] text-sm leading-relaxed text-muted-foreground">
                     Rates, and the rules that route each sales and purchase transaction to a return
                     box, generated from the mapping you confirmed.
@@ -341,7 +423,7 @@ export function BuildView({ country }: { country: Country }) {
 
               {/* The three generated sheets */}
               <div className="rounded-xl border border-border bg-card">
-                <div className="flex flex-col gap-4 border-b border-border p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-5">
                   <Tabs value={tab} onValueChange={(v) => setTab(v as SheetId)}>
                     <TabsList className="flex-wrap">
                       {SHEETS.map((s) => (
@@ -350,11 +432,7 @@ export function BuildView({ country }: { country: Country }) {
                     </TabsList>
                   </Tabs>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="text-sm text-muted-foreground" data-numeric>
-                      {hint}
-                    </p>
-                    <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2">
                       <div className="relative">
                         <Search
                           className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
@@ -373,10 +451,9 @@ export function BuildView({ country }: { country: Country }) {
                           <Columns3 /> Add column
                         </Button>
                       )}
-                      <Button size="sm" onClick={addRow}>
-                        <Plus /> Add row
-                      </Button>
-                    </div>
+                    <Button size="sm" onClick={addRow}>
+                      <Plus /> Add row
+                    </Button>
                   </div>
                 </div>
 
@@ -439,7 +516,7 @@ export function BuildView({ country }: { country: Country }) {
                 )}
 
                 {paged.pages > 1 && (
-                  <div className="flex items-center justify-center border-t border-border p-4">
+                  <div className="flex items-center justify-end border-t border-border p-4">
                     <Pager
                       page={paged.page}
                       pageCount={paged.pages}
@@ -455,7 +532,7 @@ export function BuildView({ country }: { country: Country }) {
 
         {/* Footer */}
         <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
-          <div className="mx-auto flex w-full max-w-[1500px] items-center justify-between gap-4 px-4 py-3 sm:px-8">
+          <div className={`${PAGE_FRAME} flex items-center justify-between gap-4 py-5`}>
             <Button variant="ghost" asChild>
               <Link href={`/countries/${country.code}/rules`}>
                 <ChevronLeft /> Back
@@ -502,16 +579,54 @@ export function BuildView({ country }: { country: Country }) {
               <Button variant="outline" onClick={saveChanges} disabled={unsaved === 0}>
                 Save changes
               </Button>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button asChild>
-                    <Link href={`/countries/${country.code}/approval`}>
-                      Continue <ArrowRight />
-                    </Link>
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>On to the Query Builder</TooltipContent>
-              </Tooltip>
+              {status === "approved" ? (
+                // Signed off — Continue goes straight through to the Query Builder.
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button asChild>
+                      <Link href={`/query-builder?country=${country.code}`}>
+                        Continue <ArrowRight />
+                      </Link>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>On to the Query Builder</TooltipContent>
+                </Tooltip>
+              ) : status === "pending" ? (
+                // Submitted and waiting — the button reopens the "who we're waiting
+                // on" gate instead of advancing.
+                <Button onClick={() => setGateOpen(true)}>
+                  Send for approval <ArrowRight />
+                </Button>
+              ) : (
+                // Not yet submitted, or sent back for changes — ask to (re)send the
+                // step for approval.
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>
+                    <Button>
+                      Send for approval <ArrowRight />
+                    </Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
+                    <AlertDialogHeader className="gap-3">
+                      <div className="flex items-center gap-3">
+                        <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+                        <AlertDialogTitle className="text-xl">
+                          Send {country.name}&rsquo;s tax rules for approval?
+                        </AlertDialogTitle>
+                      </div>
+                      <AlertDialogDescription className="text-[15px] leading-relaxed">
+                        I&rsquo;ll send the generated tax rules for {country.name} to {APPROVER.name}{" "}
+                        for approval. The Query Builder unlocks once it&rsquo;s approved. Are you sure
+                        you want to confirm?
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter className="-mx-6 -mb-6 p-6">
+                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogAction onClick={submitForReview}>Confirm</AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              )}
             </ReadOnlyFieldset>
           </div>
         </footer>
@@ -527,7 +642,7 @@ export function BuildView({ country }: { country: Country }) {
           }
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="gap-5 p-6 data-[size=default]:sm:max-w-xl">
           <AlertDialogHeader>
             <AlertDialogTitle>
               Delete {deleting === null ? "" : rowLabel(deleting)}?
@@ -617,7 +732,155 @@ export function BuildView({ country }: { country: Country }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Waiting-on-approval gate — blocks the Query Builder while the tax rules
+          are out for review. "Go to approvals" appears a beat later. */}
+      <Dialog open={gateOpen} onOpenChange={setGateOpen}>
+        <DialogContent className="gap-6 p-8 sm:max-w-2xl">
+          <DialogHeader className="gap-4">
+            <div className="flex items-center gap-4">
+              <span className="relative flex size-14 shrink-0 items-center justify-center rounded-full bg-brand-quiet text-primary">
+                <Fin state="thinking" size={30} decorative />
+                <span className="absolute -bottom-0.5 -right-0.5 flex size-6 items-center justify-center rounded-full bg-attention-quiet text-attention-foreground ring-2 ring-background">
+                  <Clock className="size-3.5" />
+                </span>
+              </span>
+              <DialogTitle className="text-2xl">Waiting on approval to continue</DialogTitle>
+            </div>
+            <DialogDescription className="text-base leading-relaxed">
+              {country.name}&rsquo;s tax rules are with {APPROVER.name} for review. The Query Builder
+              unlocks as soon as they&rsquo;re approved.
+            </DialogDescription>
+          </DialogHeader>
+
+          <PersonRow person={APPROVER}>
+            <span className="ml-auto inline-flex shrink-0 items-center rounded-full bg-attention-quiet px-2 py-0.5 text-xs font-medium text-attention-foreground">
+              Pending
+            </span>
+          </PersonRow>
+
+          <DialogFooter className="gap-2 sm:gap-2">
+            {goReady ? (
+              <Button asChild>
+                <Link href="/approvals">
+                  Go to approvals <ArrowRight />
+                </Link>
+              </Button>
+            ) : (
+              <Button disabled className="gap-2">
+                <Fin state="working" size={16} decorative /> Notifying {APPROVER.name.split(" ")[0]}…
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* The approver's verdict, shown when the expert lands back on the step. */}
+      <Dialog open={decisionOpen} onOpenChange={setDecisionOpen}>
+        <DialogContent className="gap-6 p-8 sm:max-w-xl">
+          {status === "approved" ? (
+            <>
+              <DialogHeader className="gap-3">
+                <div className="flex items-center gap-3">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-settled-quiet text-settled-foreground">
+                    <Check className="size-5" />
+                  </span>
+                  <DialogTitle className="text-xl">Approved — you&rsquo;re clear to continue</DialogTitle>
+                </div>
+                <DialogDescription className="text-[15px] leading-relaxed">
+                  {APPROVER.name} approved {country.name}&rsquo;s tax rules. You can move on to the
+                  Query Builder.
+                </DialogDescription>
+              </DialogHeader>
+
+              <DecisionCard request={request} />
+
+              <DialogFooter className="gap-2 sm:gap-2">
+                <Button variant="outline" onClick={() => setDecisionOpen(false)}>
+                  Close
+                </Button>
+                <Button asChild>
+                  <Link href={`/query-builder?country=${country.code}`}>
+                    Continue to Query Builder <ArrowRight />
+                  </Link>
+                </Button>
+              </DialogFooter>
+            </>
+          ) : (
+            <>
+              <DialogHeader className="gap-3">
+                <div className="flex items-center gap-3">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-attention-quiet text-attention-foreground">
+                    <ArrowLeft className="size-5" />
+                  </span>
+                  <DialogTitle className="text-xl">Sent back for changes</DialogTitle>
+                </div>
+                <DialogDescription className="text-[15px] leading-relaxed">
+                  {APPROVER.name} sent {country.name}&rsquo;s tax rules back. Read the note, update the
+                  step, then resubmit it for approval.
+                </DialogDescription>
+              </DialogHeader>
+
+              <DecisionCard request={request} />
+
+              <DialogFooter>
+                <Button onClick={() => setDecisionOpen(false)}>Make changes</Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </SidebarProvider>
+  );
+}
+
+/* The approver's name/email line, used in the approval modals. */
+function PersonRow({ person, children }: { person: Person; children?: React.ReactNode }) {
+  return (
+    <div className="flex items-center gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2.5">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-sidebar-primary text-xs font-medium text-sidebar-primary-foreground">
+        {person.initials}
+      </span>
+      <div className="min-w-0">
+        <div className="truncate text-sm font-medium text-foreground">{person.name}</div>
+        <div className="flex items-center gap-1 truncate text-xs text-muted-foreground">
+          <Mail className="size-3 shrink-0" /> {person.email}
+        </div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/* The approver + timestamp + note left on a decided screen — read off the latest
+   decision message in the thread. */
+function DecisionCard({ request }: { request?: ApprovalRequest }) {
+  const last = request?.messages
+    ?.slice()
+    .reverse()
+    .find((m) => m.kind === "approved" || m.kind === "rejected");
+  const by = last?.by ?? request?.decidedBy ?? APPROVER;
+  const at = last?.at ?? request?.decidedAt;
+  const comment = last?.body?.trim();
+  return (
+    <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/40 px-3.5 py-3">
+      <div className="flex items-center gap-2.5">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-sidebar-primary text-[11px] font-medium text-sidebar-primary-foreground">
+          {by.initials}
+        </span>
+        <div className="min-w-0">
+          <div className="truncate text-sm font-medium text-foreground">{by.name}</div>
+          <div className="truncate text-xs text-muted-foreground">{at ? fmtWhen(at) : ""}</div>
+        </div>
+      </div>
+      {comment ? (
+        <p className="rounded-md bg-background px-3 py-2 text-sm text-foreground">
+          &ldquo;{comment}&rdquo;
+        </p>
+      ) : (
+        <p className="text-xs text-muted-foreground">No note left.</p>
+      )}
+    </div>
   );
 }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { STEP_ROUTES } from "@/components/onboard-stepper";
 
 /* ── Approval workflow store ───────────────────────────────────────────────────
    A country is onboarded one screen at a time, and each screen the consultant
@@ -30,7 +31,7 @@ export type Person = { name: string; title: string; email: string; initials: str
 /* ── Roles & people ───────────────────────────────────────────────────────────
    Three seats. The consultant fills and submits; the two approver groups sign
    off the screens assigned to them. Same @fintua.io domain the rest uses. */
-export type Role = "consultant" | "tax_expert" | "developer";
+export type Role = "consultant" | "tax_expert" | "developer" | "admin";
 export type Group = "tax_expert" | "developer"; // the approver groups
 
 export const CONSULTANT: Person = {
@@ -54,6 +55,15 @@ export const DEVELOPER: Person = {
   initials: "LP",
 };
 
+/* The admin seat. Only an Administrator can see the Configuration area, so this
+   seat exists for walking that perspective in the prototype. */
+export const ADMINISTRATOR: Person = {
+  name: "Annelies Vermeulen",
+  title: "Administrator",
+  email: "annelies.vermeulen@fintua.io",
+  initials: "AV",
+};
+
 /* Back-compat aliases for earlier code: the "expert" who filled the wizard is the
    consultant; the "approver" is the Tax Expert. */
 export const EXPERT = CONSULTANT;
@@ -63,12 +73,14 @@ export const ROLE_PERSON: Record<Role, Person> = {
   consultant: CONSULTANT,
   tax_expert: TAX_EXPERT,
   developer: DEVELOPER,
+  admin: ADMINISTRATOR,
 };
 
 export const ROLE_LABEL: Record<Role, string> = {
   consultant: "Tax Consultant",
   tax_expert: "Tax Expert",
   developer: "Developer",
+  admin: "Administrator",
 };
 
 export const GROUP_LABEL: Record<Group, string> = {
@@ -109,6 +121,14 @@ export const APPROVABLE_STEPS: {
 
 export function stepMeta(step: number) {
   return APPROVABLE_STEPS.find((s) => s.step === step);
+}
+
+/* The approvable screens that belong to the onboarding flow (the stepper) — the
+   Query Builder is approvable too but lives on its own in the sidebar, so it's
+   not one of a country's onboarding steps. Keyed off the stepper's own routes so
+   it follows the flow if it changes. */
+export function onboardingApprovableSteps() {
+  return APPROVABLE_STEPS.filter((s) => (STEP_ROUTES as readonly string[]).includes(s.route));
 }
 
 export function groupForStep(step: number): Group {
@@ -220,14 +240,11 @@ function seedRequests(): ApprovalRequest[] {
   };
 
   const priya = consultant("Priya Shah", "PS");
-  const niamh = consultant("Niamh Brennan", "NB");
   const lucas = consultant("Lucas Moreau", "LM");
 
   return [
-    // Tax Expert queue — Netherlands has two screens pending, Austria one.
+    // Tax Expert queue — Netherlands has one screen pending.
     make("nl", "Netherlands", 2, priya, 52, 3, "Return types and filing frequencies for the Netherlands"),
-    make("nl", "Netherlands", 4, priya, 48, 3, "Box mapping across 3 return types for the Netherlands"),
-    make("at", "Austria", 4, niamh, 140, 4, "Box mapping across 4 return types for Austria"),
     // Developer queue — Italy's Query Builder.
     make("it", "Italy", 6, lucas, 95, 4, "Query Builder SQL for Italy's 4 return types"),
   ];
@@ -504,7 +521,9 @@ export function loadRole(): Role {
   if (typeof window === "undefined") return "consultant";
   try {
     const r = sessionStorage.getItem(ROLE_KEY) as Role | null;
-    return r === "tax_expert" || r === "developer" || r === "consultant" ? r : "consultant";
+    return r === "tax_expert" || r === "developer" || r === "consultant" || r === "admin"
+      ? r
+      : "consultant";
   } catch {
     return "consultant";
   }

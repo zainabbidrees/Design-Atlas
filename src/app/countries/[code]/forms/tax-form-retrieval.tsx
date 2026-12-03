@@ -15,7 +15,6 @@ import {
   Paperclip,
   TriangleAlert,
   Maximize2,
-  Undo2,
   FileText,
   Layers,
   X,
@@ -34,17 +33,6 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import {
-  AlertDialog,
-  AlertDialogTrigger,
-  AlertDialogContent,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogCancel,
-  AlertDialogAction,
-} from "@/components/ui/alert-dialog";
-import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
@@ -58,11 +46,11 @@ import { Toaster } from "@/components/ui/sonner";
 import { toast } from "sonner";
 import { AppSidebar } from "@/components/app-sidebar";
 import { OnboardStepper } from "@/components/onboard-stepper";
+import { PAGE_FRAME } from "@/lib/page-frame";
 import { useReviewMode, ReadOnlyFieldset, ViewOnlyBanner } from "@/components/read-only";
 import { Fin } from "@/components/brand/fin";
 import { FinStatus } from "@/components/brand/fin-status";
 import {
-  makeInitialForms,
   COUNT_WORDS,
   type ReturnForm,
   type RetrievedForm,
@@ -75,12 +63,41 @@ import {
   type Country,
 } from "./forms-data";
 import { makeGermanyForms } from "./germany-data";
+import { returnTypeNamesForCountry } from "@/lib/country-returns";
 import { useWizardData, type WizardOverlay } from "@/lib/wizard-data";
 
-/* The retrieved return set for a country. Germany carries the real German forms
-   and the Intrastat schema; every other code falls back to the reference set. */
+/* A stable id for a return type, derived from its name. */
+const returnId = (name: string) => `rt-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+
+/* A return type carried forward from Step 1 that has no retrieved form yet — the
+   expert attaches one (or discards the return type) here, the same not-found state
+   a hand-added return type arrives in. */
+function notFoundReturn(name: string): ReturnForm {
+  return {
+    id: returnId(name),
+    name,
+    forms: [
+      {
+        id: "form",
+        status: "not-found",
+        notFound: {
+          message: `I couldn’t retrieve an official form for ${name} — attach one when you have it.`,
+        },
+      },
+    ],
+  };
+}
+
+/* The retrieved return set for a country: EVERY return type carried forward from
+   Step 1 (the same canonical list Steps 2 & 4 work from), in that order. The ones
+   we have a real retrieved form for show it; the rest show a not-found "attach a
+   form" card. Germany's forms stand in for every jurisdiction until a country's own
+   are supplied, so a return type is matched to its German facsimile by name. The
+   cross-step overlay (mergeFormsOverlay) then drops the ones de-selected on Step 1
+   and folds in any added by hand, keeping this step in step with Steps 1–2. */
 function formsForCountry(code: string): ReturnForm[] {
-  return code === "de" ? makeGermanyForms() : makeInitialForms();
+  const byName = new Map(makeGermanyForms().map((r) => [r.name, r] as const));
+  return returnTypeNamesForCountry(code).map((name) => byName.get(name) ?? notFoundReturn(name));
 }
 
 /* Fold the cross-step overlay into the retrieved set: return types added by hand
@@ -107,6 +124,59 @@ function mergeFormsOverlay(forms: ReturnForm[], o: WizardOverlay): ReturnForm[] 
     ],
   }));
   return [...kept, ...added];
+}
+
+/* The most forms (PDFs) a single return type can hold — the "Add form" control
+   stops once a return reaches this many. */
+const MAX_FORMS_PER_RETURN = 5;
+
+/* A blank page for a manually-added form. The uploaded PDF isn't parsed in the
+   prototype, so each page is a placeholder the expert can still select, carry
+   forward, and annotate in Step 4. */
+function placeholderPages(count: number): FormPage[] {
+  return Array.from({ length: count }, (_, i): FormPage => ({
+    n: i + 1,
+    kind: "Form",
+    label: `Page ${i + 1}`,
+    selected: true,
+    agentNote: "",
+    doc: {
+      notes: {
+        heading: "Added manually",
+        paragraphs: ["Uploaded PDF — page content isn’t parsed in this prototype."],
+      },
+    },
+  }));
+}
+
+/* A ready form built from a file the expert uploaded via "Add form": three blank
+   pages and an "added manually" identity, so it reads as a real form and carries
+   into Step 4. */
+function makeAddedForm(fileName: string): RetrievedForm {
+  const title = fileName.replace(/\.pdf$/i, "").trim() || "Uploaded form";
+  return {
+    id: `added-form-${Date.now()}`,
+    // No role — the "Added manually" badge identifies it, so the title (file name)
+    // stays the label in Step 3's header and Step 4's tab.
+    status: "ready",
+    included: true,
+    addedManually: true,
+    card: {
+      code: "Manual upload",
+      title,
+      edition: "Added manually",
+      publisher: "Uploaded by you",
+      sourceUrl: "",
+      meta: {
+        authority: "Added manually",
+        formNo: "—",
+        docTitle: title,
+        coverPublisher: "Uploaded by you",
+        footerEdition: "Added manually",
+      },
+      pages: placeholderPages(3),
+    },
+  };
 }
 
 /* Step 3 — Tax Form Retrieval. For each confirmed return type the official form
@@ -195,6 +265,22 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
         icon: finDone,
       });
   }
+
+  // Keep the session draft current on every change (not only on Save) so the
+  // later steps always read the latest forms. Skips the initial mount so the
+  // untouched fixtures aren't written before the restore effect above has run.
+  const autoSaveReady = React.useRef(false);
+  React.useEffect(() => {
+    if (!autoSaveReady.current) {
+      autoSaveReady.current = true;
+      return;
+    }
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify(forms));
+    } catch {
+      /* storage unavailable — the explicit Save still surfaces the error */
+    }
+  }, [forms, storageKey]);
 
   // Every retrieved form across every return, with its parent — for the aggregate
   // counts, the export menu, and the "to review" jump.
@@ -321,6 +407,34 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
     }, 1400);
   }
 
+  // Add a form the expert uploaded to a return type. It appears straight away as
+  // a ready, "added manually" form with blank pages (capped per return type).
+  function addForm(returnId: string, fileName: string) {
+    const r = forms.find((x) => x.id === returnId);
+    if (!r) return;
+    const realForms = r.forms.filter((f) => f.status !== "not-found");
+    if (realForms.length >= MAX_FORMS_PER_RETURN) {
+      toast.error("Form limit reached", {
+        description: `A return type can hold up to ${MAX_FORMS_PER_RETURN} forms.`,
+        icon: finError,
+      });
+      return;
+    }
+    const added = makeAddedForm(fileName);
+    setForms((prev) =>
+      prev.map((x) => {
+        if (x.id !== returnId) return x;
+        // Replace a lone not-found placeholder; otherwise append alongside.
+        const base = x.forms.filter((f) => f.status !== "not-found");
+        return { ...x, forms: [...base, added] };
+      }),
+    );
+    toast.success("Form added", {
+      description: `${added.card!.title} was added to ${r.name}.`,
+      icon: finDone,
+    });
+  }
+
   // Delete one retrieved form from a return. If others remain, the return keeps
   // them; if it was the last form, the return drops to an empty "no form" slot so
   // a new one can be added (or the return discarded). Reversible via the toast.
@@ -411,16 +525,6 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
     );
   }
 
-  function discardAll() {
-    setForms(formsForCountry(country.code));
-    try {
-      sessionStorage.removeItem(storageKey);
-    } catch {
-      /* nothing kept to clear */
-    }
-    toast("Changes discarded", { description: "The screen is back to the retrieved state." });
-  }
-
   function jumpToReview() {
     const first = allForms.find(({ f }) => f.status === "editions" || f.status === "not-found");
     if (!first) return;
@@ -454,7 +558,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
 
         {/* Header */}
         <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
-          <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 px-4 py-4 sm:px-8">
+          <div className={`${PAGE_FRAME} flex flex-col gap-4 py-4`}>
             <div className="flex items-start justify-between gap-4">
               <Link
                 href="/countries"
@@ -471,7 +575,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
         </header>
 
         {/* Body */}
-        <main className="mx-auto w-full max-w-[1500px] flex-1 px-4 py-8 sm:px-8">
+        <main className={`${PAGE_FRAME} flex-1 py-6`}>
           <div className="flex flex-col gap-6">
             {review && <ViewOnlyBanner code={country.code} />}
             <ReadOnlyFieldset active={review} className="flex flex-col gap-6">
@@ -553,6 +657,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
                   onRetry={(formId) => retry(r.id, formId)}
                   onDiscard={(formId, name) => setDiscardForm({ returnId: r.id, formId, name })}
                   onDelete={(formId) => deleteForm(r.id, formId)}
+                  onAdd={(fileName) => addForm(r.id, fileName)}
                   onResume={(formId) => resumeRetrieval(r.id, formId)}
                   onReopenEditions={(formId) => reopenEditions(r.id, formId)}
                 />
@@ -564,36 +669,13 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
 
         {/* Footer */}
         <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
-          <div className="mx-auto flex w-full max-w-[1500px] items-center justify-between gap-4 px-4 py-3 sm:px-8">
+          <div className={`${PAGE_FRAME} flex items-center justify-between gap-4 py-5`}>
             <Button variant="ghost" asChild>
               <Link href={`/countries/${country.code}/returns`}>
                 <ChevronLeft /> Back
               </Link>
             </Button>
             <ReadOnlyFieldset active={review} className="flex items-center gap-3">
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button variant="ghost">
-                    <Undo2 /> Discard
-                  </Button>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <div className="flex items-center gap-2.5">
-                      <Fin state="needs-input" size={30} decorative className="shrink-0 text-primary" />
-                      <AlertDialogTitle>Discard changes on this step?</AlertDialogTitle>
-                    </div>
-                    <AlertDialogDescription>
-                      Your page selections, edition choices, and attached forms on this screen
-                      return to the retrieved state. This cannot be undone.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>Keep working</AlertDialogCancel>
-                    <AlertDialogAction onClick={discardAll}>Discard changes</AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
               <Button variant="outline" onClick={saveChanges}>
                 Save changes
               </Button>
@@ -675,6 +757,7 @@ function ReturnCard({
   onRetry,
   onDiscard,
   onDelete,
+  onAdd,
   onResume,
   onReopenEditions,
 }: {
@@ -689,10 +772,13 @@ function ReturnCard({
   onRetry: (formId: string) => void;
   onDiscard: (formId: string, name: string) => void;
   onDelete: (formId: string) => void;
+  onAdd: (fileName: string) => void;
   onResume: (formId: string) => void;
   onReopenEditions: (formId: string) => void;
 }) {
   const multi = r.forms.length > 1;
+  // Count only real forms toward the cap — a lone not-found placeholder doesn't.
+  const canAdd = r.forms.filter((f) => f.status !== "not-found").length < MAX_FORMS_PER_RETURN;
   const cards = r.forms.filter((f) => f.card && f.included !== false);
   const totalPages = cards.reduce((n, f) => n + f.card!.pages.length, 0);
   const selectedPages = cards.reduce((n, f) => n + selectedOf(f.card!), 0);
@@ -786,6 +872,8 @@ function ReturnCard({
             onRetry={() => onRetry(f.id)}
             onDiscard={() => onDiscard(f.id, formDisplayName(r, f))}
             onDelete={() => onDelete(f.id)}
+            onAdd={onAdd}
+            canAdd={canAdd}
             onResume={() => onResume(f.id)}
             onReopenEditions={() => onReopenEditions(f.id)}
           />
@@ -830,6 +918,8 @@ function FormBlock({
   onRetry,
   onDiscard,
   onDelete,
+  onAdd,
+  canAdd,
   onResume,
   onReopenEditions,
 }: {
@@ -847,6 +937,8 @@ function FormBlock({
   onRetry: () => void;
   onDiscard: () => void;
   onDelete: () => void;
+  onAdd: (fileName: string) => void;
+  canAdd: boolean;
   onResume: () => void;
   onReopenEditions: () => void;
 }) {
@@ -866,6 +958,8 @@ function FormBlock({
         onOpenPage={(i) => onOpenPage(i)}
         onReopenEditions={onReopenEditions}
         onDelete={onDelete}
+        onAdd={onAdd}
+        canAdd={canAdd}
       />
     );
   }
@@ -886,6 +980,8 @@ function FormBlock({
         onUseEdition={onUseEdition}
         onKeepAllEditions={onKeepAllEditions}
         onDelete={onDelete}
+        onAdd={onAdd}
+        canAdd={canAdd}
       />
     );
   }
@@ -922,6 +1018,8 @@ function ReadyFormBlock({
   onOpenPage,
   onReopenEditions,
   onDelete,
+  onAdd,
+  canAdd,
 }: {
   id: string;
   name: string;
@@ -934,6 +1032,8 @@ function ReadyFormBlock({
   onOpenPage: (index: number) => void;
   onReopenEditions: () => void;
   onDelete: () => void;
+  onAdd: (fileName: string) => void;
+  canAdd: boolean;
 }) {
   const [open, setOpen] = React.useState(defaultOpen);
   const selected = selectedOf(card);
@@ -979,12 +1079,16 @@ function ReadyFormBlock({
                 {f.role && <FormKicker role={f.role} />}
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                   <span className="truncate font-medium text-foreground">{card.title}</span>
+                  {f.addedManually && <Badge variant="neutral">Added manually</Badge>}
                   <FormDetails card={card} />
                 </div>
               </>
             ) : (
               <>
-                <h3 className="text-base font-semibold text-foreground">{name}</h3>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <h3 className="text-base font-semibold text-foreground">{name}</h3>
+                  {f.addedManually && <Badge variant="neutral">Added manually</Badge>}
+                </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
                   <span className="truncate">{card.title}</span>
                   <FormDetails card={card} />
@@ -1004,7 +1108,7 @@ function ReadyFormBlock({
                 <RotateCcw /> Change edition
               </Button>
             )}
-            <FormControls name={ariaName} onDelete={onDelete} />
+            <FormControls name={ariaName} onDelete={onDelete} onAdd={onAdd} canAdd={canAdd} />
           </div>
           <a
             href={card.sourceUrl}
@@ -1074,6 +1178,8 @@ function EditionsFormBlock({
   onUseEdition,
   onKeepAllEditions,
   onDelete,
+  onAdd,
+  canAdd,
 }: {
   id: string;
   name: string;
@@ -1084,6 +1190,8 @@ function EditionsFormBlock({
   onUseEdition: (editionId: string) => void;
   onKeepAllEditions: () => void;
   onDelete: () => void;
+  onAdd: (fileName: string) => void;
+  canAdd: boolean;
 }) {
   const label = multi ? f.role ?? name : name;
   return (
@@ -1099,7 +1207,7 @@ function EditionsFormBlock({
             <TriangleAlert /> {countWord(editions.length)} editions found
           </Badge>
         </div>
-        <FormControls name={label} onDelete={onDelete} />
+        <FormControls name={label} onDelete={onDelete} onAdd={onAdd} canAdd={canAdd} />
       </div>
 
       <div className="flex flex-col gap-5 p-5">
@@ -1973,10 +2081,30 @@ function DiscardFormDialog({
 
 /* ── Buttons backed by a (prototype) file picker ───────────────────────────── */
 
-/* A form's own controls: add another form to the return (prototype file picker),
-   or delete this one. */
-function FormControls({ name, onDelete }: { name: string; onDelete: () => void }) {
+/* A form's own controls: add another form to the return by uploading a PDF, or
+   delete this one. "Add form" is capped per return type (canAdd). */
+function FormControls({
+  name,
+  onDelete,
+  onAdd,
+  canAdd,
+}: {
+  name: string;
+  onDelete: () => void;
+  onAdd: (fileName: string) => void;
+  canAdd: boolean;
+}) {
   const ref = React.useRef<HTMLInputElement>(null);
+  const addButton = (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={!canAdd}
+      onClick={() => ref.current?.click()}
+    >
+      <Plus /> Add form
+    </Button>
+  );
   return (
     <div className="flex items-center gap-1.5">
       <input
@@ -1985,14 +2113,21 @@ function FormControls({ name, onDelete }: { name: string; onDelete: () => void }
         accept="application/pdf"
         className="hidden"
         onChange={(e) => {
-          if (e.target.files?.length)
-            toast.success("Form added", { description: `A form was added to ${name}.` });
+          const file = e.target.files?.[0];
+          if (file) onAdd(file.name);
           e.target.value = "";
         }}
       />
-      <Button variant="outline" size="sm" onClick={() => ref.current?.click()}>
-        <Plus /> Add form
-      </Button>
+      {canAdd ? (
+        addButton
+      ) : (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span tabIndex={0}>{addButton}</span>
+          </TooltipTrigger>
+          <TooltipContent>Up to {MAX_FORMS_PER_RETURN} forms per return type</TooltipContent>
+        </Tooltip>
+      )}
       <Button
         variant="ghost"
         size="sm"

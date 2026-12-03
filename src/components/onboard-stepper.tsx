@@ -5,18 +5,19 @@ import { Check, ChevronRight } from "lucide-react";
    flow shows the same pill stepper. Pass the current step's index (0-based).
 
    Normally steps before the current one read as done and the rest are locked.
-   In `review` mode (reached from the Query Builder to look back over the work),
-   pass the country `code`: every step becomes a link, the earlier ones opening
-   read-only (carrying `?view`), so the expert can jump to any step from the bar
-   and back to the Query Builder. */
+   In `review` mode (reached to look back over the work), pass the country
+   `code`: every step becomes a link, the earlier ones opening read-only
+   (carrying `?view`), so the work can be reviewed step by step from the bar.
 
-const STEP_ROUTES = [
+   The Query Builder is no longer a step here — it lives on its own in the
+   sidebar — so the onboarding is five steps, ending at Tax Rules Generation. */
+
+export const STEP_ROUTES = [
   "new",
   "returns",
   "forms",
   "rules",
   "build",
-  "approval",
 ] as const;
 
 export const ONBOARD_STEPS: { label: string }[] = [
@@ -25,7 +26,6 @@ export const ONBOARD_STEPS: { label: string }[] = [
   { label: "Tax Form Retrieval" },
   { label: "Form Annotations & Box Mapping" },
   { label: "Tax Rules Generation" },
-  { label: "Query Builder" },
 ];
 
 /* Where a step's pill points. In review mode the data steps (1–4) open
@@ -40,7 +40,6 @@ function stepHref(index: number, code?: string, review?: boolean): string | unde
   if (!code) return undefined;
   const route = STEP_ROUTES[index];
   if (review) {
-    if (route === "approval") return `/countries/${code}/approval`;
     return `/countries/${code}/${route}?view=1`;
   }
   // Normal flow — the step's own editable page. `jump` marks a stepper

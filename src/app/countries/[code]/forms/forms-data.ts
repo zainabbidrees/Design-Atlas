@@ -106,6 +106,7 @@ export type RetrievedForm = {
   editionReason?: string;
   notFound?: { message: string };
   noFormReason?: string; // skipped: carried with no form, and why
+  addedManually?: boolean; // uploaded by the expert via "Add form", not retrieved
 };
 
 export type ReturnForm = {

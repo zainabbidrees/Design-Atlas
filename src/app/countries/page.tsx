@@ -48,6 +48,9 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { Pager } from "@/components/pager";
+import { PAGE_FRAME } from "@/lib/page-frame";
+import { FlagChip } from "@/components/flag-chip";
+import { PageHeader } from "@/components/page-header";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import {
   Globe,
@@ -69,6 +72,8 @@ import {
   Inbox,
   X,
   RotateCw,
+  Upload,
+  Clock,
 } from "lucide-react";
 
 /* ───────────────────────────────────────────────────────────────────────────
@@ -86,6 +91,7 @@ type StatusKind =
   | "awaiting"
   | "in-progress"
   | "with-approver"
+  | "ready"
   | "in-test"
   | "published"
   | "draft";
@@ -104,6 +110,9 @@ type Country = {
   activity: string;
   activityAgo: string;
   recency: number; // higher = more recent (sortable)
+  // true once the tax expert has approved every step — the gate that unlocks
+  // the Publish button for the consultant. Only meaningful before publishing.
+  approved?: boolean;
 };
 
 const STATUS: Record<
@@ -113,6 +122,7 @@ const STATUS: Record<
   awaiting: { label: "Awaiting you", variant: "attention" },
   "in-progress": { label: "In progress", variant: "neutral" },
   "with-approver": { label: "With approver", variant: "neutral" },
+  ready: { label: "Ready to publish", variant: "neutral" },
   "in-test": { label: "In test", variant: "neutral" },
   published: { label: "Published", variant: "settled" },
   draft: { label: "Draft", variant: "outline" },
@@ -124,6 +134,7 @@ const AGENT_STATE: Record<StatusKind, FinState> = {
   awaiting: "needs-input",
   "in-progress": "working",
   "with-approver": "idle",
+  ready: "done",
   "in-test": "working",
   published: "done",
   draft: "sleeping",
@@ -132,6 +143,7 @@ const AGENT_TONE: Record<StatusKind, string> = {
   awaiting: "text-attention-foreground",
   "in-progress": "text-muted-foreground",
   "with-approver": "text-muted-foreground/60",
+  ready: "text-settled-foreground",
   "in-test": "text-muted-foreground",
   published: "text-settled-foreground",
   draft: "text-muted-foreground/50",
@@ -140,24 +152,25 @@ const AGENT_LABEL: Record<StatusKind, string> = {
   awaiting: "Agent is waiting on you",
   "in-progress": "Agent is working",
   "with-approver": "Agent handed off to the approver",
+  ready: "Approved — ready to publish",
   "in-test": "Agent is applying to the test environment",
   published: "Agent finished — published",
   draft: "Agent is dormant",
 };
 
-const COUNTRIES: Country[] = [
+export const COUNTRIES: Country[] = [
   { code: "DE", name: "Germany", status: "in-progress", stage: "Return Types", stageDone: 1, stageTotal: 6, confirmed: 1, found: 5, review: 2, owner: "Annelies Vermeulen", activity: "Marco Rossi confirmed the VAT Return", activityAgo: "2 hours ago", recency: 16 },
-  { code: "FR", name: "France", status: "in-progress", stage: "Form Annotations", stageDone: 3, stageTotal: 6, confirmed: 3, found: 8, review: 1, owner: "Lucas Moreau", activity: "Agent drafted 12 box mappings", activityAgo: "3 hours ago", recency: 15 },
+  { code: "FR", name: "France", status: "in-progress", stage: "Form Annotations & Box Mapping", stageDone: 3, stageTotal: 6, confirmed: 3, found: 8, review: 1, owner: "Lucas Moreau", activity: "Agent drafted 12 box mappings", activityAgo: "3 hours ago", recency: 15 },
   { code: "IT", name: "Italy", status: "awaiting", stage: "Query Builder", stageDone: 5, stageTotal: 6, confirmed: 4, found: 4, review: 1, owner: "Marco Rossi", activity: "Priya Shah applied SQL to test", activityAgo: "Yesterday", recency: 14 },
   { code: "ES", name: "Spain", status: "awaiting", stage: "Return Types", stageDone: 1, stageTotal: 6, confirmed: 2, found: 6, review: 2, owner: "Marco Rossi", activity: "Two reduced rates need your review", activityAgo: "Yesterday", recency: 13 },
-  { code: "HU", name: "Hungary", status: "with-approver", stage: "Query Builder", stageDone: 5, stageTotal: 6, confirmed: 4, found: 4, review: 0, owner: "Teodora Ilić", activity: "Marco Rossi approved at first level", activityAgo: "4 days ago", recency: 12 },
-  { code: "CZ", name: "Czechia", status: "draft", stage: "Select country", stageDone: 0, stageTotal: 6, confirmed: 0, found: 0, review: 0, owner: "Marta Kowalczyk", activity: "Draft created", activityAgo: "20 Oct 2026", recency: 11 },
+  { code: "HU", name: "Hungary", status: "ready", stage: "Approved", stageDone: 6, stageTotal: 6, confirmed: 4, found: 4, review: 0, owner: "Teodora Ilić", activity: "Tax expert approved every step", activityAgo: "4 days ago", recency: 12, approved: true },
+  { code: "CZ", name: "Czechia", status: "draft", stage: "Select Country", stageDone: 0, stageTotal: 6, confirmed: 0, found: 0, review: 0, owner: "Marta Kowalczyk", activity: "Draft created", activityAgo: "20 Oct 2026", recency: 11 },
   { code: "SE", name: "Sweden", status: "in-progress", stage: "Return Types", stageDone: 2, stageTotal: 6, confirmed: 2, found: 5, review: 1, owner: "Søren Dahlgaard", activity: "Agent researched 5 obligations", activityAgo: "14 Oct 2026", recency: 10 },
-  { code: "PL", name: "Poland", status: "in-test", stage: "Tax Rules", stageDone: 4, stageTotal: 6, confirmed: 6, found: 6, review: 0, owner: "Marta Kowalczyk", activity: "Priya Shah applied SQL to test", activityAgo: "11 Oct 2026", recency: 9 },
-  { code: "NL", name: "Netherlands", status: "in-test", stage: "Tax Rules", stageDone: 4, stageTotal: 6, confirmed: 5, found: 5, review: 0, owner: "Priya Shah", activity: "Priya Shah applied SQL to test", activityAgo: "9 Oct 2026", recency: 8 },
-  { code: "IE", name: "Ireland", status: "with-approver", stage: "Query Builder", stageDone: 5, stageTotal: 6, confirmed: 4, found: 4, review: 0, owner: "Niamh Brennan", activity: "First-level approval recorded", activityAgo: "8 Oct 2026", recency: 7 },
-  { code: "RO", name: "Romania", status: "in-progress", stage: "Form Annotations", stageDone: 3, stageTotal: 6, confirmed: 3, found: 7, review: 3, owner: "Søren Dahlgaard", activity: "Agent flagged 3 unmapped transaction types", activityAgo: "6 Oct 2026", recency: 6 },
-  { code: "DK", name: "Denmark", status: "in-test", stage: "Tax Rules", stageDone: 4, stageTotal: 6, confirmed: 6, found: 6, review: 0, owner: "Priya Shah", activity: "SQL applied to test", activityAgo: "5 Oct 2026", recency: 5 },
+  { code: "PL", name: "Poland", status: "in-test", stage: "Tax Rules Generation", stageDone: 4, stageTotal: 6, confirmed: 6, found: 6, review: 0, owner: "Marta Kowalczyk", activity: "Priya Shah applied SQL to test", activityAgo: "11 Oct 2026", recency: 9 },
+  { code: "NL", name: "Netherlands", status: "in-test", stage: "Tax Rules Generation", stageDone: 4, stageTotal: 6, confirmed: 5, found: 5, review: 0, owner: "Priya Shah", activity: "Priya Shah applied SQL to test", activityAgo: "9 Oct 2026", recency: 8 },
+  { code: "IE", name: "Ireland", status: "ready", stage: "Approved", stageDone: 6, stageTotal: 6, confirmed: 4, found: 4, review: 0, owner: "Niamh Brennan", activity: "Tax expert approved every step", activityAgo: "8 Oct 2026", recency: 7, approved: true },
+  { code: "RO", name: "Romania", status: "in-progress", stage: "Form Annotations & Box Mapping", stageDone: 3, stageTotal: 6, confirmed: 3, found: 7, review: 3, owner: "Søren Dahlgaard", activity: "Agent flagged 3 unmapped transaction types", activityAgo: "6 Oct 2026", recency: 6 },
+  { code: "DK", name: "Denmark", status: "in-test", stage: "Tax Rules Generation", stageDone: 4, stageTotal: 6, confirmed: 6, found: 6, review: 0, owner: "Priya Shah", activity: "SQL applied to test", activityAgo: "5 Oct 2026", recency: 5 },
   { code: "AT", name: "Austria", status: "published", stage: "Published", stageDone: 6, stageTotal: 6, confirmed: 4, found: 4, review: 0, owner: "Niamh Brennan", activity: "Niamh Brennan published v1.2", activityAgo: "12 Jun 2026", recency: 4 },
   { code: "AU", name: "Australia", status: "published", stage: "Published", stageDone: 6, stageTotal: 6, confirmed: 5, found: 5, review: 0, owner: "Niamh Brennan", activity: "Niamh Brennan published v1.2", activityAgo: "2 Apr 2026", recency: 3 },
   { code: "BE", name: "Belgium", status: "published", stage: "Published", stageDone: 6, stageTotal: 6, confirmed: 4, found: 4, review: 0, owner: "Annelies Vermeulen", activity: "Annelies Vermeulen published v1.0", activityAgo: "18 Mar 2026", recency: 2 },
@@ -166,18 +179,80 @@ const COUNTRIES: Country[] = [
 
 const PAGE_SIZE = 10;
 
-type FilterKey = "all" | "awaiting" | "progress" | "draft" | "published";
-// "Progress" gathers the mid-flow states — the agent is moving the country
-// forward (being worked, in test, or with an approver) and it isn't waiting on
-// you, a bare draft, or already published.
-const PROGRESS_STATUSES: StatusKind[] = ["in-progress", "in-test", "with-approver"];
-const FILTERS: { key: FilterKey; label: string; match: (c: Country) => boolean }[] = [
-  { key: "all", label: "All", match: () => true },
-  { key: "awaiting", label: "Awaiting you", match: (c) => c.status === "awaiting" },
-  { key: "progress", label: "Progress", match: (c) => PROGRESS_STATUSES.includes(c.status) },
-  { key: "draft", label: "Drafts", match: (c) => c.status === "draft" },
-  { key: "published", label: "Published", match: (c) => c.status === "published" },
+type FilterKey = "all" | "awaiting" | "inprogress" | "published";
+type FilterTone = "attention" | "neutral" | "risk" | "settled";
+const FILTERS: {
+  key: FilterKey;
+  label: string;
+  tone: FilterTone;
+  icon: React.ReactNode;
+  match: (c: Country) => boolean;
+}[] = [
+  { key: "all", label: "All", tone: "neutral", icon: <Globe />, match: () => true },
+  { key: "awaiting", label: "Waiting for approval", tone: "attention", icon: <Clock />, match: (c) => c.status === "awaiting" },
+  // "In progress" is everything still in the middle of the flow — being worked,
+  // in test, with an approver, ready to publish, or a bare draft left part-way.
+  // It folds the old "Progress" and "Drafts" cards into one.
+  { key: "inprogress", label: "In progress", tone: "neutral", icon: <RotateCw />, match: (c) => c.status !== "awaiting" && c.status !== "published" },
+  { key: "published", label: "Published", tone: "settled", icon: <Check />, match: (c) => c.status === "published" },
 ];
+
+/* Tone-tinted icon chip for the filter boxes (same palette as the dashboard
+   StatTiles), plus the active (selected) treatment in brand purple. */
+const TILE_TONE: Record<FilterTone, string> = {
+  attention: "bg-attention-quiet text-attention-foreground",
+  neutral: "bg-muted text-muted-foreground",
+  risk: "bg-risk-quiet text-risk-foreground",
+  settled: "bg-settled-quiet text-settled-foreground",
+};
+
+/* A clickable overview box that doubles as a status filter — label, tally and a
+   tone-tinted icon, like the boxes on the other dashboards. The selected one
+   reads in brand purple. */
+function FilterStat({
+  label,
+  count,
+  icon,
+  tone,
+  active,
+  onClick,
+}: {
+  label: string;
+  count: number;
+  icon: React.ReactNode;
+  tone: FilterTone;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`flex flex-col gap-3 rounded-xl border p-4 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 ${
+        active
+          ? "border-brand-edge bg-brand-quiet"
+          : "border-border bg-card hover:bg-muted/50"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className={`truncate text-sm ${active ? "font-medium text-primary" : "text-muted-foreground"}`}>
+          {label}
+        </span>
+        <span
+          className={`flex size-7 shrink-0 items-center justify-center rounded-full [&_svg]:size-3.5 ${
+            active ? "bg-primary text-primary-foreground" : TILE_TONE[tone]
+          }`}
+        >
+          {icon}
+        </span>
+      </div>
+      <span className={`text-2xl font-semibold ${active ? "text-primary" : "text-foreground"}`} data-numeric>
+        {count}
+      </span>
+    </button>
+  );
+}
 
 type SortKey = "name" | "stageDone" | "review" | "recency";
 
@@ -196,18 +271,7 @@ function tintFor(name: string) {
   return AVATAR_TINTS[h % AVATAR_TINTS.length];
 }
 
-/* ── Country code chip (neutral) and the owner avatar (soft tint, no emoji) ── */
-function FlagChip({ code }: { code: string }) {
-  return (
-    <span
-      aria-hidden
-      className="inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-muted font-mono text-[11px] font-medium tracking-tight text-muted-foreground"
-    >
-      {code}
-    </span>
-  );
-}
-
+/* ── Owner avatar (soft tint). The flag chip now lives in @/components/flag-chip. ── */
 function Initials({ name }: { name: string }) {
   const initials = name.split(" ").map((p) => p[0]).slice(0, 2).join("");
   const t = tintFor(name);
@@ -291,15 +355,65 @@ const STATUS_OPTIONS: StatusKind[] = [
   "in-progress",
   "awaiting",
   "with-approver",
+  "ready",
   "in-test",
   "published",
   "draft",
 ];
+
+/* ── Publish: the consultant's gate ──────────────────────────────────────────
+   One button per row. A country can only be published once the tax expert has
+   approved every step (`approved`), so the button stays disabled — with a reason
+   on hover — until then. Already-published rows show a settled, non-action state
+   instead. No confidence badge here: publishing is a plain yes/no action. */
+function PublishButton({
+  country,
+  onPublish,
+}: {
+  country: Country;
+  onPublish: (code: string) => void;
+}) {
+  if (country.status === "published") {
+    return (
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled
+        aria-label={`${country.name} is published`}
+        className="gap-1.5 text-settled-foreground disabled:opacity-100"
+      >
+        <Check /> Published
+      </Button>
+    );
+  }
+  if (country.approved) {
+    return (
+      <Button size="sm" className="gap-1.5" onClick={() => onPublish(country.code)}>
+        <Upload /> Publish
+      </Button>
+    );
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        {/* Wrapper span keeps the tooltip reachable while the button is disabled. */}
+        <span tabIndex={0} className="inline-flex rounded-md focus-visible:ring-2 focus-visible:ring-ring/50">
+          <Button variant="outline" size="sm" disabled className="gap-1.5">
+            <Upload /> Publish
+          </Button>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top">
+        Every step must be approved by the tax expert before you can publish.
+      </TooltipContent>
+    </Tooltip>
+  );
+}
 const STAGE_OPTIONS: { label: string; done: number }[] = [
-  { label: "Select country", done: 0 },
+  { label: "Select Country", done: 0 },
   { label: "Return Types", done: 1 },
-  { label: "Form Annotations", done: 3 },
-  { label: "Tax Rules", done: 4 },
+  { label: "Form Annotations & Box Mapping", done: 3 },
+  { label: "Tax Rules Generation", done: 4 },
   { label: "Query Builder", done: 5 },
   { label: "Published", done: 6 },
 ];
@@ -551,6 +665,26 @@ export default function CountriesPage() {
     setCountries((cs) => cs.filter((c) => c.code !== code));
     setRemoving(null);
   }
+  // Consultant publishes an approved country: it goes live (and, as a published
+  // jurisdiction, becomes selectable in the Query Builder's country dropdown).
+  function publishCountry(code: string) {
+    setCountries((cs) =>
+      cs.map((c) =>
+        c.code === code
+          ? {
+              ...c,
+              status: "published",
+              stage: "Published",
+              stageDone: c.stageTotal,
+              review: 0,
+              activity: "Marco Rossi published v1.0",
+              activityAgo: "Just now",
+              recency: 101,
+            }
+          : c
+      )
+    );
+  }
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, pageCount);
@@ -583,72 +717,47 @@ export default function CountriesPage() {
     <SidebarProvider>
       <AppSidebar active="countries" />
       <SidebarInset>
-        <div className="px-5 py-6 sm:px-8 lg:px-10">
-          <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-6">
+        <div className="py-6">
+          <div className={`${PAGE_FRAME} flex flex-col gap-6`}>
             {/* Header ------------------------------------------------------- */}
-            <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-              <div className="flex items-center gap-4">
-                <Fin
-                  state="done"
-                  size={72}
-                  title="Fin"
-                  className="shrink-0 text-primary"
-                />
-                <div className="flex flex-col gap-1">
-                  <h1 className="text-2xl">Countries</h1>
-                  <p
-                    className="text-sm text-muted-foreground"
-                    aria-live="polite"
-                  >
-                    The <span data-numeric>{stats.total}</span> jurisdictions
-                    you&rsquo;ve already onboarded
-                  </p>
-                </div>
-              </div>
-              <Button size="lg" asChild>
-                <Link href="/countries/new">
-                  <Plus /> Onboard country
-                </Link>
-              </Button>
-            </header>
+            <PageHeader
+              title="Countries"
+              subtitle={
+                <>
+                  The <span data-numeric>{stats.total}</span> jurisdictions
+                  you&rsquo;ve already onboarded
+                </>
+              }
+              action={
+                <Button size="lg" asChild>
+                  <Link href="/countries/new">
+                    <Plus /> Onboard country
+                  </Link>
+                </Button>
+              }
+            />
 
-            {/* Controls — filter chips + search ----------------------------- */}
-            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by status">
-                {FILTERS.map((f) => {
-                  const on = filter === f.key;
-                  const attention = f.key === "awaiting";
-                  return (
-                    <button
-                      key={f.key}
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => changeFilter(f.key)}
-                      className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
-                        on
-                          ? "bg-brand-quiet font-medium text-primary"
-                          : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                      }`}
-                    >
-                      <span
-                        className={`grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold ${
-                          on
-                            ? "bg-primary text-primary-foreground"
-                            : attention
-                              ? "bg-attention-quiet text-attention-foreground"
-                              : "bg-muted text-muted-foreground"
-                        }`}
-                        data-numeric
-                      >
-                        {counts[f.key]}
-                      </span>
-                      <span className="whitespace-nowrap">{f.label}</span>
-                    </button>
-                  );
-                })}
+            {/* Controls — filter boxes + search ----------------------------- */}
+            <div className="flex flex-col gap-4">
+              <div
+                className="grid grid-cols-2 gap-3 sm:grid-cols-4"
+                role="group"
+                aria-label="Filter by status"
+              >
+                {FILTERS.map((f) => (
+                  <FilterStat
+                    key={f.key}
+                    label={f.label}
+                    count={counts[f.key]}
+                    icon={f.icon}
+                    tone={f.tone}
+                    active={filter === f.key}
+                    onClick={() => changeFilter(f.key)}
+                  />
+                ))}
               </div>
 
-              <div className="relative w-full md:w-72">
+              <div className="relative w-full md:w-72 md:self-end">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <label htmlFor="country-search" className="sr-only">
                   Search jurisdictions
@@ -703,25 +812,25 @@ export default function CountriesPage() {
             ) : (
               <div className="flex flex-col gap-3">
                 <div className="overflow-x-auto rounded-xl border border-border">
-                  <Table className="[&_td]:px-4 [&_td]:py-4 [&_th]:px-4 [&_th]:py-3.5 [&_tbody_tr:last-child]:border-0">
+                  <Table className="w-full table-fixed [&_td]:px-5 [&_td]:py-5 [&_th]:px-5 [&_th]:py-4 [&_tbody_tr:last-child]:border-0">
                     <TableHeader>
                       <TableRow className="border-b border-border hover:bg-transparent">
-                        <TableHead aria-sort={ariaSort("name")}>
+                        <TableHead className="w-[13%]" aria-sort={ariaSort("name")}>
                           <SortHeader label="Country" k="name" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead aria-sort={ariaSort("stageDone")}>
+                        <TableHead className="w-[11%]">Status</TableHead>
+                        <TableHead className="w-[17%]" aria-sort={ariaSort("stageDone")}>
                           <SortHeader label="Stage" k="stageDone" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
-                        <TableHead>Return types</TableHead>
-                        <TableHead aria-sort={ariaSort("review")}>
+                        <TableHead className="w-[9%]">Return types</TableHead>
+                        <TableHead className="w-[7%]" aria-sort={ariaSort("review")}>
                           <SortHeader label="Review" k="review" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
-                        <TableHead>Owner</TableHead>
-                        <TableHead aria-sort={ariaSort("recency")}>
+                        <TableHead className="w-[14%]">Owner</TableHead>
+                        <TableHead className="w-[16%]" aria-sort={ariaSort("recency")}>
                           <SortHeader label="Last activity" k="recency" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
-                        <TableHead className="w-10" />
+                        <TableHead className="w-[13%] text-right">Publish</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -760,10 +869,10 @@ export default function CountriesPage() {
                               <TableCell>
                                 <Link
                                   href={`/countries/${c.code.toLowerCase()}`}
-                                  className="flex items-center gap-2.5 rounded-sm font-medium text-foreground outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring/50"
+                                  className="flex min-w-0 items-center gap-2.5 rounded-sm font-medium text-foreground outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring/50"
                                 >
                                   <FlagChip code={c.code} />
-                                  {c.name}
+                                  <span className="truncate">{c.name}</span>
                                 </Link>
                               </TableCell>
                               <TableCell>
@@ -773,9 +882,9 @@ export default function CountriesPage() {
                                 </Badge>
                               </TableCell>
                               <TableCell>
-                                <span className="flex items-center gap-2 text-sm text-foreground">
-                                  {c.stage}
-                                  <span className="font-mono text-xs text-muted-foreground" data-numeric>
+                                <span className="flex min-w-0 items-center gap-2 text-sm text-foreground">
+                                  <span className="truncate">{c.stage}</span>
+                                  <span className="shrink-0 font-mono text-xs text-muted-foreground" data-numeric>
                                     {c.stageDone}/{c.stageTotal}
                                   </span>
                                 </span>
@@ -805,13 +914,13 @@ export default function CountriesPage() {
                                 )}
                               </TableCell>
                               <TableCell>
-                                <span className="flex items-center gap-2 text-sm text-foreground">
+                                <span className="flex min-w-0 items-center gap-2 text-sm text-foreground">
                                   <Initials name={c.owner} />
-                                  {c.owner}
+                                  <span className="truncate">{c.owner}</span>
                                 </span>
                               </TableCell>
                               <TableCell>
-                                <span className="flex items-center gap-2.5">
+                                <span className="flex min-w-0 items-center gap-2.5">
                                   <Fin
                                     state={AGENT_STATE[c.status]}
                                     size={24}
@@ -829,6 +938,8 @@ export default function CountriesPage() {
                                 </span>
                               </TableCell>
                               <TableCell>
+                                <div className="flex items-center justify-end gap-1">
+                                <PublishButton country={c} onPublish={publishCountry} />
                                 <DropdownMenu>
                                   <DropdownMenuTrigger asChild>
                                     <Button
@@ -849,6 +960,11 @@ export default function CountriesPage() {
                                     <DropdownMenuItem onSelect={() => setEditing(c)}>
                                       <Pencil /> Edit details
                                     </DropdownMenuItem>
+                                    {/* Settings — will open the country's settings page
+                                        (the sidebar Settings route); no handler yet. */}
+                                    <DropdownMenuItem>
+                                      <Settings /> Settings
+                                    </DropdownMenuItem>
                                     <DropdownMenuSeparator />
                                     <DropdownMenuItem
                                       variant="destructive"
@@ -858,6 +974,7 @@ export default function CountriesPage() {
                                     </DropdownMenuItem>
                                   </DropdownMenuContent>
                                 </DropdownMenu>
+                                </div>
                               </TableCell>
                             </TableRow>
                           );
@@ -867,16 +984,8 @@ export default function CountriesPage() {
                   </Table>
                 </div>
 
-                {/* Footer: live count + pagination -------------------------- */}
-                <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
-                  <span className="text-xs text-muted-foreground" aria-live="polite">
-                    {filtered.length === 0
-                      ? "No results"
-                      : `Showing ${(safePage - 1) * PAGE_SIZE + 1}–${Math.min(
-                          safePage * PAGE_SIZE,
-                          filtered.length
-                        )} of ${filtered.length}`}
-                  </span>
+                {/* Footer: pagination -------------------------------------- */}
+                <div className="flex justify-end">
                   <Pager page={safePage} pageCount={pageCount} onPageChange={setPage} />
                 </div>
               </div>

@@ -19,6 +19,7 @@ import { useApprovals, onboardedCountries } from "@/lib/approvals";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Select,
@@ -37,7 +38,7 @@ import {
   DialogFooter,
   DialogClose,
 } from "@/components/ui/dialog";
-import { Field, FieldLabel, FieldError } from "@/components/ui/field";
+import { Field, FieldLabel, FieldError, FieldDescription } from "@/components/ui/field";
 import {
   AlertDialog,
   AlertDialogTrigger,
@@ -54,20 +55,12 @@ import { Pager } from "@/components/pager";
 import { toast } from "sonner";
 import { AgentWorking } from "@/components/agent-working";
 import { rationaleForReturnType } from "@/lib/return-types";
+import { PAGE_FRAME } from "@/lib/page-frame";
 import { returnTypeNamesForCountry } from "@/lib/country-returns";
-import { ReturnTypeCombobox } from "@/components/return-type-combobox";
 import { OnboardStepper } from "@/components/onboard-stepper";
 import { ReadOnlyFieldset, ViewOnlyBanner } from "@/components/read-only";
 import { useSearchParams } from "next/navigation";
 import { Fin, type FinState } from "@/components/brand/fin";
-import {
-  ConfidenceBadge,
-  ConfidenceFilterHeader,
-  matchesConfidence,
-  tallyConfidence,
-  type Scored,
-  type Confidence,
-} from "@/components/confidence";
 import { useWizardData, loadOverlay } from "@/lib/wizard-data";
 import {
   ChevronLeft,
@@ -102,7 +95,10 @@ type ReturnRow = {
   name: string;
   localName?: string;
   rationale: string;
-  source: Source | null;
+  /* The references behind this return type. A return type can rest on more than
+     one page (the national authority and the EU directive, say), so the Sources
+     cell shows the first and tucks the rest behind a chevron. */
+  sources: Source[];
 };
 type Material = {
   id: string;
@@ -153,13 +149,16 @@ const slugify = (s: string) =>
   s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 function returnTypesFor(code: string, name: string): ReturnRow[] {
-  const s = nationalSource(name);
+  // The pages Fin consulted for this country stand behind each return type it
+  // identified — the national authority portal and the EU VAT Directive. (The
+  // exact per-return mapping is the expert's to refine.)
+  const s = sourcesFor(name);
   // Same real dataset Step 2 reads, so the identified list matches the returns table.
   return returnTypeNamesForCountry(code).map((rt, i) => ({
     id: slugify(rt) || `rt-${i}`,
     name: rt,
     rationale: rationaleForReturnType(rt),
-    source: s,
+    sources: s,
   }));
 }
 
@@ -171,23 +170,14 @@ function hostOf(url: string) {
   }
 }
 
-/* How sure Fin is of a return type it identified, read from what the research
-   actually resolved — never an invented number. A row Fin surfaced with a clear
-   filing rationale reads high; one taken from the return-type catalogue with no
-   specific rationale yet reads medium; a return type the expert added by hand
-   (no source) carries no score — Fin didn't identify it. */
-function identifiedConfidence(r: ReturnRow): Scored {
-  if (!r.source) return null;
-  return r.rationale.trim() !== ""
-    ? { level: "high", reason: "identified with a clear filing rationale from the research." }
-    : { level: "medium", reason: "surfaced from the return-type catalogue — I don't have its specific rationale yet." };
-}
-
 /* Return types page through the identified set so a long list (e.g. 17 for an EU
    country) stays scannable instead of one tall scroll. */
 const RETURNS_PAGE_SIZE = 8;
 
-type Phase = "pick" | "working" | "done";
+/* The run now hands results back in two passes: first the sources it consulted
+   (phase "sources"), which the expert reviews and selects; then, on Continue, a
+   second pass (phase "returns") that identifies the return types under them. */
+type Phase = "pick" | "working" | "sources" | "returns" | "done";
 
 /* useSearchParams needs a Suspense boundary on a client page, so the body lives
    in an inner component and the page wraps it. */
@@ -214,9 +204,22 @@ function OnboardCountryInner() {
   const [extra, setExtra] = useState<ReturnRow[]>([]);
   const [removed, setRemoved] = useState<Set<string>>(new Set());
   const [removedSources, setRemovedSources] = useState<Set<string>>(new Set());
+  // Sources unchecked in the first-pass review. Absence = checked, so every
+  // source starts included; this only drives the row's checkbox state for now.
+  const [sourceOff, setSourceOff] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<Record<string, boolean>>({});
-  const [confLevels, setConfLevels] = useState<Set<Confidence>>(new Set());
   const [returnsPage, setReturnsPage] = useState(1);
+  // The Return types section, so paging can anchor the view to its top. Without
+  // this, pages of different heights make the browser clamp the scroll position
+  // when you jump between them — a jarring flash. Landing at the list top instead
+  // makes every page change read the same.
+  const returnsSectionRef = useRef<HTMLElement>(null);
+  function goReturnsPage(p: number) {
+    setReturnsPage(p);
+    requestAnimationFrame(() => {
+      returnsSectionRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+    });
+  }
   // Custom display names the expert sets per return type (keyed by row id). The
   // agent's original name then reads as a subtitle beneath it.
   const [renames, setRenames] = useState<Record<string, string>>({});
@@ -241,7 +244,7 @@ function OnboardCountryInner() {
         name: a.name,
         localName: a.localName,
         rationale: a.rationale ?? "Added by hand.",
-        source: null,
+        sources: a.source ? [a.source] : [],
       })),
     );
     setExtraSources(o.sources);
@@ -253,12 +256,22 @@ function OnboardCountryInner() {
   // Sources and Return types are collapsible — both open by default.
   const [openSources, setOpenSources] = useState(true);
   const [openReturns, setOpenReturns] = useState(true);
+  // Return-type rows whose extra sources are expanded (by row id).
+  const [openRowSources, setOpenRowSources] = useState<Set<string>>(new Set());
+  function toggleRowSources(id: string) {
+    setOpenRowSources((p) => {
+      const next = new Set(p);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   // Fin cycles through a few friendly expressions in the result summary, so the
   // mascot feels alive rather than a static icon.
   const [finFace, setFinFace] = useState<FinState>("done");
   useEffect(() => {
-    if (phase !== "done") return;
+    if (phase !== "done" && phase !== "sources") return;
     const faces: FinState[] = ["done", "idle", "listening", "thinking"];
     let i = 0;
     setFinFace("done");
@@ -269,11 +282,6 @@ function OnboardCountryInner() {
     return () => clearInterval(iv);
   }, [phase]);
 
-  // Narrowing the confidence filter changes which rows show, so start back at page 1.
-  useEffect(() => {
-    setReturnsPage(1);
-  }, [confLevels]);
-
   const name = JURISDICTIONS.find((j) => j.code === code)?.name ?? "";
 
   // A fully-onboarded country (every screen approved) can't be onboarded again,
@@ -282,7 +290,10 @@ function OnboardCountryInner() {
   const onboarded = new Set(onboardedCountries(requests).map((c) => c.code));
   const available = JURISDICTIONS.filter((j) => !onboarded.has(j.code));
 
-  const baseSources = phase === "done" ? sourcesFor(name) : [];
+  // Sources are available as soon as the first pass finishes; return types only
+  // after the expert hits Continue and the second pass runs.
+  const showResults = phase === "sources" || phase === "returns" || phase === "done";
+  const baseSources = showResults ? sourcesFor(name) : [];
   const sources = [...baseSources, ...extraSources].filter((s) => !removedSources.has(s.url));
   const baseRows = phase === "done" ? returnTypesFor(code, name) : [];
   // `removed` holds return-type NAMES (the cross-step identity), so a removal here
@@ -291,16 +302,10 @@ function OnboardCountryInner() {
   const selectedCount = identified.filter((r) => selected[r.id]).length;
   const allSelected = identified.length > 0 && selectedCount === identified.length;
 
-  /* Confidence-column filter: the levels the user narrowed to (empty = all). */
-  const confCounts = tallyConfidence(identified.map(identifiedConfidence));
-  const visibleIdentified = identified.filter((r) =>
-    matchesConfidence(identifiedConfidence(r), confLevels),
-  );
-
-  // Paginate the (filtered) list; safePage clamps a stale page after the set shrinks.
-  const returnsPageCount = Math.max(1, Math.ceil(visibleIdentified.length / RETURNS_PAGE_SIZE));
+  // Paginate the identified list; safePage clamps a stale page after the set shrinks.
+  const returnsPageCount = Math.max(1, Math.ceil(identified.length / RETURNS_PAGE_SIZE));
   const returnsSafePage = Math.min(returnsPage, returnsPageCount);
-  const pageRows = visibleIdentified.slice(
+  const pageRows = identified.slice(
     (returnsSafePage - 1) * RETURNS_PAGE_SIZE,
     returnsSafePage * RETURNS_PAGE_SIZE,
   );
@@ -318,6 +323,7 @@ function OnboardCountryInner() {
         name: r.name,
         rationale: r.rationale,
         localName: r.localName,
+        source: r.sources[0] ?? undefined,
       })),
       removedReturnTypes: [...removed].filter((nm) => canonical.has(nm)),
       deselected:
@@ -336,9 +342,18 @@ function OnboardCountryInner() {
     // by hand, and the ones you removed — and just replays the research.
     setPhase("working");
   }
-  function onResearchDone() {
-    // Newly found return types start selected; anything you already chose (or
-    // un-chose, or added by hand) keeps its state across a re-search.
+  // First pass done: hand back the sources for review before identifying returns.
+  function onSourcesDone() {
+    setPhase("sources");
+  }
+  // Expert reviewed the sources and hit Continue — run the second pass that
+  // identifies the return types under them.
+  function continueToReturns() {
+    setPhase("returns");
+  }
+  // Second pass done: newly found return types start selected; anything you
+  // already chose (or un-chose, or added by hand) keeps its state across a re-run.
+  function onReturnsDone() {
     setSelected((prev) => {
       const next = { ...prev };
       for (const r of returnTypesFor(code, name)) {
@@ -347,6 +362,14 @@ function OnboardCountryInner() {
       return next;
     });
     setPhase("done");
+  }
+  function toggleSource(url: string, on: boolean) {
+    setSourceOff((p) => {
+      const next = new Set(p);
+      if (on) next.delete(url);
+      else next.add(url);
+      return next;
+    });
   }
 
   function toggle(id: string, on: boolean) {
@@ -368,6 +391,29 @@ function OnboardCountryInner() {
       return next;
     });
   }
+  // A display name you already set on a SIMILAR return type — offered as a
+  // Tab-to-fill hint, so e.g. after naming "VAT Return" you can reuse it on
+  // "Annual VAT Return" with one keystroke. Similar = sharing two or more words
+  // (so "VAT Return" ↔ "Annual VAT Return" matches, but not "VAT IOSS"); the
+  // closest renamed one (most shared words) wins.
+  function renameHintFor(r: ReturnRow): string {
+    if (renames[r.id]) return ""; // this row already has its own display name
+    const wordsOf = (s: string) => new Set(s.toLowerCase().match(/[a-z0-9]+/g) ?? []);
+    const mine = wordsOf(r.name);
+    let best = "";
+    let bestOverlap = 1; // need 2+ shared words to count as similar
+    for (const o of identified) {
+      const display = renames[o.id];
+      if (o.id === r.id || !display) continue;
+      let overlap = 0;
+      for (const w of wordsOf(o.name)) if (mine.has(w)) overlap++;
+      if (overlap > bestOverlap) {
+        bestOverlap = overlap;
+        best = display;
+      }
+    }
+    return best;
+  }
   function remove(id: string) {
     // Record the removal by NAME, the identity the overlay and later steps use.
     const nm = identified.find((r) => r.id === id)?.name;
@@ -385,11 +431,31 @@ function OnboardCountryInner() {
     setRemovedSources((p) => new Set(p).add(url));
     toast.success("Source removed");
   }
-  function addByName(nm: string) {
+  // Add a return type by hand from the modal: name is required, rationale and a
+  // source URL are optional. It lands selected (so it carries forward), and its
+  // source, if given, fills the row's Sources cell and is kept in the overlay.
+  function addReturnType({
+    name,
+    rationale,
+    sourceUrl,
+  }: {
+    name: string;
+    rationale: string;
+    sourceUrl: string;
+  }) {
+    const nm = name.trim();
+    if (!nm) return;
     const id = `hand-${Date.now()}`;
-    setExtra((p) => [...p, { id, name: nm, rationale: "Added by hand.", source: null }]);
+    const url = sourceUrl.trim();
+    const source: Source | null = url
+      ? { label: hostOf(url), url, authority: "Added by you", updated: "today", byHand: true }
+      : null;
+    setExtra((p) => [
+      ...p,
+      { id, name: nm, rationale: rationale.trim() || "Added by hand.", sources: source ? [source] : [] },
+    ]);
     setSelected((p) => ({ ...p, [id]: true }));
-    toast.success(`Added “${nm}”`);
+    toast.success(`Added “${nm}”`, { description: "It’s carried forward to every step." });
   }
   function addSourceUrl(url: string) {
     setExtraSources((p) => [
@@ -397,6 +463,24 @@ function OnboardCountryInner() {
       { label: hostOf(url), url, authority: "Added by you", updated: "today", byHand: true },
     ]);
     toast.success("Source added", { description: "It’s carried forward with your sources." });
+  }
+  // Attachments on a return type live in the same supporting-documents store, so
+  // they persist and carry forward — tagged to the return type by its NAME.
+  function addAttachments(returnName: string, displayName: string, files: FileList | null) {
+    if (!files || files.length === 0) return;
+    const next: Material[] = Array.from(files).map((f, i) => ({
+      id: `att-${Date.now()}-${i}`,
+      name: f.name,
+      size: f.size,
+      tag: returnName,
+      tagName: displayName,
+    }));
+    setMaterials((p) => [...p, ...next]);
+    toast.success(next.length === 1 ? "Attachment added" : `${next.length} attachments added`);
+  }
+  function removeAttachment(id: string) {
+    setMaterials((p) => p.filter((m) => m.id !== id));
+    toast.success("Attachment removed");
   }
 
   return (
@@ -407,8 +491,8 @@ function OnboardCountryInner() {
           page wider than the viewport on smaller laptops. */}
       <SidebarInset className="min-w-0">
         <Toaster />
-        <div className="px-5 py-6 sm:px-8 lg:px-10">
-          <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-6">
+        <div className="py-6">
+          <div className={`${PAGE_FRAME} flex flex-col gap-6`}>
             {/* Header */}
             <div className="flex items-start gap-2">
               <div className="flex flex-col gap-2">
@@ -469,37 +553,60 @@ function OnboardCountryInner() {
               </div>
             )}
 
-            {/* Researching */}
+            {/* Researching — first pass finds the sources */}
             {phase === "working" && (
               <div className="rounded-xl border border-border bg-card p-6 sm:p-8">
-                <AgentWorking title={`Researching ${name}`} onDone={onResearchDone} />
+                <AgentWorking title={`Finding sources for ${name}`} onDone={onSourcesDone} />
               </div>
             )}
 
             {/* Done — what the agent found, as one settings-style sheet: a header,
                 then each area (Sources, Return types, Upload material) as a labeled
                 row — title and note on the left, its content on the right. */}
-            {phase === "done" && (
+            {showResults && (
               <div className="flex flex-col gap-6">
                 <div className="overflow-hidden rounded-xl border border-border bg-card">
-                  {/* Header — what Fin found */}
+                  {/* Header — what Fin found. Before the return types are
+                      identified, it speaks only to the sources. */}
                   <div className="flex items-start gap-4 p-6 sm:p-8">
                     <Fin state={finFace} size={60} decorative className="shrink-0 text-primary" />
                     <div>
                       <h2 className="text-2xl font-semibold text-foreground">Fin researched {name}</h2>
-                      <p className="mt-1.5 text-base text-muted-foreground">
-                        I found{" "}
-                        <span className="font-medium text-foreground" data-numeric>{sources.length}</span> source
-                        {sources.length === 1 ? "" : "s"} and{" "}
-                        <span className="font-medium text-foreground" data-numeric>{identified.length}</span> return type
-                        {identified.length === 1 ? "" : "s"}. Review each below, then carry the return types forward.
-                      </p>
+                      {phase === "done" ? (
+                        <p className="mt-1.5 text-base text-muted-foreground">
+                          I found{" "}
+                          <span className="font-medium text-foreground" data-numeric>{sources.length}</span> source
+                          {sources.length === 1 ? "" : "s"} and{" "}
+                          <span className="font-medium text-foreground" data-numeric>{identified.length}</span> return type
+                          {identified.length === 1 ? "" : "s"}. Review each below, then carry the return types forward.
+                        </p>
+                      ) : (
+                        <p className="mt-1.5 text-base text-muted-foreground">
+                          I found{" "}
+                          <span className="font-medium text-foreground" data-numeric>{sources.length}</span> source
+                          {sources.length === 1 ? "" : "s"}. Review them below, then continue and I&rsquo;ll identify the
+                          return types.
+                        </p>
+                      )}
                     </div>
                   </div>
 
                   {/* Sources — collapsible, open by default */}
                   <section className="border-t border-border" aria-labelledby="sources-heading">
-                    <div className="flex items-start justify-between gap-4 p-6 sm:p-8">
+                    <div className="flex items-start gap-3 p-6 sm:p-8">
+                      <button
+                        type="button"
+                        onClick={() => setOpenSources((v) => !v)}
+                        aria-expanded={openSources}
+                        aria-controls="sources-panel"
+                        aria-label={openSources ? "Collapse sources" : "Expand sources"}
+                        className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                      >
+                        <ChevronDown
+                          className={`size-5 transition-transform ${openSources ? "" : "-rotate-90"}`}
+                          aria-hidden
+                        />
+                      </button>
                       <div className="flex flex-col gap-1.5">
                         <h3 id="sources-heading" className="flex items-center gap-2 text-lg font-semibold tracking-tight text-foreground">
                           Sources
@@ -511,25 +618,25 @@ function OnboardCountryInner() {
                           The official pages Fin consulted. Add your own with a URL.
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setOpenSources((v) => !v)}
-                        aria-expanded={openSources}
-                        aria-controls="sources-panel"
-                        aria-label={openSources ? "Collapse sources" : "Expand sources"}
-                        className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-                      >
-                        <ChevronDown
-                          className={`size-5 transition-transform ${openSources ? "" : "-rotate-90"}`}
-                          aria-hidden
-                        />
-                      </button>
                     </div>
                     {openSources && (
                     <div id="sources-panel" className="flex flex-col gap-3 px-6 pb-6 sm:px-8 sm:pb-8">
                       <ul className="divide-y divide-border border-y border-border">
                         {sources.map((s) => (
                           <li key={s.url} className="flex items-center gap-3 py-3.5">
+                            {/* Leading controls: select, then delete */}
+                            <Checkbox
+                              checked={!sourceOff.has(s.url)}
+                              onCheckedChange={(v) => toggleSource(s.url, v === true)}
+                              aria-label={`Include ${s.label}`}
+                              className="shrink-0"
+                            />
+                            <DeleteButton
+                              name={s.label}
+                              iconOnly
+                              onDelete={() => removeSource(s.url)}
+                              description="It’s removed from the sources the agent consulted. You can add it back any time with Add URL."
+                            />
                             <span className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
                               <Globe className="size-4" aria-hidden />
                             </span>
@@ -550,24 +657,55 @@ function OnboardCountryInner() {
                               <span className="text-sm text-foreground">{s.authority}</span>
                               <span className="text-xs text-muted-foreground">Last updated {s.updated}</span>
                             </div>
-                            <DeleteButton
-                              name={s.label}
-                              onDelete={() => removeSource(s.url)}
-                              description="It’s removed from the sources the agent consulted. You can add it back any time with Add URL."
-                            />
                           </li>
                         ))}
                       </ul>
-                      <div className="flex justify-end">
-                        <AddUrlDialog onAdd={addSourceUrl} />
-                      </div>
+                      {/* Add URL and Continue only during the first-pass review —
+                          once Continue is pressed the sources are locked in, so
+                          neither control comes back on later phases. */}
+                      {phase === "sources" && (
+                        <div className="flex flex-wrap items-center justify-end gap-3">
+                          <AddUrlDialog onAdd={addSourceUrl} />
+                          <Button onClick={continueToReturns}>
+                            Continue <ArrowRight />
+                          </Button>
+                        </div>
+                      )}
                     </div>
                     )}
                   </section>
 
+                  {/* Second pass — once the sources are confirmed, Fin identifies
+                      the return types under them, in place below the sources. */}
+                  {phase === "returns" && (
+                    <div className="border-t border-border p-6 sm:p-8">
+                      <AgentWorking
+                        title={`Identifying return types for ${name}`}
+                        onDone={onReturnsDone}
+                      />
+                    </div>
+                  )}
+
+                  {/* Return types + supporting documents — only after the second
+                      pass identifies the returns (phase "done"). */}
+                  {phase === "done" && (
+                  <>
                   {/* Return types — collapsible, open by default */}
-                  <section className="border-t border-border" aria-labelledby="returns-heading">
-                    <div className="flex items-start justify-between gap-4 p-6 sm:p-8">
+                  <section ref={returnsSectionRef} className="scroll-mt-4 border-t border-border" aria-labelledby="returns-heading">
+                    <div className="flex items-start gap-3 px-6 py-4 sm:px-8 sm:py-5">
+                      <button
+                        type="button"
+                        onClick={() => setOpenReturns((v) => !v)}
+                        aria-expanded={openReturns}
+                        aria-controls="returns-panel"
+                        aria-label={openReturns ? "Collapse return types" : "Expand return types"}
+                        className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                      >
+                        <ChevronDown
+                          className={`size-5 transition-transform ${openReturns ? "" : "-rotate-90"}`}
+                          aria-hidden
+                        />
+                      </button>
                       <div className="flex flex-col gap-1.5">
                       <h3 id="returns-heading" className="flex items-center gap-2 text-lg font-semibold tracking-tight text-foreground">
                         Return types
@@ -579,19 +717,6 @@ function OnboardCountryInner() {
                         The returns Fin identified. Select the ones to carry forward.
                       </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setOpenReturns((v) => !v)}
-                        aria-expanded={openReturns}
-                        aria-controls="returns-panel"
-                        aria-label={openReturns ? "Collapse return types" : "Expand return types"}
-                        className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-                      >
-                        <ChevronDown
-                          className={`size-5 transition-transform ${openReturns ? "" : "-rotate-90"}`}
-                          aria-hidden
-                        />
-                      </button>
                     </div>
                     {openReturns && (
                     <div id="returns-panel" className="flex flex-col gap-3 px-6 pb-6 sm:px-8 sm:pb-8">
@@ -599,19 +724,18 @@ function OnboardCountryInner() {
                           and add a return type. */}
                       <div className="flex flex-wrap items-center justify-end gap-3">
                         {identified.length > 0 && (
-                          <Button variant="outline" onClick={allSelected ? clearAll : selectAll}>
-                            {allSelected ? "Clear all" : "Select all"}
+                          // One toggle: Clear all whenever anything is selected
+                          // (so unselect is always reachable), else Select all.
+                          <Button
+                            variant="outline"
+                            onClick={selectedCount > 0 ? clearAll : selectAll}
+                          >
+                            {selectedCount > 0 ? "Clear all" : "Select all"}
                           </Button>
                         )}
-                        <ReturnTypeCombobox
+                        <AddReturnTypeDialog
                           existing={identified.map((r) => r.name)}
-                          onSelect={addByName}
-                          align="end"
-                          trigger={
-                            <Button variant="outline">
-                              <Plus /> Add return type
-                            </Button>
-                          }
+                          onAdd={addReturnType}
                         />
                       </div>
                       {/* Scroll container, like the shadcn tables on the other steps:
@@ -621,37 +745,43 @@ function OnboardCountryInner() {
                       <div className="-mx-6 overflow-x-auto px-6 sm:-mx-8 sm:px-8">
                       <ul className="min-w-[820px] divide-y divide-border border-y border-border">
                         <li className="flex items-center gap-6 py-2 text-xs font-medium text-muted-foreground">
-                          <span className="size-4 shrink-0" aria-hidden />
+                          {/* Leading controls: select + rename + delete (width
+                              matches the checkbox-pencil-trash group on each row). */}
+                          <span className="w-[88px] shrink-0" aria-hidden />
                           <span className="w-60 shrink-0">Return type</span>
                           <span className="min-w-0 flex-1 max-w-lg">Rationale</span>
                           <span className="w-44 shrink-0">Sources</span>
-                          <span className="ml-auto w-24 shrink-0">
-                            <ConfidenceFilterHeader
-                              active={confLevels}
-                              onChange={setConfLevels}
-                              counts={confCounts}
-                            />
-                          </span>
-                          <span className="w-16 shrink-0" aria-hidden />
                         </li>
                         {pageRows.map((r) => (
                           <li key={r.id} className="flex items-start gap-6 py-3.5">
-                            <Checkbox
-                              checked={!!selected[r.id]}
-                              onCheckedChange={(v) => toggle(r.id, v === true)}
-                              aria-label={`Carry ${renames[r.id] ?? r.name} forward`}
-                              className="mt-0.5 shrink-0"
-                            />
+                            {/* Leading controls: select, rename, then delete */}
+                            <div className="flex shrink-0 items-start gap-2.5">
+                              <Checkbox
+                                checked={!!selected[r.id]}
+                                onCheckedChange={(v) => toggle(r.id, v === true)}
+                                aria-label={`Carry ${renames[r.id] ?? r.name} forward`}
+                                className="mt-0.5 shrink-0"
+                              />
+                              <RenameReturnTypeDialog
+                                original={r.name}
+                                current={renames[r.id] ?? r.name}
+                                renamed={!!renames[r.id]}
+                                suggestion={renameHintFor(r)}
+                                onSave={(nm) => setRename(r.id, nm)}
+                                attachments={materials.filter((m) => m.tag === r.name)}
+                                onAddFiles={(files) =>
+                                  addAttachments(r.name, renames[r.id] ?? r.name, files)
+                                }
+                                onRemoveAttachment={removeAttachment}
+                              />
+                              <DeleteButton
+                                name={renames[r.id] ?? r.name}
+                                iconOnly
+                                onDelete={() => remove(r.id)}
+                              />
+                            </div>
                             <div className="w-60 shrink-0">
-                              <div className="group flex items-start gap-1">
-                                <span className="text-foreground">{renames[r.id] ?? r.name}</span>
-                                <RenameReturnTypeDialog
-                                  original={r.name}
-                                  current={renames[r.id] ?? r.name}
-                                  renamed={!!renames[r.id]}
-                                  onSave={(nm) => setRename(r.id, nm)}
-                                />
-                              </div>
+                              <span className="text-foreground">{renames[r.id] ?? r.name}</span>
                               {renames[r.id] ? (
                                 <div className="text-sm text-muted-foreground">{r.name}</div>
                               ) : r.localName ? (
@@ -662,33 +792,58 @@ function OnboardCountryInner() {
                               {r.rationale}
                             </div>
                             <div className="w-44 shrink-0 text-sm">
-                              {r.source ? (
-                                <a
-                                  href={r.source.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  title={r.source.label}
-                                  className="flex min-w-0 items-center gap-1 rounded-sm text-primary underline-offset-2 outline-none underline focus-visible:ring-2 focus-visible:ring-ring/50"
-                                >
-                                  <span className="truncate">{r.source.label}</span>
-                                  <ExternalLink className="size-3 shrink-0" aria-hidden />
-                                </a>
-                              ) : (
+                              {r.sources.length === 0 ? (
                                 <span className="text-muted-foreground">—</span>
+                              ) : (
+                                (() => {
+                                  const open = openRowSources.has(r.id);
+                                  const more = r.sources.length - 1;
+                                  // Collapsed: show the first source. A chevron on
+                                  // its left (shown only when there are more) reveals
+                                  // the rest in place below it.
+                                  const shown = open ? r.sources : r.sources.slice(0, 1);
+                                  return (
+                                    <div className="flex items-start gap-2">
+                                      {more > 0 ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => toggleRowSources(r.id)}
+                                          aria-expanded={open}
+                                          aria-label={
+                                            open
+                                              ? "Hide extra sources"
+                                              : `Show ${more} more source${more === 1 ? "" : "s"}`
+                                          }
+                                          className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                                        >
+                                          <ChevronDown
+                                            className={`size-4 transition-transform ${open ? "rotate-180" : ""}`}
+                                            aria-hidden
+                                          />
+                                        </button>
+                                      ) : (
+                                        // Keep single-source rows aligned with the rest.
+                                        <span className="mt-0.5 size-5 shrink-0" aria-hidden />
+                                      )}
+                                      <div className="flex min-w-0 flex-col gap-1.5">
+                                        {shown.map((s) => (
+                                          <a
+                                            key={s.url}
+                                            href={s.url}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            title={s.label}
+                                            className="flex min-w-0 items-center gap-1 rounded-sm text-primary underline-offset-2 outline-none underline focus-visible:ring-2 focus-visible:ring-ring/50"
+                                          >
+                                            <span className="truncate">{s.label}</span>
+                                            <ExternalLink className="size-3 shrink-0" aria-hidden />
+                                          </a>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  );
+                                })()
                               )}
-                            </div>
-                            <div className="ml-auto w-24 shrink-0">
-                              {(() => {
-                                const sc = identifiedConfidence(r);
-                                return sc ? (
-                                  <ConfidenceBadge level={sc.level} reason={sc.reason} />
-                                ) : (
-                                  <span className="text-sm text-muted-foreground">—</span>
-                                );
-                              })()}
-                            </div>
-                            <div className="shrink-0">
-                              <DeleteButton name={renames[r.id] ?? r.name} onDelete={() => remove(r.id)} />
                             </div>
                           </li>
                         ))}
@@ -697,35 +852,15 @@ function OnboardCountryInner() {
                             No return types yet — use “Add return type” above.
                           </li>
                         )}
-                        {identified.length > 0 && visibleIdentified.length === 0 && (
-                          <li className="flex flex-col items-center gap-2 py-8 text-center text-sm text-muted-foreground">
-                            No return types at this confidence level.
-                            <button
-                              type="button"
-                              onClick={() => setConfLevels(new Set())}
-                              className="rounded-sm font-medium text-primary outline-none underline focus-visible:ring-2 focus-visible:ring-ring/50"
-                            >
-                              Clear filter
-                            </button>
-                          </li>
-                        )}
                       </ul>
                       </div>
                       {/* Pagination — only once the list runs past a page. */}
                       {returnsPageCount > 1 && (
-                        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                          <span className="text-sm text-muted-foreground">
-                            Showing{" "}
-                            <span className="font-medium text-foreground" data-numeric>
-                              {(returnsSafePage - 1) * RETURNS_PAGE_SIZE + 1}–
-                              {Math.min(returnsSafePage * RETURNS_PAGE_SIZE, visibleIdentified.length)}
-                            </span>{" "}
-                            of <span data-numeric>{visibleIdentified.length}</span>
-                          </span>
+                        <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
                           <Pager
                             page={returnsSafePage}
                             pageCount={returnsPageCount}
-                            onPageChange={setReturnsPage}
+                            onPageChange={goReturnsPage}
                           />
                         </div>
                       )}
@@ -735,27 +870,31 @@ function OnboardCountryInner() {
 
                   {/* Supporting documents — attach your own files */}
                   <UploadMaterial materials={materials} setMaterials={setMaterials} />
+                  </>
+                  )}
                 </div>
 
-                {/* Continue */}
+                {/* Continue — only once the return types are in and chosen */}
+                {phase === "done" && (
                 <div className="flex items-center justify-between border-t border-border pt-5">
                   <Button variant="ghost" asChild>
                     <Link href="/countries">
                       <ChevronLeft /> Back to Countries
                     </Link>
                   </Button>
-                  <Button disabled={selectedCount === 0} asChild={selectedCount > 0}>
-                    {selectedCount > 0 ? (
+                  {selectedCount > 0 ? (
+                    <Button asChild>
                       <Link href={`/countries/${code}/returns`}>
                         Continue to Return Types <ArrowRight />
                       </Link>
-                    ) : (
-                      <span>
-                        Continue to Return Types <ArrowRight />
-                      </span>
-                    )}
-                  </Button>
+                    </Button>
+                  ) : (
+                    <Button disabled>
+                      Continue to Return Types <ArrowRight />
+                    </Button>
+                  )}
                 </div>
+                )}
               </div>
             )}
             </ReadOnlyFieldset>
@@ -771,21 +910,38 @@ function DeleteButton({
   name,
   onDelete,
   description,
+  iconOnly,
+  className,
 }: {
   name: string;
   onDelete: () => void;
   description?: React.ReactNode;
+  /* A compact trash-icon button (used where the control leads the row) instead
+     of the default icon-plus-"Delete" button. */
+  iconOnly?: boolean;
+  className?: string;
 }) {
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-        >
-          <Trash2 /> Delete
-        </Button>
+        {iconOnly ? (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={`Delete ${name}`}
+            className={`shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive ${className ?? ""}`}
+          >
+            <Trash2 />
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+          >
+            <Trash2 /> Delete
+          </Button>
+        )}
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
@@ -877,6 +1033,121 @@ function AddUrlDialog({ onAdd }: { onAdd: (url: string) => void }) {
   );
 }
 
+/* ── Add a return type by hand ───────────────────────────────────────────────────
+   Replaces the old catalogue dropdown: the expert names the return type, gives a
+   rationale, and can attach one source URL. On confirm it joins the Return types
+   list (selected, so it carries forward to every later step). Name is required and
+   can't duplicate one already identified; the source URL is only validated when
+   given. */
+function AddReturnTypeDialog({
+  existing,
+  onAdd,
+}: {
+  existing: string[];
+  onAdd: (v: { name: string; rationale: string; sourceUrl: string }) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [rationale, setRationale] = useState("");
+  const [sourceUrl, setSourceUrl] = useState("");
+  const [touched, setTouched] = useState(false);
+
+  const taken = new Set(existing.map((n) => n.trim().toLowerCase()));
+  const trimmed = name.trim();
+  const dupe = trimmed !== "" && taken.has(trimmed.toLowerCase());
+  const nameError = trimmed === "" ? "Enter a return type name." : dupe ? "That return type is already listed." : "";
+  const rationaleError = rationale.trim() === "" ? "Enter a rationale." : "";
+  const urlBad = sourceUrl.trim() !== "" && !/^https?:\/\/\S+\.\S+/.test(sourceUrl.trim());
+
+  function reset() {
+    setName("");
+    setRationale("");
+    setSourceUrl("");
+    setTouched(false);
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (!o) reset();
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="outline">
+          <Plus /> Add return type
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="gap-6 p-6 sm:max-w-2xl sm:p-8">
+        <DialogHeader>
+          <div className="flex items-center gap-3">
+            <Fin state="listening" size={32} className="shrink-0 text-primary" decorative />
+            <DialogTitle className="text-xl">Add a return type</DialogTitle>
+          </div>
+          <DialogDescription>
+            Add one the agent didn&rsquo;t find. It joins the list below and carries forward to
+            every step.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-col gap-5">
+          <Field data-invalid={touched && nameError !== ""}>
+            <FieldLabel htmlFor="art-name">Return type name</FieldLabel>
+            <Input
+              id="art-name"
+              value={name}
+              placeholder="e.g. Local Sales Tax Return"
+              aria-invalid={touched && nameError !== ""}
+              onChange={(e) => setName(e.target.value)}
+              autoFocus
+            />
+            <FieldError>{touched && nameError ? nameError : undefined}</FieldError>
+          </Field>
+          <Field data-invalid={touched && rationaleError !== ""}>
+            <FieldLabel htmlFor="art-rationale">Rationale</FieldLabel>
+            <Textarea
+              id="art-rationale"
+              value={rationale}
+              placeholder="Why this return applies."
+              rows={4}
+              aria-invalid={touched && rationaleError !== ""}
+              onChange={(e) => setRationale(e.target.value)}
+            />
+            <FieldError>{touched && rationaleError ? rationaleError : undefined}</FieldError>
+          </Field>
+          <Field data-invalid={touched && urlBad}>
+            <FieldLabel htmlFor="art-source">Source URL</FieldLabel>
+            <Input
+              id="art-source"
+              inputMode="url"
+              value={sourceUrl}
+              placeholder="https://… — optional"
+              aria-invalid={touched && urlBad}
+              onChange={(e) => setSourceUrl(e.target.value)}
+            />
+            <FieldError>{touched && urlBad ? "Enter a valid URL." : undefined}</FieldError>
+          </Field>
+        </div>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="ghost">Cancel</Button>
+          </DialogClose>
+          <Button
+            onClick={() => {
+              setTouched(true);
+              if (nameError !== "" || rationaleError !== "" || urlBad) return;
+              onAdd({ name: trimmed, rationale, sourceUrl });
+              setOpen(false);
+            }}
+          >
+            Confirm
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /* ── Rename — give a return type your own display name ───────────────────────────
    The agent's name for a return type isn't always the label the team uses. Set a
    display name here; the original stays as a subtitle so the mapping is never
@@ -885,22 +1156,37 @@ function RenameReturnTypeDialog({
   original,
   current,
   renamed,
+  suggestion,
   onSave,
+  className,
+  attachments,
+  onAddFiles,
+  onRemoveAttachment,
 }: {
   original: string;
   current: string;
   renamed: boolean;
+  suggestion?: string;
   onSave: (name: string) => void;
+  className?: string;
+  attachments: Material[];
+  onAddFiles: (files: FileList | null) => void;
+  onRemoveAttachment: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [value, setValue] = useState(current);
+  // When another return type with this same name already carries a display name,
+  // offer it as a gray, Tab-to-fill hint instead of pre-filling the original — so
+  // the second time round you press Tab to reuse what you set before.
+  const hint = !renamed && suggestion ? suggestion : "";
+  const [value, setValue] = useState(hint ? "" : current);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   return (
     <Dialog
       open={open}
       onOpenChange={(o) => {
         setOpen(o);
-        if (o) setValue(current);
+        if (o) setValue(hint ? "" : current);
       }}
     >
       <DialogTrigger asChild>
@@ -908,38 +1194,98 @@ function RenameReturnTypeDialog({
           size="icon-xs"
           variant="ghost"
           aria-label={`Rename ${original}`}
-          className="mt-0.5 shrink-0 text-muted-foreground hover:text-foreground"
+          className={`mt-0.5 shrink-0 text-muted-foreground hover:text-foreground ${className ?? ""}`}
         >
           <Pencil />
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent className="gap-6 p-6 sm:max-w-2xl sm:p-8">
         <DialogHeader>
-          <div className="flex items-center gap-2.5">
-            <Fin state="listening" size={28} className="shrink-0 text-primary" decorative />
-            <DialogTitle>Rename return type</DialogTitle>
+          <div className="flex items-center gap-3">
+            <Fin state="listening" size={32} className="shrink-0 text-primary" decorative />
+            <DialogTitle className="text-xl">Rename return type</DialogTitle>
           </div>
           <DialogDescription>
             Set a display name for this return type. The original — {original} — stays
             as a subtitle beneath it.
           </DialogDescription>
         </DialogHeader>
-        <Field>
-          <FieldLabel htmlFor="rename-input">Display name</FieldLabel>
-          <Input
-            id="rename-input"
-            value={value}
-            placeholder={original}
-            onChange={(e) => setValue(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                onSave(value.trim() === original ? "" : value);
-                setOpen(false);
-              }
-            }}
-          />
-        </Field>
+        <div className="flex flex-col gap-5">
+          <Field>
+            <FieldLabel htmlFor="rename-input">Display name</FieldLabel>
+            <Input
+              id="rename-input"
+              value={value}
+              placeholder={hint || original}
+              onChange={(e) => setValue(e.target.value)}
+              onKeyDown={(e) => {
+                // Tab accepts the gray hint (the name set on the same-named return
+                // type) while the field is still empty; otherwise Tab moves on.
+                if (e.key === "Tab" && hint && value.trim() === "") {
+                  e.preventDefault();
+                  setValue(hint);
+                  return;
+                }
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  onSave(value.trim() === original ? "" : value);
+                  setOpen(false);
+                }
+              }}
+            />
+          </Field>
+          {/* Attachments — optional, and you can add several. They're stored with
+              this return type's supporting documents and carry forward. */}
+          <Field>
+            <FieldLabel>Attachments</FieldLabel>
+            {attachments.length > 0 && (
+              <ul className="flex flex-col divide-y divide-border overflow-hidden rounded-lg border border-border">
+                {attachments.map((m) => (
+                  <li key={m.id} className="flex items-center gap-3 bg-card p-3">
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
+                      <FileText className="size-4" aria-hidden />
+                    </span>
+                    <div className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-sm font-medium text-foreground">{m.name}</span>
+                      <span className="text-xs text-muted-foreground" data-numeric>
+                        {formatBytes(m.size)}
+                      </span>
+                    </div>
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      onClick={() => onRemoveAttachment(m.id)}
+                      aria-label={`Remove ${m.name}`}
+                      className="shrink-0 text-muted-foreground hover:text-foreground"
+                    >
+                      <X />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => fileRef.current?.click()}
+              >
+                <UploadCloud /> Add attachment
+              </Button>
+            </div>
+            <input
+              ref={fileRef}
+              type="file"
+              multiple
+              className="sr-only"
+              onChange={(e) => {
+                onAddFiles(e.target.files);
+                if (fileRef.current) fileRef.current.value = "";
+              }}
+            />
+            <FieldDescription>Optional — attach one or more supporting files.</FieldDescription>
+          </Field>
+        </div>
         <DialogFooter>
           {renamed && (
             <Button

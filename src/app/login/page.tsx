@@ -49,7 +49,7 @@ function PanelArtwork() {
 export default function LoginPage() {
   const router = useRouter();
   // Prototype: fields come prefilled so you can click straight through.
-  const [email, setEmail] = useState("marco.rossi@fintua.com");
+  const [email, setEmail] = useState("marco.rossi@fintua.io");
   const [password, setPassword] = useState("prototype-access");
   const [showPw, setShowPw] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
@@ -143,7 +143,7 @@ export default function LoginPage() {
                 type="email"
                 autoComplete="email"
                 autoFocus
-                placeholder="you@fintua.com"
+                placeholder="you@fintua.io"
                 value={email}
                 onChange={(e) => {
                   setEmail(e.target.value);

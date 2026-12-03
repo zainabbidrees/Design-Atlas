@@ -15,10 +15,19 @@
    is supplied (same placeholder rule as the rest of ATLAS). */
 
 import { makeGermanyForms } from "../forms/germany-data";
-import type { FormPage, FormMeta, DeSection, FieldRow, FormCard, ReturnForm } from "../forms/forms-data";
+import type {
+  FormPage,
+  FormMeta,
+  DeSection,
+  FieldRow,
+  FormCard,
+  ReturnForm,
+  RetrievedForm,
+} from "../forms/forms-data";
 import { FIELD_MAP_BY_RETURN, BOX_COLUMNS } from "./field-map-data";
 import {
   type AnnotatedForm,
+  type AnnForm,
   type AnnPage,
   type Row,
   type Box,
@@ -114,41 +123,64 @@ function pageToAnnotated(p: FormPage, meta: FormMeta, boxes: Set<string>): AnnPa
   };
 }
 
-/* Build the annotated form for a return type from its retrieved Germany forms
-   (the Step-3 germany-data forms of the same name), overlaying that return type's
-   own box list. A return type may hold several forms — the Annual VAT Return is
-   the main USt 2 A plus the Anlage UN and FV annexes — and all of their pages are
-   annotated in order. Returns null when no form was retrieved for it. */
-function buildFrom(returnType: string): AnnotatedForm | null {
-  const ret = makeGermanyForms().find((r) => r.name === returnType);
-  const cards = (ret?.forms ?? []).map((f) => f.card).filter((c): c is FormCard => !!c);
-  if (cards.length === 0) return null;
+/* Build the annotated form for a return type from its retrieved forms, overlaying
+   that return type's own box list. A return type may hold several forms — the main
+   form plus annexes, kept editions, or manually-added uploads — and each becomes
+   its own `AnnForm` (pages numbered within the form, for the per-form tabs). The
+   flat `pages` list concatenates them all (renumbered) for the box table + counts.
+   Returns null when no form was retrieved for it. */
+function buildFrom(ret: ReturnForm | undefined, returnType: string): AnnotatedForm | null {
+  const withCards = (ret?.forms ?? []).filter(
+    (f): f is RetrievedForm & { card: FormCard } => !!f.card,
+  );
+  if (withCards.length === 0) return null;
   const boxes = boxSet(returnType);
-  const main = cards[0];
+  const forms: AnnForm[] = withCards.map((f) => ({
+    id: f.id,
+    title: f.card.title,
+    role: f.role,
+    addedManually: f.addedManually,
+    pages: f.card.pages.map((p, i) => ({ ...pageToAnnotated(p, f.card.meta, boxes), n: i + 1 })),
+  }));
+  const main = withCards[0].card;
   return {
     returnType,
     docTitle: `${main.title} — ${main.edition}`,
     authority: main.publisher,
-    // Pages across every form in the return, renumbered in sequence so each page
-    // has a unique running number (each page's `code` still names its own form).
-    pages: cards
-      .flatMap((card) => card.pages.map((p) => pageToAnnotated(p, card.meta, boxes)))
-      .map((pg, i) => ({ ...pg, n: i + 1 })),
+    forms,
+    pages: forms.flatMap((af) => af.pages).map((pg, i) => ({ ...pg, n: i + 1 })),
   };
 }
 
-/* The annotated form for each return type — all built from the retrieved Germany
-   forms of the same name, overlaid with their real boxes (matched by Kennziffer,
-   so e.g. KZ 177 → box_177_net / box_177_vat). A return type with no retrieved
-   form (VAT Advanced Payment) resolves to null — its boxes stay in the Field map
-   tab. */
-export const ANNOTATED_FORMS: Record<string, AnnotatedForm | null> = {
-  "Annual VAT Return": buildFrom("Annual VAT Return"),
-  "VAT Return": buildFrom("VAT Return"),
-  "VIES Return": buildFrom("VIES Return"),
-  "Intrastat Dispatches": buildFrom("Intrastat Dispatches"),
-  "Intrastat Arrivals": buildFrom("Intrastat Arrivals"),
-};
+/* The user's Step-3 forms for a country, read from the session draft the forms
+   step keeps current. Returns null (→ Germany fallback) when absent or malformed. */
+function readStep3Forms(code: string): ReturnForm[] | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(`atlas:forms:${code}`);
+    if (!raw) return null;
+    const saved = JSON.parse(raw);
+    if (Array.isArray(saved) && saved.every((r) => r && Array.isArray(r.forms))) {
+      return saved as ReturnForm[];
+    }
+  } catch {
+    /* storage unavailable — fall back to the fixtures */
+  }
+  return null;
+}
+
+/* The annotated form for each return type, built at call time so it reflects the
+   expert's Step-3 forms (kept editions, manually-added forms, page selections),
+   each overlaid with its real boxes (matched by Kennziffer, e.g. KZ 177 →
+   box_177_net / box_177_vat). Falls back to the static Germany fixtures when Step 3
+   hasn't been visited for this country. A return type with no retrieved form (VAT
+   Advanced Payment) resolves to null — its boxes stay in the Field map tab. */
+export function buildAnnotatedForms(code: string): Record<string, AnnotatedForm | null> {
+  const source = readStep3Forms(code) ?? makeGermanyForms();
+  const out: Record<string, AnnotatedForm | null> = {};
+  for (const r of source) out[r.name] = buildFrom(r, r.name);
+  return out;
+}
 
 /* The official form each return type's boxes are read from — the source behind
    the "Where these values came from" panel. From the same retrieved Germany

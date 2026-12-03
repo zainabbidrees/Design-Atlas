@@ -13,6 +13,14 @@ import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from "@/components/ui/table";
+import {
   Dialog,
   DialogContent,
   DialogHeader,
@@ -35,6 +43,7 @@ import {
   Minus,
 } from "lucide-react";
 import { Fin } from "@/components/brand/fin";
+import { PAGE_FRAME } from "@/lib/page-frame";
 import {
   type Role,
   type Group,
@@ -42,13 +51,14 @@ import {
   type ApprovalRequest,
   type Message,
   type ScreenStatus,
+  APPROVER,
   ROLE_PERSON,
   GROUP_LABEL,
   APPROVABLE_STEPS,
+  onboardingApprovableSteps,
   useRole,
   useApprovals,
   consultantCountries,
-  screenStatusFor,
   decide,
   postMessage,
   fmtWhen,
@@ -163,7 +173,7 @@ export default function ApprovalsPage() {
   const { requests } = useApprovals();
 
   // Only an approver has a queue here. The group IS the role for approvers.
-  const group: Group | null = role === "consultant" ? null : role;
+  const group: Group | null = role === "consultant" || role === "admin" ? null : role;
 
   // Every screen for this group, across all countries — pending and sent-back
   // first (the to-do), then the ones already approved, so nothing is hidden.
@@ -204,43 +214,51 @@ export default function ApprovalsPage() {
       <SidebarInset className="bg-card">
         <Toaster />
 
-        {/* Header */}
-        <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
-          <div className="mx-auto flex w-full max-w-[1400px] items-center justify-between gap-4 px-5 py-4 sm:px-8">
-            <div className="flex items-center gap-3">
-              <SidebarTrigger className="text-muted-foreground [&_svg]:size-5!" />
-              <nav className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                  <ClipboardCheck className="size-4 text-primary" /> Pending Approvals
-                </span>
-                {group && activeFilter ? (
-                  <>
-                    <ChevronRight className="size-3.5" />
-                    <span className="text-foreground">
-                      {queueCountries.find((c) => c.code === activeFilter)?.country}
-                    </span>
-                  </>
-                ) : null}
-              </nav>
-            </div>
-            {group ? (
-              <div className="hidden items-center gap-2.5 rounded-full border border-brand-edge bg-brand-quiet px-3 py-1.5 sm:flex">
-                <Avatar person={ROLE_PERSON[role]} className="size-7" />
-                <div className="leading-tight">
-                  <div className="text-xs font-medium text-foreground">
-                    Reviewing as {ROLE_PERSON[role].name}
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">{GROUP_LABEL[group]} group</div>
-                </div>
+        {/* Header — the admin's overview reads as a clean page, so it drops the
+            Pending Approvals chrome bar entirely (the sidebar carries its own
+            trigger and rail). Every other seat keeps the bar. */}
+        {role === "admin" ? null : (
+          <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
+            <div className={`${PAGE_FRAME} flex items-center justify-between gap-4 py-4`}>
+              <div className="flex items-center gap-3">
+                <SidebarTrigger className="text-muted-foreground [&_svg]:size-5!" />
+                <nav className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                    <ClipboardCheck className="size-4 text-primary" /> Pending Approvals
+                  </span>
+                  {group && activeFilter ? (
+                    <>
+                      <ChevronRight className="size-3.5" />
+                      <span className="text-foreground">
+                        {queueCountries.find((c) => c.code === activeFilter)?.country}
+                      </span>
+                    </>
+                  ) : null}
+                </nav>
               </div>
-            ) : null}
-          </div>
-        </header>
+              {group ? (
+                <div className="hidden items-center gap-2.5 rounded-full border border-brand-edge bg-brand-quiet px-3 py-1.5 sm:flex">
+                  <Avatar person={ROLE_PERSON[role]} className="size-7" />
+                  <div className="leading-tight">
+                    <div className="text-xs font-medium text-foreground">
+                      Reviewing as {ROLE_PERSON[role].name}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">{GROUP_LABEL[group]} group</div>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </header>
+        )}
 
         {/* Body */}
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-5 py-7 sm:px-8">
+        <main className={`${PAGE_FRAME} flex-1 py-6`}>
           {!group ? (
-            <ConsultantApprovals role={role} requests={requests} />
+            role === "admin" ? (
+              <AdminApprovals requests={requests} />
+            ) : (
+              <ConsultantApprovals role={role} requests={requests} />
+            )
           ) : (
             <div className="flex flex-col gap-8">
               {/* Welcome header — greets the approver, Fin on top */}
@@ -342,8 +360,8 @@ const CONSULTANT_STEP_STATE: Record<
   ScreenStatus | "none",
   { label: string; variant: "outline" | "attention" | "risk" | "settled"; icon: React.ReactNode }
 > = {
-  none: { label: "Not sent", variant: "outline", icon: <Minus /> },
-  pending: { label: "Waiting", variant: "attention", icon: <Clock /> },
+  none: { label: "Not sent yet", variant: "outline", icon: <Minus /> },
+  pending: { label: "Waiting for review", variant: "attention", icon: <Clock /> },
   rejected: { label: "Sent back", variant: "risk", icon: <RotateCcw /> },
   edit_requested: { label: "Edit requested", variant: "attention", icon: <Clock /> },
   approved: { label: "Approved", variant: "settled", icon: <Check /> },
@@ -389,9 +407,9 @@ function ConsultantApprovals({ role, requests }: { role: Role; requests: Approva
             <StatTile label="Approved" value={approved} tone="settled" icon={<Check />} />
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="flex flex-col gap-10">
             {countries.map((c) => (
-              <ConsultantCountryCard
+              <CountryApprovalSection
                 key={c.code}
                 code={c.code}
                 country={c.country}
@@ -405,60 +423,247 @@ function ConsultantApprovals({ role, requests }: { role: Role; requests: Approva
   );
 }
 
-/* One country the consultant started — each approvable step with its status, and
-   a link into the full progress tracker. */
-function ConsultantCountryCard({
+/* The administrator's side of the approvals screen: an observer's overview of the
+   whole programme. Where the consultant sees only the countries they submitted and
+   each approver sees only their group's queue, the admin sees every country in the
+   approval process — all screens, both groups — read-only. Step names open the
+   screen read-only (no edit, no decision); the decision stays with the owning
+   group. It's the Configuration seat's window onto where everything stands. */
+function AdminApprovals({ requests }: { requests: ApprovalRequest[] }) {
+  const me = ROLE_PERSON.admin;
+  // Every country with any submitted screen, A–Z.
+  const countries = [...new Map(requests.map((r) => [r.code, r.country] as const))]
+    .map(([code, country]) => ({ code, country }))
+    .sort((a, b) => a.country.localeCompare(b.country));
+  const awaiting = requests.filter((r) => r.status === "pending").length;
+  const approved = requests.filter((r) => r.status === "approved").length;
+  const sentBack = requests.filter((r) => r.status === "rejected").length;
+
+  return (
+    <div className="flex flex-col gap-8">
+      {/* Welcome header */}
+      <div className="flex flex-col gap-3">
+        <Fin state="idle" size={52} title="Fin" className="text-primary" />
+        <div className="flex flex-col gap-1">
+          <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">
+            Welcome back, {me.name.split(" ")[0]}.
+          </h1>
+          <p className="text-[15px] text-muted-foreground">
+            Every country in the approval process, across the Tax Expert and Developer groups.
+          </p>
+        </div>
+      </div>
+
+      {countries.length === 0 ? (
+        <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-20 text-center">
+          <Inbox className="size-8 text-muted-foreground" />
+          <p className="max-w-[46ch] text-sm text-muted-foreground">
+            No screens have been submitted for approval yet. Once a consultant sends a step for
+            review, it&rsquo;ll show up here.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+            <StatTile label="Countries" value={countries.length} tone="neutral" icon={<Globe />} />
+            <StatTile label="Awaiting review" value={awaiting} tone="attention" icon={<Clock />} />
+            <StatTile label="Sent back" value={sentBack} tone="risk" icon={<RotateCcw />} />
+            <StatTile label="Approved" value={approved} tone="settled" icon={<Check />} />
+          </div>
+
+          <div className="flex flex-col gap-10">
+            {countries.map((c) => {
+              // Show the Query Builder row only where that country actually has one.
+              const hasQueryBuilder = requests.some((r) => r.id === `${c.code}:step6`);
+              const steps = hasQueryBuilder ? APPROVABLE_STEPS : onboardingApprovableSteps();
+              return (
+                <CountryApprovalSection
+                  key={c.code}
+                  code={c.code}
+                  country={c.country}
+                  requests={requests}
+                  steps={steps}
+                  readOnly
+                />
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* One country the consultant started — the full approval table (Step, Status,
+   Comments, Updated) with a progress summary. Step names open the step (editable,
+   carrying `from=approvals` so the step offers a way back); the comment chevron
+   reveals the reviewer's note in place. This is the old /progress page, inlined. */
+function CountryApprovalSection({
   code,
   country,
   requests,
+  steps = onboardingApprovableSteps(),
+  readOnly = false,
 }: {
   code: string;
   country: string;
   requests: ApprovalRequest[];
+  steps?: { step: number; label: string; route: string }[];
+  readOnly?: boolean;
 }) {
-  const steps = APPROVABLE_STEPS.map((s) => ({
+  const rows = steps.map((s) => ({
     ...s,
-    status: screenStatusFor(requests, code, s.step),
+    request: requests.find((r) => r.id === `${code}:step${s.step}`),
   }));
-  const approvedN = steps.filter((s) => s.status === "approved").length;
+  const total = rows.length;
+  const approvedN = rows.filter((r) => r.request?.status === "approved").length;
+  const pct = total ? Math.round((approvedN / total) * 100) : 0;
+  const lastSent = rows
+    .map((r) => r.request)
+    .filter((r): r is ApprovalRequest => !!r)
+    .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))[0];
+
+  const [open, setOpen] = React.useState<Set<number>>(new Set());
+  const toggle = (step: number) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      next.has(step) ? next.delete(step) : next.add(step);
+      return next;
+    });
 
   return (
-    <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="truncate text-[15px] font-semibold text-foreground">{country}</h3>
-          <p className="text-xs text-muted-foreground" data-numeric>
-            {approvedN} of {steps.length} steps approved
-          </p>
+    <section className="flex flex-col gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <h2 className="text-lg font-semibold text-foreground">{country}</h2>
+        <div className="flex shrink-0 flex-col gap-2 sm:items-end">
+          <span className="text-sm font-medium text-foreground" data-numeric>
+            {approvedN} of {total} steps approved
+          </span>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted sm:w-56">
+            <div
+              className="h-full rounded-full bg-settled transition-[width] duration-500"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+          <span className="text-xs text-muted-foreground">
+            {lastSent
+              ? `Sent by ${lastSent.submittedBy.name}, ${fmtWhen(lastSent.submittedAt)}`
+              : "Nothing sent for review yet"}
+          </span>
         </div>
-        <Button size="sm" variant="outline" asChild>
-          <Link href={`/countries/${code}/progress`}>View progress</Link>
-        </Button>
       </div>
 
-      <div className="flex flex-col gap-2">
-        {steps.map((s) => {
-          const meta = CONSULTANT_STEP_STATE[s.status];
-          return (
-            <div
-              key={s.step}
-              className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2"
-            >
-              <span className="min-w-0 truncate text-sm text-foreground">
-                <span className="mr-1.5 text-xs text-muted-foreground" data-numeric>
-                  {s.step}
-                </span>
-                {s.label}
-              </span>
-              <Badge variant={meta.variant}>
-                {meta.icon}
-                {meta.label}
-              </Badge>
-            </div>
-          );
-        })}
+      <div className="overflow-x-auto rounded-xl border border-border">
+        <Table className="[&_td]:px-4 [&_td]:py-4 [&_th]:px-4 [&_th]:py-3.5">
+          <TableHeader>
+            <TableRow className="border-b border-border hover:bg-transparent">
+              <TableHead>Step</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Comments</TableHead>
+              <TableHead>Updated</TableHead>
+              <TableHead className="w-10" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((r, i) => {
+              const state: ScreenStatus | "none" = r.request?.status ?? "none";
+              const meta = CONSULTANT_STEP_STATE[state];
+              const decision = r.request?.messages
+                ?.slice()
+                .reverse()
+                .find((m) => m.kind === "approved" || m.kind === "rejected");
+              const note = decision?.body?.trim();
+              const by = decision?.by ?? r.request?.decidedBy ?? APPROVER;
+              const isOpen = open.has(r.step);
+              const editHref = readOnly
+                ? `/countries/${code}/${r.route}?view`
+                : `/countries/${code}/${r.route}?jump=1&from=approvals`;
+              const updated = r.request?.decidedAt ?? r.request?.submittedAt;
+              const zebra = i % 2 === 0 ? "bg-muted/50" : "";
+              return (
+                <React.Fragment key={r.step}>
+                  <TableRow className={`group border-b border-border ${zebra}`}>
+                    <TableCell>
+                      <Link
+                        href={editHref}
+                        className="flex items-center gap-2.5 rounded-sm font-medium text-foreground outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring/50"
+                      >
+                        <span
+                          className="inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-background font-mono text-[11px] font-medium text-muted-foreground"
+                          data-numeric
+                        >
+                          {r.step}
+                        </span>
+                        {r.label}
+                      </Link>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={meta.variant}>
+                        {meta.icon}
+                        {meta.label}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-sm ${note ? "text-foreground" : "text-muted-foreground"}`}
+                      >
+                        <MessageSquare className="size-4 text-muted-foreground" />
+                        {note ? "1 comment" : "No comments"}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-sm text-muted-foreground">
+                      {updated ? fmtWhen(updated) : "—"}
+                    </TableCell>
+                    <TableCell>
+                      {note ? (
+                        <button
+                          type="button"
+                          onClick={() => toggle(r.step)}
+                          aria-expanded={isOpen}
+                          aria-label={isOpen ? `Hide ${r.label} comment` : `Show ${r.label} comment`}
+                          className="inline-flex rounded-md p-1.5 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                        >
+                          <ChevronRight
+                            className={`size-4 transition-transform ${isOpen ? "rotate-90" : ""}`}
+                          />
+                        </button>
+                      ) : null}
+                    </TableCell>
+                  </TableRow>
+
+                  {isOpen && note ? (
+                    <TableRow className="hover:bg-transparent">
+                      <TableCell colSpan={5} className={`!pt-0 ${zebra}`}>
+                        <div className="ml-[2.75rem] flex max-w-2xl flex-col gap-2 rounded-lg border border-border bg-background px-3.5 py-3">
+                          <div className="flex items-center gap-2.5">
+                            <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-sidebar-primary text-[11px] font-medium text-sidebar-primary-foreground">
+                              {by.initials}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="truncate text-sm font-medium text-foreground">
+                                {by.name}
+                              </div>
+                              <div className="truncate text-xs text-muted-foreground">
+                                {decision ? fmtWhen(decision.at) : ""}
+                              </div>
+                            </div>
+                          </div>
+                          <p className="text-sm text-foreground">&ldquo;{note}&rdquo;</p>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ) : null}
+                </React.Fragment>
+              );
+            })}
+          </TableBody>
+        </Table>
       </div>
-    </div>
+
+      <p className="text-xs text-muted-foreground">
+        Select Country and Tax Form Retrieval need no approval.
+      </p>
+    </section>
   );
 }
 

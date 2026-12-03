@@ -17,7 +17,15 @@ import {
 import { AppSidebar } from "@/components/app-sidebar";
 import { countryName } from "@/lib/countries";
 import { OnboardStepper } from "@/components/onboard-stepper";
-import { useReviewMode, useSkipIntro, ReadOnlyFieldset, ViewOnlyBanner } from "@/components/read-only";
+import { PAGE_FRAME } from "@/lib/page-frame";
+import {
+  useReviewMode,
+  useSkipIntro,
+  useFromApprovals,
+  ReadOnlyFieldset,
+  ViewOnlyBanner,
+  BackToApprovalsLink,
+} from "@/components/read-only";
 import { Button } from "@/components/ui/button";
 import { Pager } from "@/components/pager";
 import { Input } from "@/components/ui/input";
@@ -78,6 +86,7 @@ import {
   type WizardOverlay,
 } from "@/lib/wizard-data";
 import { submitForApproval, EXPERT } from "@/lib/approvals";
+import { StepReviewPanel } from "@/components/step-review-panel";
 import { Fin } from "@/components/brand/fin";
 import { FinStatus } from "@/components/brand/fin-status";
 import { Toaster } from "@/components/ui/sonner";
@@ -86,7 +95,6 @@ import {
   ChevronRight,
   ChevronLeft,
   Check,
-  CheckCheck,
   Plus,
   Paperclip,
   Trash2,
@@ -434,6 +442,10 @@ const RETURNS_PHASES: WorkPhase[] = [
 ];
 const RETURNS_SUBTASKS = ["Return types & deadlines", "Filing schedule"];
 
+/* Rows per page — the list paginates to a fixed view instead of a long scroll,
+   matching the Countries dashboard and the other onboarding steps. */
+const PAGE_SIZE = 10;
+
 export function ReturnTypesView({ code }: { code: string }) {
   const country = {
     code,
@@ -465,6 +477,7 @@ export function ReturnTypesView({ code }: { code: string }) {
   // as Step 1) drives itself and calls onDone, then "done" holds the result a
   // beat, then the table reveals: search → working → done → result.
   const review = useReviewMode();
+  const fromApprovals = useFromApprovals();
   const skipIntro = useSkipIntro();
   const [phase, setPhase] = useState<"loading" | "done" | "ready">(
     skipIntro ? "ready" : "loading",
@@ -480,17 +493,6 @@ export function ReturnTypesView({ code }: { code: string }) {
     return () => clearTimeout(t);
   }, [phase]);
 
-
-  const counts = useMemo(() => {
-    const confirmed = rows.filter((r) => r.status === "confirmed").length;
-    return { all: rows.length, "to-confirm": rows.length - confirmed, confirmed } as Record<
-      FilterKey,
-      number
-    >;
-  }, [rows]);
-
-  const clearedCount = counts.confirmed;
-  const allCleared = counts["to-confirm"] === 0 && rows.length > 0;
 
   /* The confidence levels the user has narrowed to (empty = show all). */
   const [confLevels, setConfLevels] = useState<Set<Confidence>>(new Set());
@@ -508,27 +510,15 @@ export function ReturnTypesView({ code }: { code: string }) {
     );
   }, [rows, query, confLevels]);
 
-  const selectedCount = rows.filter((r) => r.selected).length;
-  const allSelected = selectedCount === rows.length && rows.length > 0;
+  // Paginate to a fixed view — the same shared pager the other lists use. A
+  // filter or search change jumps back to page 1 so the view never lands empty.
+  const [page, setPage] = useState(1);
+  useEffect(() => setPage(1), [query, confLevels]);
+  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const safePage = Math.min(page, pageCount);
+  const start = (safePage - 1) * PAGE_SIZE;
+  const pageRows = visible.slice(start, start + PAGE_SIZE);
 
-  const toggleSelect = (id: string) =>
-    setRows((p) => p.map((r) => (r.id === id ? { ...r, selected: !r.selected } : r)));
-  const selectAll = (v: boolean) => setRows((p) => p.map((r) => ({ ...r, selected: v })));
-
-  const confirmOne = (id: string) =>
-    setRows((p) => p.map((r) => (r.id === id ? { ...r, status: "confirmed" } : r)));
-  const reopen = (id: string) =>
-    setRows((p) => p.map((r) => (r.id === id ? { ...r, status: "cross-checked" } : r)));
-
-  function confirmAll() {
-    const n = counts["to-confirm"];
-    if (!n) return;
-    setRows((p) => p.map((r) => (r.status !== "confirmed" ? { ...r, status: "confirmed" } : r)));
-    toast.success(`Confirmed ${n} row${n > 1 ? "s" : ""}`, {
-      description: "Recorded as one audit entry.",
-      icon: doneIcon,
-    });
-  }
   function remove(id: string, reason?: string) {
     const row = rows.find((r) => r.id === id);
     const remaining = rows.filter((r) => r.id !== id);
@@ -617,7 +607,6 @@ export function ReturnTypesView({ code }: { code: string }) {
     );
     toast.success("Row updated", { icon: doneIcon });
   }
-
   const editingRow = rows.find((r) => r.id === editRowId) ?? null;
   const otherZeroCount = rows.filter(
     (r) => r.id !== editRowId && offsetTotal(r.offsetStages) === 0,
@@ -631,7 +620,7 @@ export function ReturnTypesView({ code }: { code: string }) {
 
         {/* Header — breadcrumb · title · Discard / Save draft · stepper */}
         <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
-          <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 px-4 py-4 sm:px-8">
+          <div className={`${PAGE_FRAME} flex flex-col gap-4 py-4`}>
             <div className="flex items-start justify-between gap-4">
               <Link
                 href="/countries"
@@ -647,7 +636,7 @@ export function ReturnTypesView({ code }: { code: string }) {
         </header>
 
         {/* Body */}
-        <main className="mx-auto w-full max-w-[1500px] flex-1 px-4 py-8 sm:px-8">
+        <main className={`${PAGE_FRAME} flex-1 py-6`}>
           {phase === "loading" ? (
             <div className="rounded-xl border border-border bg-card p-6 sm:p-8">
               <AgentWorking
@@ -669,29 +658,30 @@ export function ReturnTypesView({ code }: { code: string }) {
             </div>
           ) : (
           <div className="flex flex-col gap-5">
+            {!review && fromApprovals && <BackToApprovalsLink />}
             {review && <ViewOnlyBanner code={country.code} />}
+            {review && (
+              <StepReviewPanel
+                code={country.code}
+                step={2}
+                stepLabel="Return Types"
+                country={country.name}
+              />
+            )}
             <ReadOnlyFieldset active={review} className="flex flex-col gap-5">
-            {/* Section head */}
+            {/* Section head + the search / attach / add-row toolbar on one line,
+                so the toolbar aligns with the heading instead of sitting below it */}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-col gap-1.5">
-                <FinStatus
-                  variant="result"
-                  state="done"
-                  title={
-                    <>
-                      I identified <span data-numeric>{returnTypeCount(code)}</span> return
-                      types for you!
-                    </>
-                  }
-                />
-              </div>
-              <Button onClick={confirmAll} disabled={allCleared}>
-                <CheckCheck /> Confirm all
-              </Button>
-            </div>
-
-            {/* Search + add row */}
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-end">
+              <FinStatus
+                variant="result"
+                state="done"
+                title={
+                  <>
+                    I identified <span data-numeric>{returnTypeCount(code)}</span> return
+                    types for you!
+                  </>
+                }
+              />
               <div className="flex items-center gap-2">
                 <div className="relative w-full sm:w-64">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -730,25 +720,18 @@ export function ReturnTypesView({ code }: { code: string }) {
             <div className="overflow-hidden rounded-lg border border-border bg-card">
               {/* Dashboard-style listing: clean 14px row rhythm, no hard row
                   dividers, white card with alternating gray rows. */}
-              <Table className="w-full min-w-[1600px] table-fixed [&_td]:whitespace-normal [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr:nth-child(even)]:bg-muted/50 [&_tbody_tr:hover]:bg-muted">
+              <Table className="w-full min-w-[1280px] table-fixed [&_td]:whitespace-normal [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr:nth-child(even)]:bg-muted/50 [&_tbody_tr:hover]:bg-muted">
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="w-[3%]">
-                      <Checkbox
-                        checked={allSelected ? true : selectedCount > 0 ? "indeterminate" : false}
-                        onCheckedChange={(v) => selectAll(v === true)}
-                        aria-label="Select all"
-                      />
+                    <TableHead className="w-[8%] !px-2">
+                      <span className="sr-only">Row actions</span>
                     </TableHead>
-                    <TableHead className="w-[6%]">
-                      <span className="sr-only">Edit</span>
-                    </TableHead>
-                    <TableHead className="w-[13%]">Return type</TableHead>
-                    <TableHead className="w-[11%] !px-2">Filing frequency</TableHead>
-                    <TableHead className="w-[13%]">Filing deadline</TableHead>
-                    <TableHead className="w-[11%] text-center">Non-working days</TableHead>
-                    <TableHead className="w-[11%]">Sources</TableHead>
-                    <TableHead className="w-[11%]">
+                    <TableHead className="w-[17%]">Return type</TableHead>
+                    <TableHead className="w-[13%] !px-2">Filing frequency</TableHead>
+                    <TableHead className="w-[15%]">Filing deadline</TableHead>
+                    <TableHead className="w-[12%] text-center">Non-working days</TableHead>
+                    <TableHead className="w-[13%]">Sources</TableHead>
+                    <TableHead className="w-[10%]">
                       <span className="inline-flex items-center gap-1.5">
                         Offset
                         <span className="rounded border border-border px-1 text-[10px] font-normal text-muted-foreground">
@@ -756,20 +739,19 @@ export function ReturnTypesView({ code }: { code: string }) {
                         </span>
                       </span>
                     </TableHead>
-                    <TableHead className="w-[9%]">
+                    <TableHead className="w-[12%]">
                       <ConfidenceFilterHeader
                         active={confLevels}
                         onChange={setConfLevels}
                         counts={confCounts}
                       />
                     </TableHead>
-                    <TableHead className="w-[12%] text-right">Status</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {visible.length === 0 ? (
                     <TableRow className="hover:bg-transparent">
-                      <TableCell colSpan={10} className="p-0">
+                      <TableCell colSpan={8} className="p-0">
                         <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
                           <span className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
                             <Search className="size-5" />
@@ -789,38 +771,39 @@ export function ReturnTypesView({ code }: { code: string }) {
                       </TableCell>
                     </TableRow>
                   ) : (
-                    visible.map((r, i) => (
+                    pageRows.map((r, i) => (
                       <Fragment key={r.id}>
                       <TableRow
                         className={`rise${r.concern ? " !bg-attention-quiet/50 hover:!bg-attention-quiet/50" : ""}`}
                         style={{ "--index": i } as React.CSSProperties}
                       >
-                        {/* select */}
-                        <TableCell>
-                          <Checkbox
-                            checked={r.selected}
-                            onCheckedChange={() => toggleSelect(r.id)}
-                            aria-label={`Select ${r.ret} ${r.freq}`}
-                          />
+                        {/* per-row actions — edit opens the combined editor,
+                            delete asks for a reason before removing this row */}
+                        <TableCell className="!px-2">
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className="text-muted-foreground hover:text-foreground"
+                              onClick={() => setEditRowId(r.id)}
+                              aria-label={`Edit ${r.ret} ${r.freq}`}
+                            >
+                              <Pencil className="size-3.5" />
+                            </Button>
+                            <RowDeleteDialog
+                              name={r.ret}
+                              onConfirm={(reason) => remove(r.id, reason)}
+                            />
+                          </div>
                         </TableCell>
 
-                        {/* edit — leading action, beside the checkbox */}
-                        <TableCell>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setEditRowId(r.id)}
-                            aria-label={`Edit ${r.ret} ${r.freq}`}
-                          >
-                            <Pencil /> Edit
-                          </Button>
-                        </TableCell>
-
-                        {/* return type */}
+                        {/* return type — carries the status tag now that the
+                            Status column is gone */}
                         <TableCell>
                           <div className="flex flex-col gap-1">
                             <span className="text-[15px] font-medium text-foreground">{r.ret}</span>
                             {r.local && <span className="text-sm text-muted-foreground">{r.local}</span>}
+                            <StatusTag status={r.status} />
                             {r.attachments && r.attachments.length > 0 && (
                               <span
                                 className="inline-flex w-fit items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[12px] text-muted-foreground"
@@ -911,33 +894,10 @@ export function ReturnTypesView({ code }: { code: string }) {
                           })()}
                         </TableCell>
 
-                        {/* status — Confirm is the primary action, so it is the
-                            filled brand button, not a blank outline */}
-                        <TableCell>
-                          <div className="flex flex-col items-end gap-2">
-                            <StatusTag status={r.status} />
-                            <div className="flex items-center gap-1.5">
-                              {r.status === "confirmed" ? (
-                                <Button variant="ghost" size="sm" onClick={() => reopen(r.id)}>
-                                  Reopen
-                                </Button>
-                              ) : (
-                                <Button onClick={() => confirmOne(r.id)}>
-                                  <Check /> Confirm
-                                </Button>
-                              )}
-                              <DeleteReturnDialog
-                                ret={r.ret}
-                                freq={r.freq}
-                                onConfirm={(reason) => remove(r.id, reason)}
-                              />
-                            </div>
-                          </div>
-                        </TableCell>
                       </TableRow>
                       {r.concern && (
                         <TableRow className="!bg-attention-quiet/50 hover:!bg-attention-quiet/50">
-                          <TableCell colSpan={10} className="pt-0 pb-4">
+                          <TableCell colSpan={8} className="pt-0 pb-4">
                             <div className="flex items-start gap-3 text-attention-foreground">
                               <Fin
                                 state="needs-input"
@@ -965,9 +925,11 @@ export function ReturnTypesView({ code }: { code: string }) {
             </div>
 
             {/* Pagination — the shared pager; hidden while the list fits one page. */}
-            <div className="flex items-center justify-end">
-              <Pager page={1} pageCount={1} onPageChange={() => {}} />
-            </div>
+            {visible.length > PAGE_SIZE && (
+              <div className="flex items-center justify-end">
+                <Pager page={safePage} pageCount={pageCount} onPageChange={setPage} />
+              </div>
+            )}
           </ReadOnlyFieldset>
           </div>
           )}
@@ -975,19 +937,13 @@ export function ReturnTypesView({ code }: { code: string }) {
 
         {/* Footer */}
         <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
-          <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+          <div className={`${PAGE_FRAME} flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between`}>
             <Button variant="ghost" asChild>
               <Link href="/countries/new">
                 <ChevronLeft /> Back
               </Link>
             </Button>
             <ReadOnlyFieldset active={review} className="flex flex-wrap items-center gap-3">
-              <span className="text-sm text-muted-foreground" aria-live="polite">
-                <span data-numeric className="font-medium text-foreground">
-                  {clearedCount} of {rows.length}
-                </span>{" "}
-                rows cleared
-              </span>
               <Button
                 variant="outline"
                 onClick={() => toast.success("Changes saved", { icon: doneIcon })}
@@ -1053,7 +1009,7 @@ export function ReturnTypesView({ code }: { code: string }) {
       <AddRowDialog
         key={addOpen ? "add-open" : "add-closed"}
         open={addOpen}
-        existing={rows.map((r) => r.ret)}
+        options={carriedForward(code, overlay)}
         onClose={() => setAddOpen(false)}
         onAdd={(data) => {
           addRow(data);
@@ -1197,15 +1153,15 @@ function EvidenceSection({ ev }: { ev: Evidence }) {
   );
 }
 
-/* Removing a researched return type is an audit event, so Fin asks for the
-   reason before it goes — the note rides along to the audit trail. */
-function DeleteReturnDialog({
-  ret,
-  freq,
+/* Bulk delete from the toolbar — removing researched return types is an audit
+   event, so Fin asks for one shared reason before the selected rows go. */
+/* Per-row delete — an icon trigger in the row's actions column that asks for a
+   removal reason before dropping that one return type. */
+function RowDeleteDialog({
+  name,
   onConfirm,
 }: {
-  ret: string;
-  freq: string;
+  name: string;
   onConfirm: (reason: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -1216,21 +1172,21 @@ function DeleteReturnDialog({
       <AlertDialogTrigger asChild>
         <Button
           variant="ghost"
-          size="icon"
-          aria-label={`Remove ${ret} ${freq}`}
-          className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+          size="icon-sm"
+          className="text-muted-foreground hover:text-foreground"
+          aria-label={`Delete ${name}`}
         >
-          <Trash2 />
+          <Trash2 className="size-3.5" />
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
         <AlertDialogHeader>
           <div className="flex items-center gap-3">
             <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
-            <AlertDialogTitle className="text-xl">Why remove {ret}?</AlertDialogTitle>
+            <AlertDialogTitle className="text-xl">Remove {name}?</AlertDialogTitle>
           </div>
           <AlertDialogDescription className="text-[15px] leading-relaxed">
-            Fin records why a researched return type was removed, so a reviewer can
+            Fin records why researched return types were removed, so a reviewer can
             see the reasoning in the audit trail.
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -1335,12 +1291,13 @@ function StatusTag({ status }: { status: RowStatus }) {
    supporting files — so a hand-added row lands as complete as Fin's own. */
 function AddRowDialog({
   open,
-  existing,
+  options,
   onClose,
   onAdd,
 }: {
   open: boolean;
-  existing: string[];
+  /** The return types to offer — the ones carried forward from Step 1. */
+  options: string[];
   onClose: () => void;
   onAdd: (data: NewReturn) => void;
 }) {
@@ -1388,7 +1345,7 @@ function AddRowDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90vh] gap-6 overflow-y-auto p-8 sm:max-w-2xl">
+      <DialogContent className="max-h-[90vh] gap-6 overflow-y-auto p-8 sm:max-w-4xl">
         <DialogHeader className="gap-3">
           <div className="flex items-center gap-3">
             <Fin state="listening" size={36} className="shrink-0 text-primary" decorative />
@@ -1400,14 +1357,14 @@ function AddRowDialog({
         </DialogHeader>
 
         <form id="add-row-form" className="py-1" onSubmit={submit}>
-          <FieldGroup>
+          <FieldGroup className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             {/* return type — the one required value */}
-            <Field>
+            <Field className="sm:col-span-2">
               <FieldLabel className="text-[15px]">
                 Return type <span className="text-attention-foreground">*</span>
               </FieldLabel>
               <ReturnTypeCombobox
-                existing={existing}
+                options={options}
                 onSelect={setName}
                 align="start"
                 trigger={
@@ -1461,7 +1418,7 @@ function AddRowDialog({
                 </SelectContent>
               </Select>
             </Field>
-            <Field>
+            <Field className="sm:col-span-2">
               <FieldLabel htmlFor="a-note" className="text-[15px]">
                 Deadline detail <span className="text-muted-foreground">(optional)</span>
               </FieldLabel>
@@ -1506,7 +1463,7 @@ function AddRowDialog({
             </Field>
 
             {/* offset — the staged days before submission is due */}
-            <Field>
+            <Field className="sm:col-span-2">
               <FieldLabel className="text-[15px]">
                 Offset <span className="text-muted-foreground">(days per stage)</span>
               </FieldLabel>
@@ -1532,7 +1489,7 @@ function AddRowDialog({
             </Field>
 
             {/* attachments — real files the user picks, shown as chips */}
-            <Field>
+            <Field className="sm:col-span-2">
               <FieldLabel className="text-[15px]">
                 Attachments <span className="text-muted-foreground">(optional)</span>
               </FieldLabel>
@@ -1664,7 +1621,7 @@ function EditRowDialog({
 
   return (
     <Dialog open={!!row} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90vh] gap-6 overflow-y-auto p-8 sm:max-w-2xl">
+      <DialogContent className="max-h-[90vh] gap-6 overflow-y-auto p-8 sm:max-w-4xl">
         <DialogHeader className="gap-3">
           <div className="flex items-center gap-3">
             <Fin state="listening" size={36} className="shrink-0 text-primary" decorative />
@@ -1676,7 +1633,7 @@ function EditRowDialog({
         </DialogHeader>
 
         <form id="edit-row-form" className="py-1" onSubmit={submit}>
-          <FieldGroup>
+          <FieldGroup className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             {/* filing frequency */}
             <Field>
               <FieldLabel htmlFor="er-freq" className="text-[15px]">
@@ -1714,7 +1671,7 @@ function EditRowDialog({
                 </SelectContent>
               </Select>
             </Field>
-            <Field>
+            <Field className="sm:col-span-2">
               <FieldLabel htmlFor="er-note" className="text-[15px]">
                 Deadline detail <span className="text-muted-foreground">(optional)</span>
               </FieldLabel>
@@ -1759,7 +1716,7 @@ function EditRowDialog({
             </Field>
 
             {/* offset — set by hand, so flagged Manual */}
-            <Field>
+            <Field className="sm:col-span-2">
               <FieldLabel className="flex items-center gap-2 text-[15px]">
                 Offset
                 <span className="rounded border border-border px-1 text-[10px] font-normal text-muted-foreground">

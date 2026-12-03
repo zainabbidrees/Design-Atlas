@@ -14,9 +14,17 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
   SidebarRail,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -27,15 +35,21 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   Globe,
+  Database,
   ClipboardCheck,
   ScrollText,
   Settings,
+  Users,
+  ShieldCheck,
+  SlidersHorizontal,
+  ChevronRight,
   ChevronsUpDown,
   LogOut,
   Check,
   Repeat,
 } from "lucide-react";
 import { Wordmark } from "@/components/brand/wordmark";
+import { NotificationsMenu } from "@/components/notifications-menu";
 import {
   type Role,
   ROLE_PERSON,
@@ -48,16 +62,28 @@ import {
 /* The app's single left spine — one source of truth so every screen shares the
    same chrome (light panel, purple active pill, working account menu). */
 
-export type NavKey = "countries" | "approvals" | "audit" | "settings";
+export type NavKey =
+  | "countries"
+  | "query-builder"
+  | "approvals"
+  | "audit"
+  | "settings"
+  | "configuration";
 
 // Where the consultant last was, so an approver round-trip returns them there.
 const CONSULTANT_PATH_KEY = "atlas:consultant:lastPath";
 
 const NAV: { key: NavKey; icon: typeof Globe; label: string; href: string }[] = [
   { key: "countries", icon: Globe, label: "Countries", href: "/countries" },
+  { key: "query-builder", icon: Database, label: "Query Builder", href: "/query-builder" },
   { key: "approvals", icon: ClipboardCheck, label: "Approvals", href: "/approvals" },
   { key: "audit", icon: ScrollText, label: "Audit log", href: "/audit" },
-  { key: "settings", icon: Settings, label: "Settings", href: "/settings/system-activity" },
+];
+
+// Configuration's nested sections (admin only) — the spine group's sub-items.
+const CONFIG_ITEMS: { icon: typeof Globe; label: string; href: string }[] = [
+  { icon: Users, label: "Users", href: "/configuration/users" },
+  { icon: ShieldCheck, label: "Permissions", href: "/configuration/acl" },
 ];
 
 export function AppSidebar({ active }: { active: NavKey }) {
@@ -87,6 +113,10 @@ export function AppSidebar({ active }: { active: NavKey }) {
   function switchSeat(seat: Role) {
     if (seat === role) return;
     setRole(seat);
+    if (seat === "admin") {
+      router.push("/configuration/users");
+      return;
+    }
     if (seat !== "consultant") {
       router.push("/approvals");
       return;
@@ -103,8 +133,14 @@ export function AppSidebar({ active }: { active: NavKey }) {
   }
   // The badge is an approver's own queue — the screens their group must review.
   // A consultant doesn't review, so it stays clear for them.
-  const pending = role === "consultant" ? 0 : pendingCountForGroup(requests, role);
-  const SEATS: Role[] = ["consultant", "tax_expert", "developer"];
+  const pending =
+    role === "consultant" || role === "admin" ? 0 : pendingCountForGroup(requests, role);
+  const SEATS: Role[] = ["consultant", "tax_expert", "developer", "admin"];
+  // Audit log view is a Tax Expert / Administrator privilege (R1). Hide the
+  // sidebar item for seats without it — a Tax Consultant or Developer shouldn't
+  // see a screen they can't open. (The page itself also guards on this.)
+  const canSeeAudit = role === "tax_expert" || role === "admin";
+  const navItems = canSeeAudit ? NAV : NAV.filter((item) => item.key !== "audit");
   return (
     <Sidebar collapsible="icon" className="border-r border-sidebar-border">
       <SidebarHeader>
@@ -118,7 +154,7 @@ export function AppSidebar({ active }: { active: NavKey }) {
           <SidebarGroupLabel>General</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {NAV.map((item) => (
+              {navItems.map((item) => (
                 <SidebarMenuItem key={item.key}>
                   <SidebarMenuButton
                     asChild
@@ -138,6 +174,49 @@ export function AppSidebar({ active }: { active: NavKey }) {
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               ))}
+
+              {/* Notifications — shown to every seat, feed scoped to the role.
+                  A pop-over trigger that sits among the nav destinations. */}
+              <NotificationsMenu role={role} />
+
+              {/* Configuration — admin only. A spine group that opens to its two
+                  nested sections (Users, ACL); the active one carries the purple
+                  wash, the parent only marks you're inside Configuration. */}
+              {role === "admin" ? (
+                <Collapsible asChild defaultOpen={active === "configuration"} className="group/config">
+                  <SidebarMenuItem>
+                    <CollapsibleTrigger asChild>
+                      <SidebarMenuButton
+                        tooltip="Configuration"
+                        isActive={active === "configuration"}
+                        className="h-10 gap-3 px-3 text-[0.925rem] [&>svg]:size-5 group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0! data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground"
+                      >
+                        <SlidersHorizontal />
+                        <span className="group-data-[collapsible=icon]:hidden">Configuration</span>
+                        <ChevronRight className="ml-auto size-4 text-muted-foreground transition-transform group-data-[state=open]/config:rotate-90 group-data-[collapsible=icon]:hidden" />
+                      </SidebarMenuButton>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent className="group-data-[collapsible=icon]:hidden">
+                      <SidebarMenuSub className="mr-0 pr-0">
+                        {CONFIG_ITEMS.map((sub) => (
+                          <SidebarMenuSubItem key={sub.href}>
+                            <SidebarMenuSubButton
+                              asChild
+                              isActive={pathname === sub.href}
+                              className="h-9 gap-2.5 [&>svg]:size-4 data-[active=true]:bg-brand-quiet data-[active=true]:font-medium data-[active=true]:text-primary"
+                            >
+                              <Link href={sub.href}>
+                                <sub.icon />
+                                <span>{sub.label}</span>
+                              </Link>
+                            </SidebarMenuSubButton>
+                          </SidebarMenuSubItem>
+                        ))}
+                      </SidebarMenuSub>
+                    </CollapsibleContent>
+                  </SidebarMenuItem>
+                </Collapsible>
+              ) : null}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

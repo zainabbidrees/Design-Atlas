@@ -1,13 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
-import {
-  SidebarInset,
-  SidebarProvider,
-  SidebarTrigger,
-} from "@/components/ui/sidebar";
-import { AppSidebar } from "@/components/app-sidebar";
+import { SettingsShell } from "@/components/settings-shell";
+import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -30,7 +25,6 @@ import {
   Check,
   ShieldOff,
   ShieldCheck,
-  ChevronRight as Crumb,
 } from "lucide-react";
 
 /* ───────────────────────────────────────────────────────────────────────────
@@ -42,29 +36,6 @@ import {
    avatars (no stock photos), tabular figures on every IP / timestamp.
    All data is fixtures.
    ─────────────────────────────────────────────────────────────────────────── */
-
-/* ── Settings sub-navigation ────────────────────────────────────────────────── */
-const SETTINGS_NAV: { group: string; items: { label: string; active?: boolean }[] }[] = [
-  {
-    group: "Personal",
-    items: [{ label: "Profile" }, { label: "Notifications" }, { label: "Mailboxes" }],
-  },
-  {
-    group: "Workspace",
-    items: [
-      { label: "Users & teams" },
-      { label: "Roles & approvals" },
-      { label: "Billing & plan" },
-      { label: "System activity", active: true },
-      { label: "Security" },
-      { label: "Data management" },
-    ],
-  },
-  {
-    group: "Developer",
-    items: [{ label: "API keys" }, { label: "Webhooks" }],
-  },
-];
 
 /* ── Data ───────────────────────────────────────────────────────────────────── */
 type Device = "desktop" | "mobile";
@@ -186,62 +157,18 @@ export default function SystemActivityPage() {
   const revoke = (id: string) => setSessions((s) => s.filter((x) => x.id !== id));
 
   return (
-    <SidebarProvider>
-      <AppSidebar active="settings" />
-      <SidebarInset>
-        <div className="flex min-h-[100dvh] flex-col lg:flex-row">
-          {/* Settings sub-navigation ------------------------------------- */}
-          <aside className="hidden w-60 shrink-0 border-r border-border bg-card lg:block">
-            <div className="sticky top-0 flex flex-col gap-5 px-3 py-6">
-              <span className="px-2 text-sm font-semibold text-foreground">Settings</span>
-              {SETTINGS_NAV.map((g) => (
-                <div key={g.group} className="flex flex-col gap-0.5">
-                  <span className="px-2 pb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                    {g.group}
-                  </span>
-                  {g.items.map((item) => (
-                    <a
-                      key={item.label}
-                      href="#"
-                      aria-current={item.active ? "page" : undefined}
-                      className={`rounded-md px-2 py-1.5 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 ${
-                        item.active
-                          ? "bg-brand-quiet font-medium text-primary"
-                          : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                      }`}
-                    >
-                      {item.label}
-                    </a>
-                  ))}
-                </div>
-              ))}
-            </div>
-          </aside>
-
-          {/* Content ----------------------------------------------------- */}
-          <div className="min-w-0 flex-1 px-5 py-6 sm:px-8 lg:px-10">
-            <div className="mx-auto flex w-full max-w-[1100px] flex-col gap-8">
-              {/* Header */}
-              <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                <div className="flex items-start gap-2">
-                  <div className="flex flex-col gap-1">
-                    <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-xs text-muted-foreground">
-                      <Link href="/settings/system-activity" className="hover:text-foreground">
-                        Settings
-                      </Link>
-                      <Crumb className="size-3" />
-                      <span className="text-foreground">System activity</span>
-                    </nav>
-                    <h1 className="text-2xl">System activity</h1>
-                    <p className="text-sm text-muted-foreground">
-                      Sessions, sign-ins, and the audit timeline for this workspace.
-                    </p>
-                  </div>
-                </div>
-                <Button variant="outline" size="sm">
-                  <Download /> Export log
-                </Button>
-              </header>
+    <SettingsShell>
+      <div className="flex w-full flex-col gap-8">
+              {/* Header — shared PageHeader, Export as its action. */}
+              <PageHeader
+                title="System activity"
+                subtitle="Sessions, sign-ins, and the audit timeline for this workspace."
+                action={
+                  <Button variant="outline" size="sm">
+                    <Download /> Export log
+                  </Button>
+                }
+              />
 
               {loading ? (
                 <ContentSkeleton />
@@ -448,10 +375,7 @@ export default function SystemActivityPage() {
                   </section>
                 </>
               )}
-            </div>
-          </div>
-        </div>
-      </SidebarInset>
-    </SidebarProvider>
+      </div>
+    </SettingsShell>
   );
 }

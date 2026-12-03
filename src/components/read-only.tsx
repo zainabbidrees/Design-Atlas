@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Eye, ArrowRight } from "lucide-react";
+import { Eye, ArrowRight, ArrowLeft } from "lucide-react";
 import { cn } from "cn";
 
 /* Read-only review mode. When a step is reached from the Query Builder (step 6)
@@ -58,6 +58,25 @@ export function ReadOnlyFieldset({
     >
       {children}
     </fieldset>
+  );
+}
+
+/** True when the step was opened from the approvals screen (`?from=approvals`),
+ *  so it can offer a way straight back there. */
+export function useFromApprovals(): boolean {
+  return useSearchParams().get("from") === "approvals";
+}
+
+/** A quiet "back to approvals" link, shown on a step opened from the approvals
+ *  screen so the consultant can return to where they came from. */
+export function BackToApprovalsLink() {
+  return (
+    <Link
+      href="/approvals"
+      className="inline-flex w-fit items-center gap-1.5 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+    >
+      <ArrowLeft className="size-4" aria-hidden /> Back to approvals
+    </Link>
   );
 }
 

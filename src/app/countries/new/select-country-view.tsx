@@ -10,6 +10,7 @@ import {
 import { AppSidebar } from "@/components/app-sidebar";
 import { useApprovals, onboardedCountries } from "@/lib/approvals";
 import { WizardStepper, type WizardStep } from "@/components/wizard-stepper";
+import { PAGE_FRAME } from "@/lib/page-frame";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -256,7 +257,6 @@ function stepsFor(code: string | null): WizardStep[] {
     { label: "Tax Form Retrieval", state: "locked" },
     { label: "Form Annotations & Box Mapping", state: "locked" },
     { label: "Tax Rules Generation", state: "locked" },
-    { label: "Query Builder", state: "locked" },
   ];
 }
 
@@ -362,7 +362,7 @@ export function SelectCountryView() {
 
         {/* Header */}
         <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
-          <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 px-4 py-4 sm:px-8">
+          <div className={`${PAGE_FRAME} flex flex-col gap-4 py-4`}>
             <div className="flex min-w-0 items-center gap-2">
               <nav aria-label="Breadcrumb" className="min-w-0">
                 <ol className="flex items-center gap-1.5 text-sm text-muted-foreground">
@@ -394,7 +394,7 @@ export function SelectCountryView() {
                 )}
               </h1>
               <span className="text-sm text-muted-foreground" data-numeric>
-                Step 1 of 6
+                Step 1 of 5
               </span>
             </div>
 
@@ -403,7 +403,7 @@ export function SelectCountryView() {
         </header>
 
         {/* Body */}
-        <main className="mx-auto flex w-full max-w-[1500px] flex-1 flex-col gap-6 px-4 py-8 sm:px-8">
+        <main className={`${PAGE_FRAME} flex flex-1 flex-col gap-6 py-6`}>
           {/* Top toolbar — country search + Search */}
           <section
             aria-labelledby="country-label"
@@ -586,7 +586,7 @@ export function SelectCountryView() {
 
         {/* Footer — selected count + Continue */}
         <footer className="sticky bottom-0 z-10 mt-auto border-t border-border bg-card/90 backdrop-blur">
-          <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+          <div className={`${PAGE_FRAME} flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between`}>
             <p className="text-sm text-muted-foreground" aria-live="polite">
               {phase !== "ready" || !jd
                 ? "Select a country and run the agent to begin."

@@ -82,6 +82,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Toaster } from "@/components/ui/sonner";
+import { PAGE_FRAME } from "@/lib/page-frame";
 import { toast } from "sonner";
 import {
   Sidebar,
@@ -277,8 +278,8 @@ export default function StatesCatalog() {
 
       <SidebarInset>
         <Toaster />
-        <div className="px-6 py-8 sm:px-10">
-          <div className="mx-auto w-full max-w-[1500px] flex flex-col gap-10">
+        <div className="py-6">
+          <div className={`${PAGE_FRAME} flex flex-col gap-10`}>
             {/* Header */}
             <header className="flex flex-col gap-4">
               <div className="flex items-center gap-3">

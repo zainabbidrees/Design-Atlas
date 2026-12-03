@@ -5,6 +5,9 @@
 export const COUNTRY_NAMES: Record<string, string> = {
   de: "Germany",
   be: "Belgium",
+  fr: "France",
+  nl: "Netherlands",
+  it: "Italy",
   fi: "Finland",
   no: "Norway",
   ch: "Switzerland",

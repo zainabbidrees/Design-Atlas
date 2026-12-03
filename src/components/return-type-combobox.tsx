@@ -23,18 +23,23 @@ import { RETURN_TYPES } from "@/lib/fixed-fields";
 
 export function ReturnTypeCombobox({
   existing = [],
+  options,
   onSelect,
   trigger,
   align = "start",
 }: {
   /** Names already in the list — hidden from the options to avoid duplicates. */
   existing?: string[];
+  /** The set of return types to offer. Defaults to the full master catalogue;
+      pass the carried-forward set so a step only offers what it actually works
+      on (the return types selected on Step 1), not every name that exists. */
+  options?: readonly string[];
   onSelect: (name: string) => void;
   trigger: React.ReactNode;
   align?: "start" | "center" | "end";
 }) {
   const [open, setOpen] = useState(false);
-  const available = RETURN_TYPES.filter((n) => !existing.includes(n));
+  const available = (options ?? RETURN_TYPES).filter((n) => !existing.includes(n));
 
   return (
     <Popover open={open} onOpenChange={setOpen}>

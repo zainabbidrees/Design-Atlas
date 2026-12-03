@@ -1,0 +1,608 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { AppSidebar } from "@/components/app-sidebar";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "@/components/ui/select";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from "@/components/ui/table";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+} from "@/components/ui/sheet";
+import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import { Calendar } from "@/components/ui/calendar";
+import { Pager } from "@/components/pager";
+import {
+  ScrollText,
+  ArrowRight,
+  CalendarDays,
+  X,
+  Inbox,
+  ShieldAlert,
+  TriangleAlert,
+  RotateCw,
+  Lock,
+} from "lucide-react";
+import { countryName } from "@/lib/countries";
+import { PAGE_FRAME } from "@/lib/page-frame";
+import { FlagChip } from "@/components/flag-chip";
+import { PageHeader } from "@/components/page-header";
+import { Fin } from "@/components/brand/fin";
+import { useRole, ROLE_LABEL, type Role } from "@/lib/approvals";
+import { USERS } from "@/lib/team";
+import {
+  AUDIT_ENTRIES,
+  type AuditEntry,
+  STAGE_LABEL,
+  actionTone,
+  initialsOf,
+  auditCountryCodes,
+  auditUserNames,
+  byNewest,
+  formatWhen,
+  dayKey,
+} from "./audit-data";
+
+/* ───────────────────────────────────────────────────────────────────────────
+   Audit log — the read-only record of every MANUAL action across country
+   onboarding and approval. Who did what, where, and when.
+
+   Seven columns, fixed order (R3): Country · User · Stage · Action · Date & time
+   · Before · After. Newest first, 25 to a page. Before/After carry a status
+   (Pending → Approved) or a value (Box 12 → Box 14); a missing side shows an em
+   dash, long values are cut off here and shown in full when you open the row.
+
+   Three filters (R4), freely combined: Country, User (inactive people included,
+   so their history stays findable), and Date. Changing any one returns to page 1.
+
+   Access (R1): Tax Experts and Administrators have it by default; anyone else is
+   turned away. The log is read-only — there is no edit or delete control on the
+   screen, by design.
+   ─────────────────────────────────────────────────────────────────────────── */
+
+const PAGE_SIZE = 25;
+const ALL = "all";
+
+/* Which seats carry Audit log View by default (R1). Tax Consultants and
+   Developers can be granted it in Configuration; that wiring lives with the
+   per-user permission model, so here the two default-granted seats stand in. */
+function canViewAudit(role: Role): boolean {
+  return role === "tax_expert" || role === "admin";
+}
+
+/* The names of people whose seat is now inactive — the User filter still lists
+   them (R4), and their rows still show their name (R3). */
+const INACTIVE_NAMES = new Set(USERS.filter((u) => !u.active).map((u) => u.name));
+
+/* Local calendar-day key for a picked Date, to match an entry's dayKey. */
+function dayKeyOfDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/* ── Cell primitives ────────────────────────────────────────────────────────── */
+
+/* Actor avatar — initials, never a stock photo. */
+function Avatar({ name }: { name: string }) {
+  return (
+    <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-medium text-foreground">
+      {initialsOf(name)}
+    </span>
+  );
+}
+
+/* A Before/After value in the table: muted em dash when absent, otherwise the
+   value, truncated with the full text on hover (shown in full in the details). */
+function ValueCell({ value, tone }: { value?: string; tone: "before" | "after" }) {
+  if (!value) {
+    return (
+      <span className="text-muted-foreground/60" aria-label="none">
+        —
+      </span>
+    );
+  }
+  return (
+    <span
+      title={value}
+      className={`block truncate ${
+        tone === "after" ? "text-foreground" : "text-muted-foreground"
+      }`}
+      data-numeric
+    >
+      {value}
+    </span>
+  );
+}
+
+/* A compact select filter — label above the control (ATLAS form pattern). */
+function SelectFilter({
+  label,
+  value,
+  placeholder,
+  onChange,
+  children,
+}: {
+  label: string;
+  value: string;
+  placeholder: string;
+  onChange: (v: string) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label className="px-0.5 text-xs font-medium text-muted-foreground">{label}</label>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger className="h-9 w-[190px] bg-card">
+          <SelectValue placeholder={placeholder} />
+        </SelectTrigger>
+        <SelectContent>{children}</SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+/* ── Row details (R5) ───────────────────────────────────────────────────────── */
+
+function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="grid grid-cols-[7.5rem_1fr] items-start gap-3 py-3">
+      <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-sm text-foreground">{children}</dd>
+    </div>
+  );
+}
+
+function EntryDetails({ entry }: { entry: AuditEntry }) {
+  const when = formatWhen(entry.at);
+  const inactive = INACTIVE_NAMES.has(entry.user);
+  return (
+    <dl className="divide-y divide-border">
+      <DetailRow label="Country">
+        <span className="inline-flex items-center gap-2">
+          <FlagChip code={entry.countryCode} size={22} />
+          {countryName(entry.countryCode)}
+        </span>
+      </DetailRow>
+      <DetailRow label="User">
+        <span className="inline-flex items-center gap-2">
+          <Avatar name={entry.user} />
+          {entry.user}
+          {inactive ? <Badge variant="neutral">Inactive</Badge> : null}
+        </span>
+      </DetailRow>
+      <DetailRow label="Stage">{STAGE_LABEL[entry.stage]}</DetailRow>
+      <DetailRow label="Action">
+        <Badge variant={actionTone(entry.action)}>{entry.action}</Badge>
+      </DetailRow>
+      <DetailRow label="Date & time">
+        <span data-numeric>
+          {when.date} <span className="mx-0.5 text-border">·</span> {when.time}
+        </span>
+      </DetailRow>
+      {entry.field ? <DetailRow label="Field">{entry.field}</DetailRow> : null}
+      <DetailRow label="Before → After">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={
+              entry.before
+                ? "rounded-md border border-border bg-muted px-2 py-1 text-xs text-muted-foreground"
+                : "text-muted-foreground/60"
+            }
+          >
+            {entry.before ?? "—"}
+          </span>
+          <ArrowRight className="size-3.5 shrink-0 text-muted-foreground/60" aria-hidden />
+          <span
+            className={
+              entry.after
+                ? "rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground"
+                : "text-muted-foreground/60"
+            }
+          >
+            {entry.after ?? "—"}
+          </span>
+        </div>
+      </DetailRow>
+      {entry.comment ? (
+        <DetailRow label="Comment">
+          <p className="rounded-md border border-border bg-muted/40 p-3 text-sm leading-relaxed text-foreground">
+            {entry.comment}
+          </p>
+        </DetailRow>
+      ) : null}
+    </dl>
+  );
+}
+
+/* ── Loading skeleton — the table's own rhythm ──────────────────────────────── */
+function TableSkeleton() {
+  return (
+    <div className="overflow-hidden rounded-xl border border-border bg-card">
+      <div className="flex items-center gap-4 border-b border-border bg-muted/40 px-4 py-2.5">
+        {["w-20", "w-24", "w-28", "w-20", "w-24", "w-16", "w-16"].map((w, i) => (
+          <Skeleton key={i} className={`h-3 ${w}`} />
+        ))}
+      </div>
+      {Array.from({ length: 8 }).map((_, i) => (
+        <div key={i} className="flex items-center gap-4 border-b border-border px-4 py-3.5 last:border-0">
+          <Skeleton className="h-4 w-24" />
+          <Skeleton className="h-4 w-28" />
+          <Skeleton className="h-4 w-32" />
+          <Skeleton className="h-5 w-20 rounded-full" />
+          <Skeleton className="h-4 w-24" />
+          <Skeleton className="h-4 w-16" />
+          <Skeleton className="h-4 w-16" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ── Chrome ──────────────────────────────────────────────────────────────────
+   Shared frame so every state (table, empty, no-access, error) sits in the same
+   sidebar + header. */
+function Chrome({ children }: { children: React.ReactNode }) {
+  return (
+    <SidebarProvider>
+      <AppSidebar active="audit" />
+      <SidebarInset className="bg-card">{children}</SidebarInset>
+    </SidebarProvider>
+  );
+}
+
+/* ── Page ───────────────────────────────────────────────────────────────────── */
+export default function AuditLogPage() {
+  const [role] = useRole();
+  const [loading, setLoading] = React.useState(true);
+  const [error] = React.useState(false); // reserved for the real event stream
+
+  const [country, setCountry] = React.useState<string>(ALL);
+  const [user, setUser] = React.useState<string>(ALL);
+  const [date, setDate] = React.useState<Date | undefined>(undefined);
+  const [page, setPage] = React.useState(1);
+  const [selected, setSelected] = React.useState<AuditEntry | null>(null);
+
+  React.useEffect(() => {
+    const t = setTimeout(() => setLoading(false), 420);
+    return () => clearTimeout(t);
+  }, []);
+
+  const allow = canViewAudit(role);
+
+  // Filter options come from the log itself, so the selects only offer what's present.
+  const countryCodes = React.useMemo(() => auditCountryCodes().sort((a, b) =>
+    countryName(a).localeCompare(countryName(b)),
+  ), []);
+  const userNames = React.useMemo(() => auditUserNames(), []);
+
+  const dateKey = date ? dayKeyOfDate(date) : undefined;
+
+  const filtered = React.useMemo(() => {
+    return AUDIT_ENTRIES.filter(
+      (e) =>
+        (country === ALL || e.countryCode === country) &&
+        (user === ALL || e.user === user) &&
+        (!dateKey || dayKey(e.at) === dateKey),
+    ).sort(byNewest);
+  }, [country, user, dateKey]);
+
+  // Any filter change returns to page 1 so matches aren't hidden off-page (R4).
+  React.useEffect(() => {
+    setPage(1);
+  }, [country, user, dateKey]);
+
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const current = Math.min(page, pageCount);
+  const start = (current - 1) * PAGE_SIZE;
+  const visible = filtered.slice(start, start + PAGE_SIZE);
+  const filtersActive = country !== ALL || user !== ALL || !!date;
+
+  function clearFilters() {
+    setCountry(ALL);
+    setUser(ALL);
+    setDate(undefined);
+  }
+
+  const rangeLabel =
+    filtered.length === 0
+      ? "No entries"
+      : `${start + 1}–${Math.min(start + PAGE_SIZE, filtered.length)} of ${filtered.length}`;
+
+  // ── Access guard (R1) — Tax Experts and Administrators only ──────────────────
+  if (!loading && !allow) {
+    return (
+      <Chrome>
+        <main className={`${PAGE_FRAME} flex flex-1 items-center justify-center py-20`}>
+          <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+            <span className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
+              <ShieldAlert className="size-6" />
+            </span>
+            <h1 className="text-xl">You don&apos;t have access to the Audit log</h1>
+            <p className="text-sm text-muted-foreground">
+              Audit log access is granted to Tax Experts and Administrators. You&apos;re signed in as
+              a {ROLE_LABEL[role]} — ask an administrator to grant you access in Configuration.
+            </p>
+            <Button asChild className="mt-1">
+              <Link href="/countries">Go to home</Link>
+            </Button>
+          </div>
+        </main>
+      </Chrome>
+    );
+  }
+
+  return (
+    <Chrome>
+      <main className={`${PAGE_FRAME} flex h-[100dvh] flex-col gap-6 overflow-hidden py-6`}>
+        {/* Header — the shared PageHeader, with the read-only pill as its action. */}
+        <PageHeader
+          title="Audit log"
+          subtitle="Every manual change and approval decision across country onboarding — who did it, on which stage, and when. System and AI actions aren't recorded here."
+          action={
+            <span className="mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground">
+              <Lock className="size-3.5" /> Read-only
+            </span>
+          }
+        />
+
+        {/* Filters (R4) */}
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="flex flex-wrap items-end gap-3">
+            <SelectFilter label="Country" value={country} placeholder="All countries" onChange={setCountry}>
+              <SelectItem value={ALL}>All countries</SelectItem>
+              {countryCodes.map((code) => (
+                <SelectItem key={code} value={code}>
+                  {countryName(code)}
+                </SelectItem>
+              ))}
+            </SelectFilter>
+
+            <SelectFilter label="User" value={user} placeholder="All users" onChange={setUser}>
+              <SelectItem value={ALL}>All users</SelectItem>
+              {userNames.map((name) => (
+                <SelectItem key={name} value={name}>
+                  <span className="flex items-center gap-2">
+                    {name}
+                    {INACTIVE_NAMES.has(name) ? (
+                      <span className="text-xs text-muted-foreground">· Inactive</span>
+                    ) : null}
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectFilter>
+
+            {/* Date — a single day; combines with the other two */}
+            <div className="flex flex-col gap-1.5">
+              <label className="px-0.5 text-xs font-medium text-muted-foreground">Date</label>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="outline"
+                    className={`h-9 w-[190px] justify-start bg-card font-normal ${
+                      date ? "text-foreground" : "text-muted-foreground"
+                    }`}
+                  >
+                    <CalendarDays className="text-muted-foreground" />
+                    {date
+                      ? date.toLocaleDateString(undefined, {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })
+                      : "Any date"}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="w-auto p-0">
+                  <Calendar
+                    mode="single"
+                    selected={date}
+                    onSelect={setDate}
+                    autoFocus
+                  />
+                </PopoverContent>
+              </Popover>
+            </div>
+
+            {filtersActive ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={clearFilters}
+                className="h-9 text-muted-foreground"
+              >
+                <X /> Clear filters
+              </Button>
+            ) : null}
+          </div>
+
+          {!loading && !error ? (
+            <span className="pb-2 text-xs text-muted-foreground" data-numeric>
+              {rangeLabel}
+            </span>
+          ) : null}
+        </div>
+
+        {/* Body: loading · error · empty · no-results · table.
+            Wrapped in a flex-1 region so the table fills the remaining height and
+            scrolls on its own — the page itself stays fixed and the pager is always
+            in view (we page rather than scroll the whole screen). */}
+        <div className="flex min-h-0 flex-1 flex-col">
+        {loading ? (
+          <TableSkeleton />
+        ) : error ? (
+          <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-20 text-center">
+            <TriangleAlert className="size-8 text-risk-foreground" />
+            <p className="text-sm font-medium text-foreground">Couldn&apos;t load the audit log</p>
+            <p className="max-w-[42ch] text-sm text-muted-foreground">
+              Something went wrong fetching the change history. Try again in a moment.
+            </p>
+            <Button variant="outline" size="sm" className="mt-1">
+              <RotateCw /> Retry
+            </Button>
+          </div>
+        ) : AUDIT_ENTRIES.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-20 text-center">
+            <ScrollText className="size-8 text-muted-foreground" />
+            <p className="text-sm font-medium text-foreground">Nothing logged yet</p>
+            <p className="max-w-[42ch] text-sm text-muted-foreground">
+              Manual changes and approval decisions will appear here as the team onboards countries.
+            </p>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-20 text-center">
+            <Inbox className="size-8 text-muted-foreground" />
+            <p className="text-sm font-medium text-foreground">No entries match these filters</p>
+            <p className="max-w-[42ch] text-sm text-muted-foreground">
+              Nothing was logged for this combination. Widen or clear the filters to see more of the
+              history.
+            </p>
+            <Button variant="outline" size="sm" onClick={clearFilters} className="mt-1">
+              <X /> Clear filters
+            </Button>
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
+            <div className="min-h-0 flex-1 overflow-y-auto [&_[data-slot=table-container]]:overflow-visible">
+              <Table className="w-full table-fixed">
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-muted [&>th]:px-3 [&>th]:py-3">
+                    <TableHead className="w-[12%]">Country</TableHead>
+                    <TableHead className="w-[16%]">User</TableHead>
+                    <TableHead className="w-[14%]">Stage</TableHead>
+                    <TableHead className="w-[14%]">Action</TableHead>
+                    <TableHead className="w-[12%]">Date &amp; time</TableHead>
+                    <TableHead className="w-[16%]">Before</TableHead>
+                    <TableHead className="w-[16%]">After</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {visible.map((entry, i) => {
+                    const when = formatWhen(entry.at);
+                    const inactive = INACTIVE_NAMES.has(entry.user);
+                    return (
+                      <TableRow
+                        key={entry.id}
+                        className="rise cursor-pointer [&>td]:px-3 [&>td]:py-4"
+                        style={{ "--index": i } as React.CSSProperties}
+                        onClick={() => setSelected(entry)}
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setSelected(entry);
+                          }
+                        }}
+                        aria-label={`${entry.action} on ${STAGE_LABEL[entry.stage]}, ${countryName(
+                          entry.countryCode,
+                        )}, by ${entry.user}`}
+                      >
+                        {/* Country */}
+                        <TableCell>
+                          <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
+                            <FlagChip code={entry.countryCode} size={22} />
+                            <span className="truncate">{countryName(entry.countryCode)}</span>
+                          </span>
+                        </TableCell>
+
+                        {/* User (name shown even when inactive) */}
+                        <TableCell>
+                          <span className="flex min-w-0 items-center gap-2">
+                            <Avatar name={entry.user} />
+                            <span className="truncate text-sm text-foreground">{entry.user}</span>
+                            {inactive ? (
+                              <Badge variant="neutral" className="shrink-0">
+                                Inactive
+                              </Badge>
+                            ) : null}
+                          </span>
+                        </TableCell>
+
+                        {/* Stage */}
+                        <TableCell
+                          className="truncate text-sm text-muted-foreground"
+                          title={STAGE_LABEL[entry.stage]}
+                        >
+                          {STAGE_LABEL[entry.stage]}
+                        </TableCell>
+
+                        {/* Action */}
+                        <TableCell>
+                          <Badge variant={actionTone(entry.action)}>{entry.action}</Badge>
+                        </TableCell>
+
+                        {/* Date & time (viewer local) — stacked to keep the column narrow */}
+                        <TableCell className="text-sm text-muted-foreground" data-numeric>
+                          <div className="whitespace-nowrap">{when.date}</div>
+                          <div className="whitespace-nowrap text-xs text-muted-foreground/80">
+                            {when.time}
+                          </div>
+                        </TableCell>
+
+                        {/* Before */}
+                        <TableCell className="text-sm">
+                          <ValueCell value={entry.before} tone="before" />
+                        </TableCell>
+
+                        {/* After */}
+                        <TableCell className="text-sm">
+                          <ValueCell value={entry.after} tone="after" />
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          </div>
+        )}
+        </div>
+
+        {/* Pagination (R3) — pinned below the scrolling table, always in view */}
+        {!loading && !error && filtered.length > 0 ? (
+          <Pager page={current} pageCount={pageCount} onPageChange={setPage} />
+        ) : null}
+      </main>
+
+      {/* Row details (R5) */}
+      <Sheet open={!!selected} onOpenChange={(o) => !o && setSelected(null)}>
+        <SheetContent className="w-full gap-0 sm:max-w-md">
+          <SheetHeader className="border-b border-border">
+            <SheetTitle className="flex items-center gap-2">
+              <ScrollText className="size-4 text-primary" /> Entry details
+            </SheetTitle>
+            <SheetDescription>
+              The full record of this action, including the complete before and after values.
+            </SheetDescription>
+          </SheetHeader>
+          {selected ? (
+            <div className="overflow-y-auto px-4 py-2">
+              <EntryDetails entry={selected} />
+            </div>
+          ) : null}
+        </SheetContent>
+      </Sheet>
+    </Chrome>
+  );
+}

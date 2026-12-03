@@ -85,9 +85,35 @@ const orderValue = (raw: string) => {
  * A box counts only when `is_calculated` is ticked and a `calculation` script is
  * present — a ticked box with no script has nothing to run, so it is left out.
  */
-export function queriesForReturn(returnType: string): BoxQuery[] {
+/* Stable 0..1 pseudo-random from a string (FNV-1a), so a country keeps its own
+   deterministic subset of the fixture — no randomness at render time. */
+function hash01(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 100000) / 100000;
+}
+
+/* How much of the fixture a country keeps (0.55–1.0), stable per country. */
+function keepRatio(code: string): number {
+  return 0.55 + hash01(`ratio:${code}`) * 0.45;
+}
+
+/* Whether a box belongs to a country's set. The box CONTENT is the shared
+   field-map fixture until real per-country data lands; this only varies WHICH
+   boxes each country lists, so the table reflects the chosen country. */
+function countryHasBox(code: string, id: string): boolean {
+  return !code || hash01(`${code}:${id}`) < keepRatio(code);
+}
+
+/**
+ * The queries for one return type, optionally narrowed to a country's own set.
+ */
+export function queriesForReturn(returnType: string, code?: string): BoxQuery[] {
   const rows = FIELD_MAP_BY_RETURN[returnType] ?? [];
-  return rows
+  const all = rows
     .map((row, i) => ({ row, i }))
     .filter(
       ({ row }) =>
@@ -124,16 +150,28 @@ export function queriesForReturn(returnType: string): BoxQuery[] {
         orderValue(a.position) - orderValue(b.position) ||
         a.boxName.localeCompare(b.boxName),
     );
+  return code ? all.filter((q) => countryHasBox(code, q.id)) : all;
 }
 
 /** A form that reaches the Query Builder — a return type with ≥1 query. */
 export type QueryForm = { returnType: string; count: number };
 
-/** Every return type that carries calculated boxes, in step-four order. */
-export const QUERY_FORMS: QueryForm[] = RETURN_TYPE_ORDER.map((returnType) => ({
-  returnType,
-  count: queriesForReturn(returnType).length,
-})).filter((f) => f.count > 0);
+/** The forms that carry calculated boxes for a country (all forms if no code),
+ *  in step-four order. */
+export function formsForCountry(code?: string): QueryForm[] {
+  return RETURN_TYPE_ORDER.map((returnType) => ({
+    returnType,
+    count: queriesForReturn(returnType, code).length,
+  })).filter((f) => f.count > 0);
+}
 
-/** Queries across every form — the step's headline total. */
+/** A country's total calculated boxes across its forms (all forms if no code). */
+export function totalForCountry(code?: string): number {
+  return formsForCountry(code).reduce((n, f) => n + f.count, 0);
+}
+
+/** Every return type that carries calculated boxes, in step-four order. */
+export const QUERY_FORMS: QueryForm[] = formsForCountry();
+
+/** Queries across every form — the whole fixture's headline total. */
 export const TOTAL_QUERIES = QUERY_FORMS.reduce((n, f) => n + f.count, 0);

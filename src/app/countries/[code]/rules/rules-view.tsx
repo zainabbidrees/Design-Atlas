@@ -19,9 +19,6 @@ import {
   X,
   ArrowUpRight,
   MoreHorizontal,
-  Clock,
-  Mail,
-  Lock,
 } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
@@ -79,7 +76,17 @@ import { Toaster } from "@/components/ui/sonner";
 import { toast } from "sonner";
 import { AppSidebar } from "@/components/app-sidebar";
 import { OnboardStepper } from "@/components/onboard-stepper";
-import { useReviewMode, useSkipIntro, ReadOnlyFieldset, ViewOnlyBanner } from "@/components/read-only";
+import { PAGE_FRAME } from "@/lib/page-frame";
+import {
+  useReviewMode,
+  useSkipIntro,
+  useFromApprovals,
+  ReadOnlyFieldset,
+  ViewOnlyBanner,
+  BackToApprovalsLink,
+} from "@/components/read-only";
+import { submitForApproval, EXPERT } from "@/lib/approvals";
+import { StepReviewPanel } from "@/components/step-review-panel";
 import { Fin } from "@/components/brand/fin";
 import { FinStatus } from "@/components/brand/fin-status";
 import { AgentWorking, type WorkPhase } from "@/components/agent-working";
@@ -93,22 +100,14 @@ import {
 } from "@/components/confidence";
 import { useWizardData, applyOverlay } from "@/lib/wizard-data";
 import {
-  EXPERT,
-  APPROVER,
-  type Person,
-  type ApprovalRequest,
-  submitForApproval,
-  useApprovalRequest,
-  fmtWhen,
-} from "@/lib/approvals";
-import {
   type AnnotatedForm,
+  type AnnForm,
   type AnnPage,
   type Row,
   type Cluster,
   type Status,
 } from "./annotated-form-data";
-import { ANNOTATED_FORMS, FORM_SOURCE } from "./build-annotated";
+import { buildAnnotatedForms, FORM_SOURCE } from "./build-annotated";
 import type { SchemaNode } from "../forms/forms-data";
 import { BOX_COLUMNS, FIELD_MAP_BY_RETURN } from "./field-map-data";
 import {
@@ -119,7 +118,6 @@ import {
   DROPDOWN_COLUMNS,
   DROPDOWN_ROWS,
 } from "./tables-data";
-import { IS_REQUIRED_COLUMNS, IS_REQUIRED_ROWS } from "./is-required-data";
 
 type Country = { code: string; name: string };
 
@@ -168,7 +166,12 @@ const RULES_PHASES: WorkPhase[] = [
 ];
 const RULES_SUBTASKS = ["Form boxes", "Field-map matches"];
 
-type TabKey = "field-map" | "list-columns" | "is-required" | "dropdown" | "mandatory";
+type TabKey = "field-map" | "list-columns" | "dropdown" | "mandatory";
+
+/* The box map carries an is_required flag as a column of the field map (not a tab
+   of its own). Until Zainab supplies the real required-field workbook it's a
+   stand-in, derived from the box name — net boxes aren't required, the rest are. */
+const placeholderRequired = (boxName: string) => (boxName.trim().endsWith("_net") ? "No" : "Yes");
 
 /* A box the expert added by hand on a form page (via "Add a box on this page"). */
 /* A box region on the form, as a rectangle in percent of the page (0–100 on each
@@ -250,12 +253,21 @@ function fieldMapConfidence(row: string[]): Scored {
 
 export function RulesView({ country }: { country: Country }) {
   const review = useReviewMode();
+  const fromApprovals = useFromApprovals();
   const [loading, setLoading] = React.useState(!useSkipIntro());
   // Cross-step overlay — return types added by hand on an earlier step join the
   // picker here (with no form / an empty field map to fill), and removed ones drop.
   const { overlay } = useWizardData(country.code);
-  const returnTypes = applyOverlay([...RETURN_TYPES], overlay);
+  const returnTypes = React.useMemo(() => applyOverlay([...RETURN_TYPES], overlay), [overlay]);
   const [returnType, setReturnType] = React.useState<string>(RETURN_TYPES[0]);
+  // Keep the open return type inside the carried-forward set: if Step 1 didn't
+  // carry the current one (the default, or one later de-selected), fall back to
+  // the first it did carry — so this step never opens on an unselected type.
+  React.useEffect(() => {
+    if (returnTypes.length && !returnTypes.includes(returnType)) {
+      setReturnType(returnTypes[0]);
+    }
+  }, [returnTypes, returnType]);
   const [showBoxes, setShowBoxes] = React.useState(true);
   const [viewer, setViewer] = React.useState<number | null>(null); // open page index
   const [tab, setTab] = React.useState<TabKey>("field-map");
@@ -269,65 +281,23 @@ export function RulesView({ country }: { country: Country }) {
   // The open "Add a box" dialog: the pre-selected page index, or null for none.
   const [addBox, setAddBox] = React.useState<{ page: number | null } | null>(null);
 
-  const form = ANNOTATED_FORMS[returnType] ?? null;
-
-  // ── Step-4 approval gate ────────────────────────────────────────────────────
-  // This step doesn't advance on its own: Continue submits it for approval, and
-  // Tax Rules Generation stays locked until the approver signs off. Status reads
-  // from the shared approval store, so the Approvals screen and this screen move
-  // together. (`undefined` = never submitted.)
-  const requestId = `${country.code}:step4`;
-  const request = useApprovalRequest(requestId);
-  const status = request?.status;
-  // The consultant can't edit while the screen is out for approval or already
-  // approved; rejected and never-submitted stay editable.
-  const locked = status === "pending" || status === "approved";
-  const readOnly = review || locked;
-  const [gateOpen, setGateOpen] = React.useState(false); // "waiting on approval" modal
-  const [goReady, setGoReady] = React.useState(false); // "Go to approvals" revealed
-  const [decisionOpen, setDecisionOpen] = React.useState(false); // approved / changes modal
-
-  // On arrival, surface the right modal for where the approval stands — but never
-  // in read-only review mode, where the approver is only inspecting the step.
+  // Build the annotated forms at runtime so they reflect the expert's Step-3 forms
+  // (kept editions, manually-added forms, page selections). Hydrated after mount so
+  // the session draft is read client-side; server + first paint use the Germany
+  // fallback, and the form area is gated behind the loading intro either way.
+  const [annotatedForms, setAnnotatedForms] = React.useState<
+    Record<string, AnnotatedForm | null>
+  >({});
   React.useEffect(() => {
-    if (review) return;
-    if (status === "pending") setGateOpen(true);
-    // An approved step already shows the locked "approved" banner, so arriving
-    // here (e.g. stepping forward from Step 3) shouldn't be interrupted by the
-    // decision modal. Only a sent-back step auto-surfaces — the expert must act.
-    else if (status === "rejected") setDecisionOpen(true);
-  }, [status, review]);
+    setAnnotatedForms(buildAnnotatedForms(country.code));
+  }, [country.code]);
 
-  // The "Go to approvals" button surfaces a beat after the gate opens — the
-  // request is reaching the approver first.
-  React.useEffect(() => {
-    if (!gateOpen) {
-      setGoReady(false);
-      return;
-    }
-    const t = setTimeout(() => setGoReady(true), 3200);
-    return () => clearTimeout(t);
-  }, [gateOpen]);
+  const form = annotatedForms[returnType] ?? null;
 
-  function submitForReview() {
-    submitForApproval({
-      id: requestId,
-      code: country.code,
-      country: country.name,
-      step: 4,
-      stepLabel: "Form Annotations & Box Mapping",
-      submittedBy: EXPERT,
-      returnTypesCount: returnTypes.length,
-      summary: `Box mapping for ${returnTypes.length} return type${returnTypes.length === 1 ? "" : "s"} in ${country.name}`,
-      viewHref: `/countries/${country.code}/rules?view`,
-      returnHref: `/countries/${country.code}/rules`,
-    });
-    toast.success("Sent for approval", {
-      description: `Box mapping · ${returnTypes.length} return type${returnTypes.length === 1 ? "" : "s"} · ${country.name}`,
-      icon: finDone,
-    });
-    setGateOpen(true);
-  }
+  // Step 4 is an approvable screen: Continue asks Fin to confirm, then sends the
+  // box mapping to the Tax Expert for review before advancing to Tax Rules
+  // Generation. The step is read-only only when opened in review mode.
+  const readOnly = review;
 
   function commitAddBox({
     name,
@@ -341,28 +311,38 @@ export function RulesView({ country }: { country: Country }) {
     pos: BoxRect | null;
   }) {
     const key = `field-map:${returnType}`;
-    // Build over the same visible (non-confidential) columns the field-map table
-    // shows, so added rows stay aligned with the filtered column list.
+    // Build over the same visible columns the field-map table shows — non-confidential
+    // columns with iso_code swapped to the onboarded country, plus the trailing
+    // is_required column — so added rows stay aligned with the displayed rows.
+    const iso = country.code.toUpperCase();
     const keepIdx = keptColumnIdx(BOX_COLUMNS.map((c) => c.key));
+    const nameI = BOX_COLUMNS.findIndex((c) => c.key === "box_name");
     const baseRows =
-      tableOverrides[key] ?? (FIELD_MAP_BY_RETURN[returnType] ?? []).map((r) => keepIdx.map((i) => r[i]));
-    const row = keepIdx
-      .map((i) => BOX_COLUMNS[i])
-      .map((c) =>
-        c.key === "iso_code"
-          ? country.code.toUpperCase()
-          : c.key === "box_name"
-            ? name
-            : c.key === "page_reference"
-              ? page !== null && form ? form.pages[page].code : ""
-              : c.key === "is_active"
-                ? "1"
-                : c.key === "return_type"
-                  ? returnType
-                  : c.key === "return_box_description"
-                    ? description
-                    : "",
-      );
+      tableOverrides[key] ??
+      (FIELD_MAP_BY_RETURN[returnType] ?? []).map((r) => [
+        ...keepIdx.map((i) => (BOX_COLUMNS[i].key === "iso_code" ? iso : r[i])),
+        placeholderRequired(r[nameI] ?? ""),
+      ]);
+    const row = [
+      ...keepIdx
+        .map((i) => BOX_COLUMNS[i])
+        .map((c) =>
+          c.key === "iso_code"
+            ? iso
+            : c.key === "box_name"
+              ? name
+              : c.key === "page_reference"
+                ? page !== null && form ? form.pages[page].code : ""
+                : c.key === "is_active"
+                  ? "1"
+                  : c.key === "return_type"
+                    ? returnType
+                    : c.key === "return_box_description"
+                      ? description
+                      : "",
+        ),
+      placeholderRequired(name),
+    ];
     setTableOverrides((o) => ({ ...o, [key]: [...baseRows, row] }));
     if (page !== null) {
       setAddedByPage((a) => {
@@ -387,7 +367,7 @@ export function RulesView({ country }: { country: Country }) {
 
         {/* Header */}
         <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
-          <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 px-4 py-4 sm:px-8">
+          <div className={`${PAGE_FRAME} flex flex-col gap-4 py-4`}>
             <div className="flex items-start justify-between gap-4">
               <Link
                 href="/countries"
@@ -404,7 +384,7 @@ export function RulesView({ country }: { country: Country }) {
         </header>
 
         {/* Body */}
-        <main className="mx-auto w-full max-w-[1500px] flex-1 px-4 py-8 sm:px-8">
+        <main className={`${PAGE_FRAME} flex-1 py-6`}>
           {loading ? (
             <div className="rounded-xl border border-border bg-card p-6 sm:p-8">
               <AgentWorking
@@ -416,20 +396,19 @@ export function RulesView({ country }: { country: Country }) {
             </div>
           ) : (
             <div className="flex flex-col gap-8">
+              {!review && fromApprovals && <BackToApprovalsLink />}
               {review && <ViewOnlyBanner code={country.code} />}
-              {locked && !review && (
-                <div className="flex items-center gap-2.5 rounded-xl border border-attention-edge bg-attention-quiet px-4 py-3 text-sm text-attention-foreground">
-                  <Lock className="size-4 shrink-0" aria-hidden />
-                  <span>
-                    {status === "approved"
-                      ? "This screen is approved and locked — its values can’t be edited."
-                      : "This screen is awaiting approval and locked while it’s reviewed."}
-                  </span>
-                </div>
+              {review && (
+                <StepReviewPanel
+                  code={country.code}
+                  step={4}
+                  stepLabel="Form Annotations & Box Mapping"
+                  country={country.name}
+                />
               )}
               <ReadOnlyFieldset active={readOnly} className="flex flex-col gap-8">
               <div className="flex flex-col gap-2">
-                <h2 className="text-2xl font-semibold text-primary">Form Annotations &amp; Box Mapping</h2>
+                <h2 className="text-xl font-semibold text-foreground">Form Annotations &amp; Box Mapping</h2>
               </div>
 
               {/* Return type picker */}
@@ -479,7 +458,7 @@ export function RulesView({ country }: { country: Country }) {
 
         {/* Footer */}
         <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
-          <div className="mx-auto flex w-full max-w-[1500px] items-center justify-between gap-4 px-4 py-3 sm:px-8">
+          <div className={`${PAGE_FRAME} flex items-center justify-between gap-4 py-5`}>
             <Button variant="ghost" asChild>
               <Link href={`/countries/${country.code}/forms`}>
                 <ChevronLeft /> Back
@@ -497,50 +476,56 @@ export function RulesView({ country }: { country: Country }) {
               >
                 Save changes
               </Button>
-              {status === "approved" ? (
-                // Signed off — Continue goes straight through to Step 5.
-                <Button asChild>
-                  <Link href={`/countries/${country.code}/build`}>
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button>
                     Continue <ArrowRight />
-                  </Link>
-                </Button>
-              ) : status === "pending" ? (
-                // Submitted and waiting — Continue reopens the "who we're waiting
-                // on" gate instead of advancing.
-                <Button onClick={() => setGateOpen(true)}>
-                  Continue <ArrowRight />
-                </Button>
-              ) : (
-                // Not yet submitted, or sent back for changes — Continue asks to
-                // (re)send the step for approval.
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <Button>
-                      Continue <ArrowRight />
-                    </Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
-                    <AlertDialogHeader className="gap-3">
-                      <div className="flex items-center gap-3">
-                        <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
-                        <AlertDialogTitle className="text-xl">
-                          Send {country.name}&rsquo;s box mapping for approval?
-                        </AlertDialogTitle>
-                      </div>
-                      <AlertDialogDescription className="text-[15px] leading-relaxed">
-                        I&rsquo;ll send the box mapping for all {returnTypes.length} return type
-                        {returnTypes.length === 1 ? "" : "s"} to {APPROVER.name} for approval. Tax
-                        Rules Generation unlocks once it&rsquo;s approved. Are you sure you want to
-                        confirm?
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter className="-mx-6 -mb-6 p-6">
-                      <AlertDialogCancel>Cancel</AlertDialogCancel>
-                      <AlertDialogAction onClick={submitForReview}>Confirm</AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              )}
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
+                  <AlertDialogHeader className="gap-3">
+                    <div className="flex items-center gap-3">
+                      <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+                      <AlertDialogTitle className="text-xl">
+                        Send {country.name}&rsquo;s box mapping for approval?
+                      </AlertDialogTitle>
+                    </div>
+                    <AlertDialogDescription className="text-[15px] leading-relaxed">
+                      I&rsquo;ll send this step&rsquo;s form annotations and box mapping to your
+                      reviewer for approval now, then take you on to Tax Rules Generation. Are you
+                      sure you want to confirm?
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter className="-mx-6 -mb-6 p-6">
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      asChild
+                      onClick={() => {
+                        // Record the submission so it reaches the Tax Expert queue
+                        // and the consultant's progress tracker — the pop-up
+                        // promised it's sent, so it must really be sent.
+                        submitForApproval({
+                          id: `${country.code}:step4`,
+                          code: country.code,
+                          country: country.name,
+                          step: 4,
+                          stepLabel: "Form Annotations & Box Mapping",
+                          submittedBy: EXPERT,
+                          summary: `Form annotations & box mapping for ${country.name}`,
+                          viewHref: `/countries/${country.code}/rules?view`,
+                          returnHref: `/countries/${country.code}/rules`,
+                        });
+                        toast.success("Sent for approval", {
+                          description: `Box mapping · ${country.name}`,
+                          icon: finDone,
+                        });
+                      }}
+                    >
+                      <Link href={`/countries/${country.code}/build`}>Confirm</Link>
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             </ReadOnlyFieldset>
           </div>
         </footer>
@@ -569,157 +554,7 @@ export function RulesView({ country }: { country: Country }) {
         onAdd={commitAddBox}
       />
 
-      {/* Waiting-on-approval gate — blocks Step 5 while the box mapping is out
-          for review. "Go to approvals" appears a beat later. */}
-      <Dialog open={gateOpen} onOpenChange={setGateOpen}>
-        <DialogContent className="gap-6 p-8 sm:max-w-2xl">
-          <DialogHeader className="gap-4">
-            <div className="flex items-center gap-4">
-              <span className="relative flex size-14 shrink-0 items-center justify-center rounded-full bg-brand-quiet text-primary">
-                <Fin state="thinking" size={30} decorative />
-                <span className="absolute -bottom-0.5 -right-0.5 flex size-6 items-center justify-center rounded-full bg-attention-quiet text-attention-foreground ring-2 ring-background">
-                  <Clock className="size-3.5" />
-                </span>
-              </span>
-              <DialogTitle className="text-2xl">Waiting on approval to continue</DialogTitle>
-            </div>
-            <DialogDescription className="text-base leading-relaxed">
-              {country.name}&rsquo;s box mapping is with {APPROVER.name} for review. Tax Rules
-              Generation unlocks as soon as it&rsquo;s approved.
-            </DialogDescription>
-          </DialogHeader>
-
-          <PersonRow person={APPROVER}>
-            <span className="ml-auto inline-flex shrink-0 items-center rounded-full bg-attention-quiet px-2 py-0.5 text-xs font-medium text-attention-foreground">
-              Pending
-            </span>
-          </PersonRow>
-
-          <DialogFooter className="gap-2 sm:gap-2">
-            <Button variant="outline" asChild>
-              <Link href={`/countries/${country.code}/progress`}>Show progress</Link>
-            </Button>
-            {goReady ? (
-              <Button asChild>
-                <Link href="/approvals">
-                  Go to approvals <ArrowRight />
-                </Link>
-              </Button>
-            ) : (
-              <Button disabled className="gap-2">
-                <Fin state="working" size={16} decorative /> Notifying {APPROVER.name.split(" ")[0]}…
-              </Button>
-            )}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* The approver's verdict, shown when the expert lands back on the step. */}
-      <Dialog open={decisionOpen} onOpenChange={setDecisionOpen}>
-        <DialogContent className="gap-6 p-8 sm:max-w-xl">
-          {status === "approved" ? (
-            <>
-              <DialogHeader className="gap-3">
-                <div className="flex items-center gap-3">
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-settled-quiet text-settled-foreground">
-                    <Check className="size-5" />
-                  </span>
-                  <DialogTitle className="text-xl">Approved — you&rsquo;re clear to continue</DialogTitle>
-                </div>
-                <DialogDescription className="text-[15px] leading-relaxed">
-                  {APPROVER.name} approved {country.name}&rsquo;s box mapping. You can move on to Tax
-                  Rules Generation.
-                </DialogDescription>
-              </DialogHeader>
-
-              <DecisionCard request={request} />
-
-              <DialogFooter className="gap-2 sm:gap-2">
-                <Button variant="outline" onClick={() => setDecisionOpen(false)}>
-                  Close
-                </Button>
-                <Button asChild>
-                  <Link href={`/countries/${country.code}/build`}>
-                    Continue to Tax Rules Generation <ArrowRight />
-                  </Link>
-                </Button>
-              </DialogFooter>
-            </>
-          ) : (
-            <>
-              <DialogHeader className="gap-3">
-                <div className="flex items-center gap-3">
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-attention-quiet text-attention-foreground">
-                    <ArrowLeft className="size-5" />
-                  </span>
-                  <DialogTitle className="text-xl">Sent back for changes</DialogTitle>
-                </div>
-                <DialogDescription className="text-[15px] leading-relaxed">
-                  {APPROVER.name} sent {country.name}&rsquo;s box mapping back. Read the note, update
-                  the step, then resubmit it for approval.
-                </DialogDescription>
-              </DialogHeader>
-
-              <DecisionCard request={request} />
-
-              <DialogFooter>
-                <Button onClick={() => setDecisionOpen(false)}>Make changes</Button>
-              </DialogFooter>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
     </SidebarProvider>
-  );
-}
-
-/* The approver's name/email line, used in the approval modals. */
-function PersonRow({ person, children }: { person: Person; children?: React.ReactNode }) {
-  return (
-    <div className="flex items-center gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2.5">
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-sidebar-primary text-xs font-medium text-sidebar-primary-foreground">
-        {person.initials}
-      </span>
-      <div className="min-w-0">
-        <div className="truncate text-sm font-medium text-foreground">{person.name}</div>
-        <div className="flex items-center gap-1 truncate text-xs text-muted-foreground">
-          <Mail className="size-3 shrink-0" /> {person.email}
-        </div>
-      </div>
-      {children}
-    </div>
-  );
-}
-
-/* The approver + timestamp + note left on a decided screen — read off the latest
-   decision message in the thread. */
-function DecisionCard({ request }: { request?: ApprovalRequest }) {
-  const last = request?.messages
-    ?.slice()
-    .reverse()
-    .find((m) => m.kind === "approved" || m.kind === "rejected");
-  const by = last?.by ?? request?.decidedBy ?? APPROVER;
-  const at = last?.at ?? request?.decidedAt;
-  const comment = last?.body?.trim();
-  return (
-    <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/40 px-3.5 py-3">
-      <div className="flex items-center gap-2.5">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-sidebar-primary text-[11px] font-medium text-sidebar-primary-foreground">
-          {by.initials}
-        </span>
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-foreground">{by.name}</div>
-          <div className="truncate text-xs text-muted-foreground">{at ? fmtWhen(at) : ""}</div>
-        </div>
-      </div>
-      {comment ? (
-        <p className="rounded-md bg-background px-3 py-2 text-sm text-foreground">
-          &ldquo;{comment}&rdquo;
-        </p>
-      ) : (
-        <p className="text-xs text-muted-foreground">No note left.</p>
-      )}
-    </div>
   );
 }
 
@@ -742,14 +577,31 @@ function FormCard({
   onOpen: (i: number) => void;
   addedByPage: Record<number, AddedBox[]>;
 }) {
-  // Which window of six pages is on screen. The card is keyed on the return type
-  // by its parent, so this resets to 0 whenever the return type changes.
+  // A return type holds one or more forms (main + annexes, kept editions, added
+  // uploads); each is its own tab with its own pages. Fall back to one implicit
+  // group if an older shape has no `forms`.
+  const groups: AnnForm[] = form
+    ? form.forms.length
+      ? form.forms
+      : [{ id: "_all", title: form.docTitle, pages: form.pages }]
+    : [];
+  const multiForm = groups.length > 1;
+  const [activeForm, setActiveForm] = React.useState(0);
+  const af = Math.min(activeForm, Math.max(0, groups.length - 1));
+
+  // Which window of six pages (within the active form) is on screen. The card is
+  // keyed on the return type by its parent, so this resets when the type changes.
   const [win, setWin] = React.useState(0);
 
-  const total = form?.pages.length ?? 0;
+  const activePages = groups[af]?.pages ?? [];
+  // Offset of the active form's pages within the flat page list — the page viewer
+  // and the added-boxes map are keyed by that flat index.
+  const flatOffset = groups.slice(0, af).reduce((n, g) => n + g.pages.length, 0);
+  const total = activePages.length;
   const lastWin = Math.max(0, Math.ceil(total / PAGES_PER_VIEW) - 1);
-  const start = win * PAGES_PER_VIEW;
-  const shown = form ? form.pages.slice(start, start + PAGES_PER_VIEW) : [];
+  const winSafe = Math.min(win, lastWin);
+  const start = winSafe * PAGES_PER_VIEW;
+  const shown = activePages.slice(start, start + PAGES_PER_VIEW);
   const hasPaging = total > PAGES_PER_VIEW;
 
   return (
@@ -777,6 +629,33 @@ function FormCard({
             </Button>
           </div>
 
+          {/* One tab per form — each its own pages to annotate. */}
+          {multiForm && (
+            <Tabs
+              value={String(af)}
+              onValueChange={(v) => {
+                setActiveForm(Number(v));
+                setWin(0);
+              }}
+            >
+              <TabsList className="h-auto flex-wrap justify-start">
+                {groups.map((g, i) => (
+                  <TabsTrigger key={g.id} value={String(i)} className="gap-1.5">
+                    {g.role ?? g.title}
+                    {g.addedManually && (
+                      <Badge
+                        variant="secondary"
+                        className="h-4 rounded-full px-1.5 text-[10px] leading-none"
+                      >
+                        Added manually
+                      </Badge>
+                    )}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+          )}
+
           {/* Up to six pages in a row; arrows page through the rest. */}
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
             {shown.map((p, li) => (
@@ -784,8 +663,8 @@ function FormCard({
                 key={p.n}
                 page={p}
                 showBoxes={showBoxes}
-                addedCount={addedByPage[start + li]?.length ?? 0}
-                onOpen={() => onOpen(start + li)}
+                addedCount={addedByPage[flatOffset + start + li]?.length ?? 0}
+                onOpen={() => onOpen(flatOffset + start + li)}
               />
             ))}
           </div>
@@ -795,8 +674,8 @@ function FormCard({
               <Button
                 variant="outline"
                 size="icon-sm"
-                onClick={() => setWin((w) => Math.max(0, w - 1))}
-                disabled={win === 0}
+                onClick={() => setWin(() => Math.max(0, winSafe - 1))}
+                disabled={winSafe === 0}
                 aria-label="Previous pages"
               >
                 <ChevronLeft />
@@ -807,8 +686,8 @@ function FormCard({
               <Button
                 variant="outline"
                 size="icon-sm"
-                onClick={() => setWin((w) => Math.min(lastWin, w + 1))}
-                disabled={win === lastWin}
+                onClick={() => setWin(() => Math.min(lastWin, winSafe + 1))}
+                disabled={winSafe === lastWin}
                 aria-label="Next pages"
               >
                 <ChevronRight />
@@ -1367,7 +1246,6 @@ function BoxMappingCard({
   const counts: Record<TabKey, number> = {
     "field-map": (FIELD_MAP_BY_RETURN[returnType] ?? []).length,
     "list-columns": (LIST_COLUMNS_ROWS[returnType] ?? []).length,
-    "is-required": (IS_REQUIRED_ROWS[returnType] ?? []).length,
     dropdown: (DROPDOWN_ROWS[returnType] ?? []).length,
     mandatory: (MANDATORY_ROWS[MANDATORY_GROUP[returnType]] ?? []).length,
   };
@@ -1378,10 +1256,16 @@ function BoxMappingCard({
       // Drop confidential columns, keeping columns, letters, and each row's cells
       // aligned by filtering them all by the same kept indices.
       const keepIdx = keptColumnIdx(BOX_COLUMNS.map((c) => c.key));
+      const nameI = BOX_COLUMNS.findIndex((c) => c.key === "box_name");
+      // is_required rides along as the last column — folded in from its old tab, a
+      // stand-in flag derived from each box's name.
       return {
-        columns: keepIdx.map((i) => BOX_COLUMNS[i].label),
-        letters: keepIdx.map((i) => BOX_COLUMNS[i].letter),
-        rows: allRows.map((r) => keepIdx.map((i) => (BOX_COLUMNS[i].key === "iso_code" ? iso : r[i]))),
+        columns: [...keepIdx.map((i) => BOX_COLUMNS[i].label), "is_required"],
+        letters: [...keepIdx.map((i) => BOX_COLUMNS[i].letter), ""],
+        rows: allRows.map((r) => [
+          ...keepIdx.map((i) => (BOX_COLUMNS[i].key === "iso_code" ? iso : r[i])),
+          placeholderRequired(r[nameI] ?? ""),
+        ]),
         blurb: `${allRows.length} return boxes — the mapping the SQL spec is built from.`,
       };
     }
@@ -1401,23 +1285,15 @@ function BoxMappingCard({
       // is_active is a backend flag — not shown here, so drop it alongside the
       // confidential id/date columns.
       const keepIdx = keptColumnIdx(MANDATORY_COLUMNS).filter((i) => MANDATORY_COLUMNS[i] !== "is_active");
+      // The data is grouped under a shared group name ("VAT Related Returns"), but
+      // the column should read as the return type picked in the dropdown above —
+      // show the selected return type in return_type_group, for every row.
       return {
         columns: keepIdx.map((i) => MANDATORY_COLUMNS[i]),
-        rows: allRows.map((r) => keepIdx.map((i) => r[i])),
+        rows: allRows.map((r) => keepIdx.map((i) => (MANDATORY_COLUMNS[i] === "return_type_group" ? returnType : r[i]))),
         blurb: allRows.length
-          ? `${allRows.length} mandatory template fields for ${MANDATORY_GROUP[returnType]}.`
+          ? `${allRows.length} mandatory template fields for ${returnType}.`
           : `No mandatory template fields for ${returnType}.`,
-      };
-    }
-    if (tab === "is-required") {
-      const allRows = IS_REQUIRED_ROWS[returnType] ?? [];
-      const keepIdx = keptColumnIdx(IS_REQUIRED_COLUMNS);
-      return {
-        columns: keepIdx.map((i) => IS_REQUIRED_COLUMNS[i]),
-        rows: allRows.map((r) => keepIdx.map((i) => r[i])),
-        blurb: allRows.length
-          ? `${allRows.length} required-field rules for ${returnType}.`
-          : `No Is Required data for ${returnType} yet — awaiting your required-field data. You can add rows, or I'll load it once you supply it.`,
       };
     }
     const allRows = DROPDOWN_ROWS[returnType] ?? [];
@@ -1533,7 +1409,6 @@ function BoxMappingCard({
           <TabsList className="flex-wrap">
             <TabTrigger value="field-map" label="Field map" n={counts["field-map"]} />
             <TabTrigger value="list-columns" label="List Columns" n={counts["list-columns"]} />
-            <TabTrigger value="is-required" label="Is Required" n={counts["is-required"]} />
             <TabTrigger value="dropdown" label="Dropdown Options" n={counts.dropdown} />
             <TabTrigger value="mandatory" label="Mandatory fields" n={counts.mandatory} />
           </TabsList>
@@ -1572,6 +1447,9 @@ function BoxMappingCard({
                 aria-label="Search rows"
               />
             </div>
+            <Button variant="outline" size="sm" onClick={() => toast("Exporting CSV…", { icon: finWorking })}>
+              <Download /> Export CSV
+            </Button>
             <Button size="sm" onClick={onAddBox}>
               <Plus /> Add box
             </Button>
@@ -1693,17 +1571,14 @@ function BoxMappingCard({
       </Table>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-4">
+        <span className="text-sm text-attention-foreground" aria-live="polite">
+          {dirty ? "Unsaved changes" : null}
+        </span>
         <Pager
           page={pageSafe + 1}
           pageCount={pageCount}
           onPageChange={(p) => setPage(p - 1)}
         />
-        <div className="flex items-center gap-3">
-          {dirty && <span className="text-sm text-attention-foreground" aria-live="polite">Unsaved changes</span>}
-          <Button variant="outline" size="sm" onClick={() => toast("Exporting CSV…", { icon: finWorking })}>
-            <Download /> Export CSV
-          </Button>
-        </div>
       </div>
 
       {/* View — where the box's values came from (the shared evidence design) */}

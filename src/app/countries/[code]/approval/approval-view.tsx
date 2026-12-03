@@ -4,13 +4,14 @@ import * as React from "react";
 import Link from "next/link";
 import {
   ChevronLeft,
-  ChevronRight,
   ArrowRight,
-  Undo2,
   Search,
-  Check,
   CheckCheck,
+  CircleAlert,
+  Database,
+  Layers,
   Sparkles,
+  X,
 } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
@@ -48,13 +49,15 @@ import {
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { PAGE_FRAME } from "@/lib/page-frame";
+import { PageHeader } from "@/components/page-header";
+import { ROLE_PERSON } from "@/lib/approvals";
 import { Toaster } from "@/components/ui/sonner";
 import { toast } from "sonner";
 import { AppSidebar } from "@/components/app-sidebar";
-import { useSkipIntro } from "@/components/read-only";
+import { useSkipIntro, useFromApprovals, BackToApprovalsLink } from "@/components/read-only";
 import { OnboardStepper } from "@/components/onboard-stepper";
 import { Fin } from "@/components/brand/fin";
-import { FinStatus } from "@/components/brand/fin-status";
 import { AgentWorking, type WorkPhase } from "@/components/agent-working";
 import {
   ConfidenceBadge,
@@ -66,7 +69,6 @@ import {
 import { useWizardData, applyOverlay } from "@/lib/wizard-data";
 import {
   QUERY_FORMS,
-  TOTAL_QUERIES,
   queriesForReturn,
   type BoxQuery,
 } from "./query-builder-data";
@@ -99,6 +101,14 @@ const QUERY_SUBTASKS = ["Box annotations", "Calculation rules"];
 
 const PAGE_SIZE = 8;
 
+/* The Form dropdown's "show everything" value. Radix Select items can't carry an
+   empty string, so the filter state uses "" but the item uses this sentinel. */
+const ALL_FORMS = "__all__";
+
+/* The Query Builder is the developer's screen (it is the developer approval
+   group's step), so the welcome greets the developer by first name. */
+const DEVELOPER_NAME = ROLE_PERSON.developer.name.split(" ")[0];
+
 /* Break a one-line SQL string onto its clauses so it reads as numbered lines,
    the way the reference lays each query out. Display only — the SQL is never
    changed, only wrapped before the main keywords. */
@@ -128,11 +138,41 @@ function humanName(q: BoxQuery): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/* Every calculated box across every form, so the footer total and the global
-   "ready" count hold as the expert moves between forms. */
-const ALL_IDS: string[] = QUERY_FORMS.flatMap((f) =>
-  queriesForReturn(f.returnType).map((q) => q.id),
-);
+/* A plain-English reading of what a box's calculation does, derived from the
+   SQL's own shape (the SQL itself shows in the next column). Pattern-matched, so
+   it stays honest to the query — never an invented rule. Falls back to the box's
+   own description, then a generic phrase. */
+function describeCalculation(q: BoxQuery): string {
+  const sql = q.query.replace(/\s+/g, " ");
+  // The box number in the name points at the figure this box is computed from:
+  // box_177_vat is the VAT on box 177's net amount.
+  const num = q.boxName.match(/box[_\s]?(\d+)/i)?.[1];
+  const ofBox = num ? `box ${num}` : "the related box";
+
+  if (/\*\s*1\s*\/\s*11/.test(sql)) return `One eleventh (1/11) of ${ofBox} — its VAT share.`;
+
+  const rate = sql.match(/submitted_value\s*\*\s*(0?\.\d+)/i);
+  if (rate) {
+    const pct = Math.round(parseFloat(rate[1]) * 100);
+    return `${pct}% VAT on the net amount in ${ofBox}.`;
+  }
+
+  if (/\bSUM\s*\(/i.test(sql)) return "The total of every reported line, summed together.";
+  if (/\bCOUNT\s*\(/i.test(sql)) return "The number of reported lines.";
+  if (/\bYEAR\s*\(/i.test(sql)) return "The year of the filing period.";
+  if (/FORMAT\s*\([^)]*start_date[^)]*'MM'|MONTH\s*\(/i.test(sql))
+    return "The month of the filing period.";
+  if (/CASE\s+WHEN\s+MONTH/i.test(sql))
+    return "The reporting period, worked out from the return's start and end dates.";
+  if (/vat_number/i.test(sql)) return "The company's VAT number.";
+  if (/tax_number/i.test(sql)) return "The company's tax number.";
+  if (/entities\.name/i.test(sql)) return "The company's name.";
+  if (/tax_office/i.test(sql)) return "The tax office the return is filed with.";
+  if (/TOP\s+1\s+submitted_value|COALESCE/i.test(sql)) return `The value reported in ${ofBox}.`;
+
+  return q.description || "Worked out from the return's own figures.";
+}
+
 
 /* How sure Fin is of a box's query, read from the query's own shape — never an
    invented number. A plain aggregation straight off the field map reads high; a
@@ -158,8 +198,30 @@ function queryConfidence(q: BoxQuery): { level: "high" | "medium" | "low"; reaso
   return { level: "high", reason: "a direct aggregation read straight from the field map." };
 }
 
-export function ApprovalView({ country }: { country: Country }) {
-  const [loading, setLoading] = React.useState(!useSkipIntro());
+export function ApprovalView({
+  country,
+  standalone = false,
+  countries,
+  onPickCountry,
+}: {
+  country: Country;
+  /* When true the Query Builder is its own screen (sidebar tool): no onboarding
+     stepper or Back-to-step footer, a plain "Query Builder" header, and a
+     country picker in place of the step title. */
+  standalone?: boolean;
+  countries?: Country[];
+  onPickCountry?: (code: string) => void;
+}) {
+  const skipIntro = useSkipIntro();
+  const fromApprovals = useFromApprovals();
+  /* The screen moves through three views. Standalone opens on a gentle, country-
+     wise "overview" (return type, box number, status) so the full query table
+     never lands on the user all at once; Continue runs Fin's "loading" pass and
+     then reveals the full "builder". The onboarding flow has no overview — it
+     keeps its own loader and goes straight to the builder. */
+  const [view, setView] = React.useState<"overview" | "loading" | "builder">(
+    standalone ? "overview" : !skipIntro ? "loading" : "builder",
+  );
 
   // Cross-step overlay — return types added by hand on an earlier step join the
   // form picker here (with 0 calculated boxes until some are mapped), and removed
@@ -170,13 +232,15 @@ export function ApprovalView({ country }: { country: Country }) {
       applyOverlay(
         QUERY_FORMS.map((f) => f.returnType),
         overlay,
-      ).map((returnType) => ({ returnType, count: queriesForReturn(returnType).length })),
-    [overlay],
+      ).map((returnType) => ({
+        returnType,
+        count: queriesForReturn(returnType, country.code).length,
+      })),
+    [overlay, country.code],
   );
 
-  const [returnType, setReturnType] = React.useState<string>(
-    QUERY_FORMS[0]?.returnType ?? "",
-  );
+  // "" = all forms; otherwise the table is filtered to one return type.
+  const [formFilter, setFormFilter] = React.useState<string>("");
   const [term, setTerm] = React.useState("");
   const [page, setPage] = React.useState(1);
 
@@ -190,14 +254,33 @@ export function ApprovalView({ country }: { country: Country }) {
   /* The confidence levels the box list is narrowed to (empty = all). */
   const [confLevels, setConfLevels] = React.useState<Set<Confidence>>(new Set());
 
-  const boxes = React.useMemo(() => queriesForReturn(returnType), [returnType]);
-  const confCounts = React.useMemo(() => tallyConfidence(boxes.map(queryConfidence)), [boxes]);
+  // If the active filter's return type is no longer carried forward (Step 1's
+  // selection changed), drop back to showing every form.
+  React.useEffect(() => {
+    if (formFilter && !queryForms.some((f) => f.returnType === formFilter)) {
+      setFormFilter("");
+      setPage(1);
+      setConfLevels(new Set());
+    }
+  }, [queryForms, formFilter]);
+
+  // Every calculated box across all forms, each carrying its own return type, so
+  // one table lists them all and the Form dropdown just filters it.
+  const allBoxes = React.useMemo(
+    () => queryForms.flatMap((f) => queriesForReturn(f.returnType, country.code)),
+    [queryForms, country.code],
+  );
+  const byForm = React.useMemo(
+    () => (formFilter ? allBoxes.filter((q) => q.returnType === formFilter) : allBoxes),
+    [allBoxes, formFilter],
+  );
+  const confCounts = React.useMemo(() => tallyConfidence(byForm.map(queryConfidence)), [byForm]);
 
   const isReady = React.useCallback((id: string) => generated.has(id), [generated]);
 
   const filtered = React.useMemo(
-    () => boxes.filter((q) => matches(term, q) && matchesConfidence(queryConfidence(q), confLevels)),
-    [boxes, term, confLevels],
+    () => byForm.filter((q) => matches(term, q) && matchesConfidence(queryConfidence(q), confLevels)),
+    [byForm, term, confLevels],
   );
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
@@ -209,13 +292,16 @@ export function ApprovalView({ country }: { country: Country }) {
   const selectedVisible = selectableIds.filter((id) => selected.has(id));
   const allSelected = selectableIds.length > 0 && selectedVisible.length === selectableIds.length;
 
-  const readyGlobal = ALL_IDS.filter((id) => generated.has(id)).length;
-  const allReady = readyGlobal === TOTAL_QUERIES && TOTAL_QUERIES > 0;
+  // Totals are the selected country's own set — every box it carries.
+  const total = allBoxes.length;
+  const formsCount = queryForms.filter((f) => f.count > 0).length;
+  const readyGlobal = allBoxes.filter((q) => generated.has(q.id)).length;
+  const allReady = total > 0 && readyGlobal === total;
 
   /* Changing the form or search starts the listing back at page one, so you
      never land on an out-of-range page. */
-  function pickForm(v: string) {
-    setReturnType(v);
+  function pickFormFilter(v: string) {
+    setFormFilter(v === ALL_FORMS ? "" : v);
     setPage(1);
     setConfLevels(new Set());
   }
@@ -260,7 +346,7 @@ export function ApprovalView({ country }: { country: Country }) {
     });
     setSqlById((prev) => {
       const next = { ...prev };
-      for (const q of boxes) if (ids.includes(q.id) && next[q.id] === undefined) next[q.id] = q.query;
+      for (const q of allBoxes) if (ids.includes(q.id) && next[q.id] === undefined) next[q.id] = q.query;
       return next;
     });
     setSelected((prev) => {
@@ -270,7 +356,7 @@ export function ApprovalView({ country }: { country: Country }) {
     });
     const label =
       ids.length === 1
-        ? `Query generated for ${boxes.find((q) => q.id === ids[0])?.boxName ?? "box"}`
+        ? `Query generated for ${allBoxes.find((q) => q.id === ids[0])?.boxName ?? "box"}`
         : `Generated ${ids.length} queries`;
     toast.success(label, {
       icon: finDone,
@@ -286,111 +372,133 @@ export function ApprovalView({ country }: { country: Country }) {
     });
   }
 
-  const activeForm = queryForms.find((f) => f.returnType === returnType);
+  // The count line: one form's boxes when filtered, else the whole set.
+  const countText = formFilter
+    ? `${byForm.length} ${byForm.length === 1 ? "box" : "boxes"} in ${formFilter}`
+    : `${allBoxes.length} boxes across ${formsCount} ${formsCount === 1 ? "form" : "forms"}`;
 
   return (
     <SidebarProvider>
-      <AppSidebar active="countries" />
+      <AppSidebar active={standalone ? "query-builder" : "countries"} />
       <SidebarInset className="scroll-pt-28 scroll-pb-24 bg-background">
         <Toaster />
 
-        {/* Header */}
-        <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
-          <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 px-4 py-4 sm:px-8">
-            <Link
-              href="/countries"
-              className="inline-flex w-fit items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-            >
-              <ChevronLeft className="size-3.5" /> Countries
-            </Link>
-            <h1 className="text-2xl">Onboard {country.name}</h1>
-            <OnboardStepper current={5} code={country.code} review />
-          </div>
-        </header>
+        {/* Header — only the onboarding flow keeps the stepper bar; the standalone
+            Query Builder has no top bar (its country picker sits in the toolbar). */}
+        {!standalone && (
+          <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
+            <div className={`${PAGE_FRAME} flex flex-col gap-4 py-4`}>
+              <Link
+                href="/countries"
+                className="inline-flex w-fit items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                <ChevronLeft className="size-3.5" /> Countries
+              </Link>
+              <h1 className="text-2xl">Onboard {country.name}</h1>
+              <OnboardStepper current={5} code={country.code} review />
+            </div>
+          </header>
+        )}
 
         {/* Body */}
-        <main className="mx-auto w-full max-w-[1500px] flex-1 px-4 py-8 sm:px-8">
-          {loading ? (
+        <main className={`${PAGE_FRAME} flex-1 py-6`}>
+          {view === "loading" ? (
             <div className="rounded-xl border border-border bg-card p-6 sm:p-8">
               <AgentWorking
-                title="Preparing the query builder"
+                title={`Building ${country.name}'s queries`}
                 phases={QUERY_PHASES}
                 subtasks={QUERY_SUBTASKS}
-                onDone={() => setLoading(false)}
+                onDone={() => setView("builder")}
               />
             </div>
           ) : (
-            <div className="flex flex-col gap-6">
-              {/* Fin's result for this step */}
-              <div className="flex flex-col gap-2">
-                  <h2 className="text-2xl font-semibold text-primary">
-                    Query for {TOTAL_QUERIES} {TOTAL_QUERIES === 1 ? "box" : "boxes"}
-                  </h2>
-                  <FinStatus
-                    variant="result"
-                    state="done"
-                    title={
-                      <>
-                        I found <span data-numeric>{TOTAL_QUERIES}</span> calculated boxes across{" "}
-                        <span data-numeric>{QUERY_FORMS.length}</span> forms. Confirm all, or tick the
-                        ones you want, then generate their SQL query.
-                      </>
-                    }
-                  />
+            <div className="flex flex-col gap-5">
+              {fromApprovals && <BackToApprovalsLink />}
+
+              {/* Welcome hero — Fin greets the developer on the overview only; once
+                  Continue is pressed the builder drops it and leads with the work. */}
+              {standalone && view === "overview" && (
+                <PageHeader
+                  title={`Welcome back, ${DEVELOPER_NAME}.`}
+                  subtitle="Build and review the SQL that fills each calculated return box, for the published countries ready for their queries."
+                />
+              )}
+
+              {view === "overview" ? (
+                <OverviewStage
+                  country={country}
+                  countries={countries}
+                  onPickCountry={onPickCountry}
+                  boxes={allBoxes}
+                  onContinue={() => setView("loading")}
+                />
+              ) : (
+                <>
+              {/* Summary tiles — the whole set's numbers at a glance. */}
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                <StatTile
+                  label="Calculated boxes"
+                  value={total}
+                  tone="neutral"
+                  icon={<Database />}
+                />
+                <StatTile label="Forms" value={formsCount} tone="neutral" icon={<Layers />} />
+                <StatTile
+                  label="Generated"
+                  value={readyGlobal}
+                  tone="settled"
+                  icon={<CheckCheck />}
+                />
+                <StatTile
+                  label="Not generated"
+                  value={total - readyGlobal}
+                  tone="attention"
+                  icon={<CircleAlert />}
+                />
               </div>
 
-              {/* Form picker on the left, the actions aligned to the right: Confirm
-                  all selects every box in the form; once anything is selected,
-                  Deselect all and Generate query appear beside it. */}
-              <div className="flex flex-wrap items-center gap-3">
-                <label htmlFor="query-form" className="text-sm text-muted-foreground">
-                  Form
-                </label>
-                <Select value={returnType} onValueChange={pickForm}>
-                  <SelectTrigger id="query-form" className="w-[20rem]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {queryForms.map((f) => (
-                      <SelectItem key={f.returnType} value={f.returnType}>
-                        {f.returnType} · {f.count}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-
-                <div className="ml-auto flex flex-wrap items-center gap-2">
-                  {selectedVisible.length > 0 && (
-                    <span className="text-sm font-medium text-foreground" data-numeric>
-                      {selectedVisible.length} selected
-                    </span>
+              {/* One card holds the filter toolbar, the selection bar and the table. */}
+              <div className="overflow-hidden rounded-xl border border-border bg-card">
+                {/* Filters in one place: country, form, count, search. */}
+                <div className="flex flex-wrap items-center gap-3 border-b border-border p-4">
+                  {standalone && countries && onPickCountry && (
+                    <div className="flex items-center gap-2">
+                      <label htmlFor="qb-country" className="text-sm text-muted-foreground">
+                        Country
+                      </label>
+                      <Select value={country.code} onValueChange={onPickCountry}>
+                        <SelectTrigger id="qb-country" className="h-9 w-[12rem]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {countries.map((c) => (
+                            <SelectItem key={c.code} value={c.code}>
+                              {c.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
                   )}
-                  <Button
-                    onClick={() => toggleAll(true)}
-                    disabled={allSelected || selectableIds.length === 0}
-                    className="shrink-0"
-                  >
-                    <CheckCheck /> Confirm all
-                  </Button>
-                  {selectedVisible.length > 0 && (
-                    <>
-                      <Button variant="ghost" onClick={deselectAll}>
-                        Deselect all
-                      </Button>
-                      <Button onClick={generate}>
-                        <Sparkles /> Generate query
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-border bg-card">
-                {/* Box count and search — the actions sit up with Fin above. */}
-                <div className="flex flex-wrap items-center gap-3 border-b border-border p-5">
-                  <span className="text-[13px] text-muted-foreground">
-                    {activeForm?.count ?? 0} {activeForm?.count === 1 ? "box" : "boxes"} in {returnType}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="query-form" className="text-sm text-muted-foreground">
+                      Form
+                    </label>
+                    <Select value={formFilter || ALL_FORMS} onValueChange={pickFormFilter}>
+                      <SelectTrigger id="query-form" className="h-9 w-[16rem]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={ALL_FORMS}>All forms · {allBoxes.length}</SelectItem>
+                        {queryForms.map((f) => (
+                          <SelectItem key={f.returnType} value={f.returnType}>
+                            {f.returnType} · {f.count}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <span className="hidden text-[13px] text-muted-foreground md:inline">{countText}</span>
                   <div className="relative ml-auto">
                     <Search
                       className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
@@ -406,6 +514,35 @@ export function ApprovalView({ country }: { country: Country }) {
                   </div>
                 </div>
 
+                {/* Selection actions — appear only once a row is ticked. */}
+                {selectedVisible.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 border-b border-border bg-brand-quiet/40 px-4 py-2.5">
+                    <span className="text-sm font-medium text-foreground" data-numeric>
+                      {selectedVisible.length} selected
+                    </span>
+                    <div className="ml-auto flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => (allSelected ? deselectAll() : toggleAll(true))}
+                      >
+                        {allSelected ? (
+                          <>
+                            <X /> Clear all
+                          </>
+                        ) : (
+                          <>
+                            <CheckCheck /> Select all
+                          </>
+                        )}
+                      </Button>
+                      <Button size="sm" onClick={generate}>
+                        <Sparkles /> Generate query
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
                 {/* The boxes table */}
                 {filtered.length === 0 ? (
                   <div className="px-6 py-12 text-center text-sm text-muted-foreground">
@@ -420,10 +557,10 @@ export function ApprovalView({ country }: { country: Country }) {
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <Table className="w-full min-w-[920px] table-fixed">
+                    <Table className="w-full min-w-[1100px] table-fixed [&_tbody_tr:nth-child(even)]:bg-muted/40">
                       <TableHeader>
                         <TableRow className="hover:bg-transparent">
-                          <TableHead className="w-14 pl-5 pr-0">
+                          <TableHead className="w-12 pl-6 pr-0">
                             <Checkbox
                               checked={
                                 allSelected
@@ -436,16 +573,17 @@ export function ApprovalView({ country }: { country: Country }) {
                               aria-label="Select all"
                             />
                           </TableHead>
-                          <TableHead className="w-[14%] px-4">Box number</TableHead>
-                          <TableHead className="w-[11%] px-4">
+                          <TableHead className="w-[16%] px-6">Return type</TableHead>
+                          <TableHead className="w-[15%] px-6">Box number</TableHead>
+                          <TableHead className="w-[12%] px-6">
                             <ConfidenceFilterHeader
                               active={confLevels}
                               onChange={filterConfidence}
                               counts={confCounts}
                             />
                           </TableHead>
-                          <TableHead className="w-[39%] pl-10 pr-4">Calculation rules</TableHead>
-                          <TableHead className="w-[36%] pl-10 pr-5">SQL query</TableHead>
+                          <TableHead className="w-[29%] px-6">Calculation rules</TableHead>
+                          <TableHead className="w-[28%] px-6">SQL query</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -466,72 +604,32 @@ export function ApprovalView({ country }: { country: Country }) {
 
                 {/* Pagination */}
                 {pageCount > 1 && (
-                  <div className="flex items-center justify-center border-t border-border p-4">
+                  <div className="flex items-center justify-end border-t border-border p-4">
                     <Pager page={pageNow} pageCount={pageCount} onPageChange={setPage} />
                   </div>
                 )}
               </div>
+                </>
+              )}
             </div>
           )}
         </main>
 
-        {/* Footer */}
+        {/* Footer — the save / send-for-approval actions belong to the builder;
+            the overview's only action is its own Continue button. */}
+        {view !== "overview" && (
         <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
-          <div className="mx-auto flex w-full max-w-[1500px] items-center justify-between gap-4 px-4 py-3 sm:px-8">
-            <Button variant="ghost" asChild>
-              <Link href={`/countries/${country.code}/build`}>
-                <ChevronLeft /> Back
-              </Link>
-            </Button>
+          <div className={`${PAGE_FRAME} flex items-center justify-between gap-4 py-5`}>
+            {standalone ? (
+              <span />
+            ) : (
+              <Button variant="ghost" asChild>
+                <Link href={`/countries/${country.code}/build`}>
+                  <ChevronLeft /> Back
+                </Link>
+              </Button>
+            )}
             <div className="flex flex-wrap items-center gap-3">
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1.5 text-sm",
-                  allReady ? "text-settled-foreground" : "text-muted-foreground",
-                )}
-                aria-live="polite"
-              >
-                {allReady && <Check className="size-4" aria-hidden />}
-                <span data-numeric className="font-medium text-foreground">
-                  {readyGlobal} of {TOTAL_QUERIES}
-                </span>{" "}
-                queries ready
-              </span>
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button variant="ghost">
-                    <Undo2 /> Discard
-                  </Button>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <div className="flex items-center gap-2.5">
-                      <Fin state="needs-input" size={30} decorative className="shrink-0 text-primary" />
-                      <AlertDialogTitle>Discard the queries on this step?</AlertDialogTitle>
-                    </div>
-                    <AlertDialogDescription>
-                      Every generated query and hand edit returns to the not-generated state. This
-                      cannot be undone.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>Keep working</AlertDialogCancel>
-                    <AlertDialogAction
-                      onClick={() => {
-                        setGenerated(new Set());
-                        setSqlById({});
-                        setSelected(new Set());
-                        toast("Queries discarded", {
-                          description: "Every box is back to not generated.",
-                          icon: finDone,
-                        });
-                      }}
-                    >
-                      Discard
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
               <Button
                 variant="outline"
                 onClick={() =>
@@ -543,57 +641,259 @@ export function ApprovalView({ country }: { country: Country }) {
               >
                 Save changes
               </Button>
+              {/* Approval is gated on every query being generated. The button is
+                  always clickable so a too-early click can explain itself: when
+                  some boxes are still not generated it opens an error dialog with
+                  no Send action; only when all are ready does it offer to send. */}
               <AlertDialog>
                 <AlertDialogTrigger asChild>
-                  <Button disabled={readyGlobal === 0}>
+                  <Button>
                     Send for approval <ArrowRight />
                   </Button>
                 </AlertDialogTrigger>
                 <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
-                  <AlertDialogHeader className="gap-3">
-                    <div className="flex items-center gap-3">
-                      <Fin state="needs-input" size={40} decorative className="shrink-0 text-primary" />
-                      <AlertDialogTitle className="text-xl">
-                        Send {country.name} for final approval?
-                      </AlertDialogTitle>
-                    </div>
-                    <AlertDialogDescription className="text-[15px] leading-relaxed">
-                      {allReady ? (
-                        <>
-                          All {TOTAL_QUERIES} queries are generated. I&rsquo;ll bundle them with the
-                          return types, forms, box mapping and rules, and send {country.name} to your
+                  {allReady ? (
+                    <>
+                      <AlertDialogHeader className="gap-3">
+                        <div className="flex items-center gap-3">
+                          <Fin state="needs-input" size={40} decorative className="shrink-0 text-primary" />
+                          <AlertDialogTitle className="text-xl">
+                            Send {country.name} for final approval?
+                          </AlertDialogTitle>
+                        </div>
+                        <AlertDialogDescription className="text-[15px] leading-relaxed">
+                          All {total} queries are generated. I&rsquo;ll bundle them with the return
+                          types, forms, box mapping and rules, and send {country.name} to your
                           reviewer for sign-off.
-                        </>
-                      ) : (
-                        <>
-                          {readyGlobal} of {TOTAL_QUERIES} queries are generated. I&rsquo;ll send what&rsquo;s
-                          ready now; the {TOTAL_QUERIES - readyGlobal} still not generated stay with you.
-                          Send anyway?
-                        </>
-                      )}
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter className="-mx-6 -mb-6 p-6">
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction
-                      asChild
-                      onClick={() =>
-                        toast.success("Sent for approval", {
-                          description: `${country.name} · ${readyGlobal} of ${TOTAL_QUERIES} queries`,
-                          icon: finDone,
-                        })
-                      }
-                    >
-                      <Link href="/countries">Send</Link>
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter className="-mx-6 -mb-6 p-6">
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction
+                          asChild
+                          onClick={() =>
+                            toast.success("Sent for approval", {
+                              description: `${country.name} · ${total} queries`,
+                              icon: finDone,
+                            })
+                          }
+                        >
+                          <Link href="/countries">Send</Link>
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </>
+                  ) : (
+                    <>
+                      <AlertDialogHeader className="gap-3">
+                        <div className="flex items-center gap-3">
+                          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-risk-quiet text-risk-foreground">
+                            <CircleAlert className="size-5" aria-hidden />
+                          </span>
+                          <AlertDialogTitle className="text-xl">
+                            Generate every query first
+                          </AlertDialogTitle>
+                        </div>
+                        <AlertDialogDescription className="text-[15px] leading-relaxed">
+                          <span data-numeric className="font-medium text-foreground">
+                            {total - readyGlobal}
+                          </span>{" "}
+                          of {total} queries are still not generated. Every calculated box across all
+                          return types needs a generated query before {country.name} can be sent for
+                          approval — switch the Form filter to find the ones left, or Select all then
+                          Generate query.
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter className="-mx-6 -mb-6 p-6">
+                        <AlertDialogCancel>Got it</AlertDialogCancel>
+                      </AlertDialogFooter>
+                    </>
+                  )}
                 </AlertDialogContent>
               </AlertDialog>
             </div>
           </div>
         </footer>
+        )}
       </SidebarInset>
     </SidebarProvider>
+  );
+}
+
+/* ── Overview stage ─────────────────────────────────────────────────────────
+   A gentle, country-wise first look shown before the full query table. It lists
+   each calculated box by return type, box number and a lifecycle status, with
+   the country picker on top and a Continue button that runs Fin's loading pass
+   and reveals the builder. The point is to frame the step as a per-country thing
+   and not drop the whole SQL table on the user at once. */
+
+type BoxLifecycle = "New" | "In progress" | "Approved" | "Published";
+
+/* A per-box lifecycle status. Deterministic from the box id and weighted toward
+   "New" so the overview conveys a staged, mostly-just-started pipeline. This is a
+   placeholder tint until real per-country status lands — it invents no counts the
+   builder then contradicts, it only labels where each box sits. */
+function boxLifecycle(id: string): BoxLifecycle {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const r = ((h >>> 0) % 1000) / 1000;
+  if (r < 0.52) return "New";
+  if (r < 0.8) return "In progress";
+  if (r < 0.92) return "Approved";
+  return "Published";
+}
+
+const LIFECYCLE_TONE: Record<BoxLifecycle, string> = {
+  New: "bg-muted text-muted-foreground",
+  "In progress": "bg-attention-quiet text-attention-foreground",
+  Approved: "bg-brand-quiet text-primary",
+  Published: "bg-settled-quiet text-settled-foreground",
+};
+
+function StatusBadge({ status }: { status: BoxLifecycle }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[13px] font-medium",
+        LIFECYCLE_TONE[status],
+      )}
+    >
+      <span className="size-1.5 rounded-full bg-current opacity-70" aria-hidden />
+      {status}
+    </span>
+  );
+}
+
+const OVERVIEW_PAGE_SIZE = 10;
+
+function OverviewStage({
+  country,
+  countries,
+  onPickCountry,
+  boxes,
+  onContinue,
+}: {
+  country: Country;
+  countries?: Country[];
+  onPickCountry?: (code: string) => void;
+  boxes: BoxQuery[];
+  onContinue: () => void;
+}) {
+  const [page, setPage] = React.useState(1);
+  const pageCount = Math.max(1, Math.ceil(boxes.length / OVERVIEW_PAGE_SIZE));
+  const pageNow = Math.min(page, pageCount);
+  const paged = boxes.slice((pageNow - 1) * OVERVIEW_PAGE_SIZE, pageNow * OVERVIEW_PAGE_SIZE);
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="overflow-hidden rounded-xl border border-border bg-card">
+        {/* Toolbar — country picker and a one-line summary of what's ahead. */}
+        <div className="flex flex-wrap items-center gap-3 border-b border-border p-4">
+          {countries && onPickCountry && (
+            <div className="flex items-center gap-2">
+              <label htmlFor="overview-country" className="text-sm text-muted-foreground">
+                Country
+              </label>
+              <Select value={country.code} onValueChange={onPickCountry}>
+                <SelectTrigger id="overview-country" className="h-9 w-[12rem]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {countries.map((c) => (
+                    <SelectItem key={c.code} value={c.code}>
+                      {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+        </div>
+
+        {/* A light three-column look at the work — no SQL yet. */}
+        <div className="overflow-x-auto">
+          <Table className="w-full table-fixed [&_tbody_tr:nth-child(even)]:bg-muted/40">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="w-[40%] px-6">Return type</TableHead>
+                <TableHead className="w-[35%] px-6">Box number</TableHead>
+                <TableHead className="w-[25%] px-6">Status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {paged.map((q) => (
+                <TableRow key={q.id} className="hover:bg-transparent">
+                  <TableCell className="px-6 py-3 text-muted-foreground">{q.returnType}</TableCell>
+                  <TableCell className="px-6 py-3">
+                    <span className="font-medium text-foreground">{q.boxName}</span>
+                  </TableCell>
+                  <TableCell className="px-6 py-3">
+                    <StatusBadge status={boxLifecycle(q.id)} />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+
+        {pageCount > 1 && (
+          <div className="flex items-center justify-end border-t border-border p-4">
+            <Pager page={pageNow} pageCount={pageCount} onPageChange={setPage} />
+          </div>
+        )}
+      </div>
+
+      {/* Continue — hands off to Fin's loading pass, then the full builder. */}
+      <div className="flex items-center justify-between gap-4">
+        <p className="text-[13px] text-muted-foreground">
+          Continue to build and review the SQL for each box.
+        </p>
+        <Button onClick={onContinue}>
+          Continue <ArrowRight />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/* ── Stat tiles for the dashboard header, matching the Approvals screen ──────── */
+const TILE_TONE: Record<"attention" | "neutral" | "risk" | "settled", string> = {
+  attention: "bg-attention-quiet text-attention-foreground",
+  neutral: "bg-muted text-muted-foreground",
+  risk: "bg-risk-quiet text-risk-foreground",
+  settled: "bg-settled-quiet text-settled-foreground",
+};
+
+function StatTile({
+  label,
+  value,
+  tone,
+  icon,
+}: {
+  label: string;
+  value: React.ReactNode;
+  tone: "attention" | "neutral" | "risk" | "settled";
+  icon: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm text-muted-foreground">{label}</span>
+        <span
+          className={cn(
+            "flex size-7 shrink-0 items-center justify-center rounded-full [&_svg]:size-3.5",
+            TILE_TONE[tone],
+          )}
+        >
+          {icon}
+        </span>
+      </div>
+      <span className="text-2xl font-semibold text-foreground" data-numeric>
+        {value}
+      </span>
+    </div>
   );
 }
 
@@ -614,12 +914,17 @@ function QueryTableRow({
   const conf = queryConfidence(q);
   return (
     <TableRow className="align-top">
-      <TableCell className="pl-5 pr-0 pt-5">
+      <TableCell className="pl-6 pr-0 pt-5">
         <Checkbox checked={selected} onCheckedChange={onToggle} aria-label={`Select ${q.boxName}`} />
       </TableCell>
 
+      {/* Return type — which form this box belongs to */}
+      <TableCell className="px-6 pt-5">
+        <span className="text-[13px] font-medium text-foreground">{q.returnType}</span>
+      </TableCell>
+
       {/* Box number */}
-      <TableCell className="px-4 pt-5">
+      <TableCell className="px-6 pt-5">
         <div className="flex flex-col items-start gap-0.5">
           <code className="font-mono text-[13px] font-medium text-primary">{q.boxName}</code>
           <span className="text-[13px] text-muted-foreground">{humanName(q)}</span>
@@ -627,24 +932,28 @@ function QueryTableRow({
       </TableCell>
 
       {/* Confidence — its own column, consistent with the other steps */}
-      <TableCell className="px-4 pt-5">
+      <TableCell className="px-6 pt-5">
         <ConfidenceBadge level={conf.level} reason={conf.reason} />
       </TableCell>
 
-      {/* Calculation rule — the source SQL from the field map */}
-      <TableCell className="py-4 pl-10 pr-4">
+      {/* Calculation rule — a plain-English reading of the box's calculation;
+         the SQL itself is generated into the next column. */}
+      <TableCell className="px-6 py-4">
         <p className="mb-1.5 text-[13px] text-muted-foreground">Calculated from the field map</p>
-        <SqlView sql={q.query} muted />
+        <p className="text-sm leading-relaxed text-foreground">
+          {describeCalculation(q)}
+        </p>
       </TableCell>
 
-      {/* SQL query — generated from the rule, nudged in from the column edge */}
-      <TableCell className="py-4 pl-10 pr-5">
+      {/* SQL query — generated from the rule; the placeholder fills the column
+         so the cell matches the generated SQL block and leaves no empty gap. */}
+      <TableCell className="px-6 py-4">
         {ready ? (
           <SqlView sql={sql} />
         ) : (
-          <span className="inline-flex items-center rounded-md border border-dashed border-border px-2 py-1 text-[13px] text-muted-foreground">
+          <div className="flex min-h-[3.25rem] w-full items-center justify-center rounded-lg border border-dashed border-border bg-muted/30 px-3 py-2 text-[13px] text-muted-foreground">
             Not generated
-          </span>
+          </div>
         )}
       </TableCell>
     </TableRow>

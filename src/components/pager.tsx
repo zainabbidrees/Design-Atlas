@@ -14,39 +14,35 @@ import {
 
 /* ── Pager ───────────────────────────────────────────────────────────────────
    One pager for the whole app so every list — the Countries dashboard and each
-   onboarding step — reads the same: Previous · 1 · … · current±1 · … · last ·
-   Next. The first and last page always show; the current page sits between
-   ellipses once the list is long enough to need them. `page` and onPageChange
-   are 1-based. Renders nothing when there is only one page. */
+   onboarding step — reads the same: Previous · 1 · … · a short window · … ·
+   last · Next. The first and last page numbers are always shown in the same
+   spot (the consistent anchors), with the current page's window sliding between
+   them behind ellipses. `page` and onPageChange are 1-based. Renders nothing
+   when there is only one page. */
 
 function range(start: number, end: number): number[] {
   return Array.from({ length: Math.max(0, end - start + 1) }, (_, i) => start + i);
 }
 
-/* The sequence of page numbers (and "…" gaps) to show. `siblings` is how many
-   pages flank the current one. Short lists show every page; longer ones collapse
-   the far side(s) into an ellipsis, always keeping page 1 and the last page. */
+/* The sequence of page numbers (and "…" gaps) to show: always page 1 and the
+   last page as fixed anchors, with a tight window around the current page
+   between them — e.g. 1 2 … 9, and after paging forward 1 … 3 4 … 9. Short
+   lists (≤5 pages) just show every page. */
 export function paginationItems(
   current: number,
   total: number,
-  siblings = 1,
 ): (number | "ellipsis")[] {
-  // first + last + current + two sibling groups + up to two ellipses
-  const slots = siblings * 2 + 5;
-  if (total <= slots) return range(1, total);
+  if (total <= 5) return range(1, total);
 
-  const left = Math.max(current - siblings, 1);
-  const right = Math.min(current + siblings, total);
-  const showLeft = left > 2;
-  const showRight = right < total - 1;
-
-  if (!showLeft && showRight) {
-    return [...range(1, 3 + 2 * siblings), "ellipsis", total];
-  }
-  if (showLeft && !showRight) {
-    return [1, "ellipsis", ...range(total - (2 + 2 * siblings), total)];
-  }
-  return [1, "ellipsis", ...range(left, right), "ellipsis", total];
+  // Window around the current page, kept inside the first/last anchors.
+  const lo = Math.max(current - 1, 2);
+  const hi = Math.min(current + 1, total - 1);
+  const items: (number | "ellipsis")[] = [1];
+  if (lo > 2) items.push("ellipsis");
+  items.push(...range(lo, hi));
+  if (hi < total - 1) items.push("ellipsis");
+  items.push(total);
+  return items;
 }
 
 export function Pager({
