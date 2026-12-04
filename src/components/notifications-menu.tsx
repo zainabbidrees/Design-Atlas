@@ -30,6 +30,7 @@ import {
   type NotifTone,
   type ReadNotification,
 } from "@/lib/notifications";
+import { useMaintenance, maintenanceNotifications } from "@/app/maintenance/maint-store";
 
 /* The sidebar's notification bell + its pop-over feed. Lives in the General nav
    group alongside the other destinations, but it's a pop-over trigger, not a
@@ -58,7 +59,9 @@ const TONE: Record<NotifTone, string> = {
 };
 
 export function NotificationsMenu({ role }: { role: Role }) {
-  const { items, unread, markRead, markAllRead } = useNotifications(role);
+  const maint = useMaintenance();
+  const maintNotifs = React.useMemo(() => maintenanceNotifications(maint, role), [maint, role]);
+  const { items, unread, markRead, markAllRead } = useNotifications(role, maintNotifs);
 
   return (
     <SidebarMenuItem>

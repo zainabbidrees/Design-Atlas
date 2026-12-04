@@ -42,6 +42,7 @@ import {
   TriangleAlert,
   RotateCw,
   Lock,
+  Info,
 } from "lucide-react";
 import { countryName } from "@/lib/countries";
 import { PAGE_FRAME } from "@/lib/page-frame";
@@ -49,6 +50,7 @@ import { FlagChip } from "@/components/flag-chip";
 import { PageHeader } from "@/components/page-header";
 import { Fin } from "@/components/brand/fin";
 import { useRole, ROLE_LABEL, type Role } from "@/lib/approvals";
+import { useMaintenance, maintenanceAuditEntries } from "../maintenance/maint-store";
 import { USERS } from "@/lib/team";
 import {
   AUDIT_ENTRIES,
@@ -113,9 +115,39 @@ function Avatar({ name }: { name: string }) {
   );
 }
 
-/* A Before/After value in the table: muted em dash when absent, otherwise the
-   value, truncated with the full text on hover (shown in full in the details). */
-function ValueCell({ value, tone }: { value?: string; tone: "before" | "after" }) {
+/* The clean short label for a value: the part before the first delimiter
+   (": 15th of…", " (yearly…)", " − note_credito"), so a long value reads
+   "Deadline" / "Annual client listing" rather than a cut-off "…". */
+function shortLabel(v: string): string {
+  const t = v.trim();
+  // A natural label prefix before a delimiter (":", "(", a dash, …) — kept whole
+  // (e.g. "Annual client listing", "Deadline", "VAT return").
+  const cut = t.search(/[:([{/,–—−]/);
+  if (cut > 0) return t.slice(0, cut).trim() || t;
+  // No delimiter: if it's long (a filename, identifier or phrase) keep just the
+  // first token so the cell never shows a cut-off "…"; the full value is one click
+  // away in the drawer.
+  if (t.length > 16) {
+    const c2 = t.search(/[\s_.]/);
+    if (c2 > 0) return t.slice(0, c2).trim();
+  }
+  return t;
+}
+
+/* A Before/After value in the table: muted em dash when absent, otherwise a
+   short, clean label (never a cut-off "…"). When the value is long or was
+   shortened, an info button sits beside it that opens the full record in the
+   details drawer — so the table stays readable and the full text is one click
+   away. */
+function ValueCell({
+  value,
+  tone,
+  onInfo,
+}: {
+  value?: string;
+  tone: "before" | "after";
+  onInfo: () => void;
+}) {
   if (!value) {
     return (
       <span className="text-muted-foreground/60" aria-label="none">
@@ -123,15 +155,33 @@ function ValueCell({ value, tone }: { value?: string; tone: "before" | "after" }
       </span>
     );
   }
+  // Show the short label; a long or shortened value also gets the info button.
+  const label = shortLabel(value);
+  const showInfo = label !== value.trim() || value.length > 16;
   return (
-    <span
-      title={value}
-      className={`block truncate ${
-        tone === "after" ? "text-foreground" : "text-muted-foreground"
-      }`}
-      data-numeric
-    >
-      {value}
+    <span className="flex min-w-0 items-center gap-1.5">
+      <span
+        title={value}
+        className={`min-w-0 truncate ${
+          tone === "after" ? "text-foreground" : "text-muted-foreground"
+        }`}
+        data-numeric
+      >
+        {label}
+      </span>
+      {showInfo ? (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onInfo();
+          }}
+          aria-label="View full value"
+          className="shrink-0 rounded-sm text-muted-foreground/70 transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Info className="size-3.5" />
+        </button>
+      ) : null}
     </span>
   );
 }
@@ -291,22 +341,29 @@ export default function AuditLogPage() {
 
   const allow = canViewAudit(role);
 
+  // The live maintenance-stage entries (R10) merge in with the static log.
+  const maint = useMaintenance();
+  const allEntries = React.useMemo(
+    () => [...maintenanceAuditEntries(maint), ...AUDIT_ENTRIES],
+    [maint],
+  );
+
   // Filter options come from the log itself, so the selects only offer what's present.
-  const countryCodes = React.useMemo(() => auditCountryCodes().sort((a, b) =>
+  const countryCodes = React.useMemo(() => auditCountryCodes(allEntries).sort((a, b) =>
     countryName(a).localeCompare(countryName(b)),
-  ), []);
-  const userNames = React.useMemo(() => auditUserNames(), []);
+  ), [allEntries]);
+  const userNames = React.useMemo(() => auditUserNames(allEntries), [allEntries]);
 
   const dateKey = date ? dayKeyOfDate(date) : undefined;
 
   const filtered = React.useMemo(() => {
-    return AUDIT_ENTRIES.filter(
+    return allEntries.filter(
       (e) =>
         (country === ALL || e.countryCode === country) &&
         (user === ALL || e.user === user) &&
         (!dateKey || dayKey(e.at) === dateKey),
     ).sort(byNewest);
-  }, [country, user, dateKey]);
+  }, [allEntries, country, user, dateKey]);
 
   // Any filter change returns to page 1 so matches aren't hidden off-page (R4).
   React.useEffect(() => {
@@ -562,12 +619,20 @@ export default function AuditLogPage() {
 
                         {/* Before */}
                         <TableCell className="text-sm">
-                          <ValueCell value={entry.before} tone="before" />
+                          <ValueCell
+                            value={entry.before}
+                            tone="before"
+                            onInfo={() => setSelected(entry)}
+                          />
                         </TableCell>
 
                         {/* After */}
                         <TableCell className="text-sm">
-                          <ValueCell value={entry.after} tone="after" />
+                          <ValueCell
+                            value={entry.after}
+                            tone="after"
+                            onInfo={() => setSelected(entry)}
+                          />
                         </TableCell>
                       </TableRow>
                     );
@@ -587,8 +652,11 @@ export default function AuditLogPage() {
 
       {/* Row details (R5) */}
       <Sheet open={!!selected} onOpenChange={(o) => !o && setSelected(null)}>
-        <SheetContent className="w-full gap-0 sm:max-w-md">
-          <SheetHeader className="border-b border-border">
+        <SheetContent
+          side="right"
+          className="flex w-full flex-col gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[40rem]"
+        >
+          <SheetHeader className="gap-1 border-b border-border p-5">
             <SheetTitle className="flex items-center gap-2">
               <ScrollText className="size-4 text-primary" /> Entry details
             </SheetTitle>
@@ -597,7 +665,7 @@ export default function AuditLogPage() {
             </SheetDescription>
           </SheetHeader>
           {selected ? (
-            <div className="overflow-y-auto px-4 py-2">
+            <div className="flex-1 overflow-y-auto p-5">
               <EntryDetails entry={selected} />
             </div>
           ) : null}

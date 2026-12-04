@@ -41,9 +41,12 @@ import {
   MessageSquare,
   Globe,
   Minus,
+  Wrench,
 } from "lucide-react";
 import { Fin } from "@/components/brand/fin";
 import { PAGE_FRAME } from "@/lib/page-frame";
+import { useMaintenance, pendingMaintenanceApprovals } from "@/app/maintenance/maint-store";
+import { runProgress, acceptedCount, fmtDateTime } from "@/app/maintenance/maint-data";
 import {
   type Role,
   type Group,
@@ -282,6 +285,9 @@ export default function ApprovalsPage() {
                 <StatTile label="Sent back" value={rejectedN} tone="risk" icon={<RotateCcw />} />
                 <StatTile label="Approved" value={approvedN} tone="settled" icon={<Check />} />
               </div>
+
+              {/* Maintenance runs sent for approval (R8) — Tax Expert group only. */}
+              {group === "tax_expert" ? <MaintenanceApprovalSection /> : null}
 
               {queue.length === 0 ? (
                 <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-20 text-center">
@@ -663,6 +669,53 @@ function CountryApprovalSection({
       <p className="text-xs text-muted-foreground">
         Select Country and Tax Form Retrieval need no approval.
       </p>
+    </section>
+  );
+}
+
+/* The Maintenance approval queue (R8) — runs a Tax Consultant decided and sent
+   for a Tax Expert's approval. Review opens the maintenance review screen, which
+   shows approve / send-back for a pending run opened by an approver. */
+function MaintenanceApprovalSection() {
+  const maint = useMaintenance();
+  const pending = pendingMaintenanceApprovals(maint);
+  if (pending.length === 0) return null;
+  return (
+    <section className="flex flex-col gap-3">
+      <div className="flex items-center gap-2">
+        <Wrench className="size-4 text-primary" />
+        <h2 className="text-sm font-semibold text-foreground">Maintenance runs awaiting approval</h2>
+        <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+          {pending.length}
+        </span>
+      </div>
+      <div className="grid gap-4 md:grid-cols-2">
+        {pending.map(({ country, run }) => {
+          const { decided, total } = runProgress(run);
+          const accepted = acceptedCount(run);
+          return (
+            <div key={run.id} className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-col">
+                  <span className="font-medium text-foreground">{country.name}</span>
+                  <span className="text-xs text-muted-foreground">
+                    Maintenance run · {fmtDateTime(new Date(run.runAt))}
+                  </span>
+                </div>
+                <Badge variant="attention">Maintenance</Badge>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                {decided} of {total} changes decided · {accepted} to apply.
+              </p>
+              <Button asChild size="sm" className="w-fit gap-1.5">
+                <Link href={`/maintenance?country=${country.code}&run=${run.id}`}>
+                  <Eye className="size-4" /> Review
+                </Link>
+              </Button>
+            </div>
+          );
+        })}
+      </div>
     </section>
   );
 }

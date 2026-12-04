@@ -52,6 +52,7 @@ export const PERMISSION_GROUPS: PermGroup[] = [
     title: "Menu items",
     rows: [
       pair("menu.countries", "Countries"),
+      pair("menu.maintenance", "Maintenance"),
       pair("menu.approvals", "Approvals"),
       pair("menu.audit", "Audit log"),
     ],
@@ -77,6 +78,7 @@ export const PERMISSION_GROUPS: PermGroup[] = [
       single("action.approve-reject", "Approve / reject"),
       single("action.request-edit", "Request edit"),
       single("action.finalize-qb", "Finalize Query Builder"),
+      single("action.review-maintenance", "Review maintenance changes"),
     ],
   },
 ];
@@ -112,11 +114,13 @@ export function permissionLabel(id: string): string {
 }
 
 /* ── Role defaults (R5) — locked, always granted ───────────────────────────────
-   Encoded to the exact totals: Consultant 17, Expert 11, Developer 9, Admin 23.
-   Admin is every id. */
+   Encoded to the exact totals: Consultant 20, Expert 14, Developer 9, Admin 26.
+   The Maintenance ticket adds Maintenance View / Edit / Review maintenance
+   changes (+3) to every seat except Developer. Admin is every id. */
 const ROLE_DEFAULT_IDS: Record<RoleId, string[]> = {
   consultant: [
     "menu.countries.view", "menu.countries.edit", "menu.approvals.view",
+    "menu.maintenance.view", "menu.maintenance.edit",
     "step.select-country.view", "step.select-country.edit",
     "step.return-types.view", "step.return-types.edit",
     "step.form-retrieval.view", "step.form-retrieval.edit",
@@ -124,12 +128,14 @@ const ROLE_DEFAULT_IDS: Record<RoleId, string[]> = {
     "step.rules-generation.view", "step.rules-generation.edit",
     "step.query-builder.view",
     "action.start-onboarding", "action.send-approval", "action.request-edit",
+    "action.review-maintenance",
   ],
   tax_expert: [
     "menu.countries.view", "menu.approvals.view", "menu.approvals.edit", "menu.audit.view",
+    "menu.maintenance.view", "menu.maintenance.edit",
     "step.select-country.view", "step.return-types.view", "step.form-retrieval.view",
     "step.box-mapping.view", "step.rules-generation.view", "step.query-builder.view",
-    "action.approve-reject",
+    "action.approve-reject", "action.review-maintenance",
   ],
   developer: [
     "menu.countries.view",

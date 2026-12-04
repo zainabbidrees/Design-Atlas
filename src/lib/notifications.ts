@@ -261,13 +261,21 @@ export type ReadNotification = Notification & { read: boolean };
 
 /* The feed for a seat, each item carrying its live read flag, plus the unread
    tally and the two actions. Re-reads whenever read-state changes in any tab. */
-export function useNotifications(role: Role): {
+export function useNotifications(
+  role: Role,
+  // Extra, live notifications (e.g. maintenance events) merged ahead of the role
+  // fixtures and newest first. Read-state is shared with the fixtures.
+  extra: Notification[] = [],
+): {
   items: ReadNotification[];
   unread: number;
   markRead: (id: string) => void;
   markAllRead: () => void;
 } {
-  const base = ROLE_NOTIFICATIONS[role] ?? [];
+  const base = React.useMemo(
+    () => [...extra, ...(ROLE_NOTIFICATIONS[role] ?? [])],
+    [extra, role],
+  );
   const [read, setRead] = React.useState<Record<string, true>>({});
 
   React.useEffect(() => {

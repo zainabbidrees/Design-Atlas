@@ -28,6 +28,8 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuLabel,
+  DropdownMenuCheckboxItem,
 } from "@/components/ui/dropdown-menu";
 import { Pager } from "@/components/pager";
 import Link from "next/link";
@@ -61,6 +63,7 @@ import {
   Ban,
   Power,
   Lock,
+  ListFilter,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -82,6 +85,79 @@ import {
 
 const PAGE_SIZE = 8;
 type StatusFilter = "all" | "active" | "inactive";
+
+const ROLE_FILTER_ORDER: RoleId[] = ["admin", "consultant", "tax_expert", "developer"];
+
+/* The Role column header doubles as a filter — same pattern as the Permissions
+   table and the confidence filter on the onboarding steps: a label + funnel that
+   opens a checkbox list, multi-select, with per-role counts. */
+function RoleFilterHeader({
+  active,
+  onChange,
+  counts,
+}: {
+  active: Set<RoleId>;
+  onChange: (next: Set<RoleId>) => void;
+  counts: Record<RoleId, number>;
+}) {
+  const on = active.size > 0;
+  const toggle = (r: RoleId) => {
+    const next = new Set(active);
+    if (next.has(r)) next.delete(r);
+    else next.add(r);
+    onChange(next);
+  };
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={on ? `Filter by role (${active.size} selected)` : "Filter by role"}
+          className={`inline-flex items-center gap-1.5 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
+            on ? "text-primary" : "hover:text-foreground"
+          }`}
+        >
+          Role
+          <span
+            className={`inline-flex items-center gap-0.5 rounded-sm px-1 py-0.5 ${
+              on ? "bg-primary/10" : ""
+            }`}
+          >
+            <ListFilter className="size-3.5" aria-hidden />
+            {on && (
+              <span data-numeric className="text-[10px] font-semibold leading-none">
+                {active.size}
+              </span>
+            )}
+          </span>
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-52">
+        <DropdownMenuLabel className="text-xs text-muted-foreground">Filter by role</DropdownMenuLabel>
+        {ROLE_FILTER_ORDER.map((r) => (
+          <DropdownMenuCheckboxItem
+            key={r}
+            checked={active.has(r)}
+            disabled={counts[r] === 0}
+            onCheckedChange={() => toggle(r)}
+            onSelect={(e) => e.preventDefault()}
+          >
+            <span>{ROLE_LABEL[r]}</span>
+            <span data-numeric className="ml-auto text-xs text-muted-foreground">
+              {counts[r]}
+            </span>
+          </DropdownMenuCheckboxItem>
+        ))}
+        {on ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => onChange(new Set())}>Clear filter</DropdownMenuItem>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 /* ── Primitives ─────────────────────────────────────────────────────────────── */
 function StatCard({
@@ -175,7 +251,7 @@ export default function ConfigurationUsersPage() {
   const [loading, setLoading] = useState(true);
   const [users, setUsers] = useState(USERS);
   const [query, setQuery] = useState("");
-  const [roleFilter, setRoleFilter] = useState<RoleId | "all">("all");
+  const [roleFilter, setRoleFilter] = useState<Set<RoleId>>(new Set());
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [page, setPage] = useState(1);
   const [target, setTarget] = useState<{ user: ConfigUser; next: boolean } | null>(null);
@@ -195,12 +271,19 @@ export default function ConfigurationUsersPage() {
   const adminCount = users.filter((u) => u.role === "admin").length;
   const pct = (n: number) => (total ? Math.round((n / total) * 100) : 0);
 
+  // Count per role across the directory, shown in the role filter dropdown.
+  const roleCounts = useMemo(() => {
+    const c = { admin: 0, consultant: 0, tax_expert: 0, developer: 0 } as Record<RoleId, number>;
+    for (const u of users) c[u.role]++;
+    return c;
+  }, [users]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return users.filter(
       (u) =>
         (q === "" || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)) &&
-        (roleFilter === "all" || u.role === roleFilter) &&
+        (roleFilter.size === 0 || roleFilter.has(u.role)) &&
         (statusFilter === "all" || u.status === statusFilter),
     );
   }, [users, query, roleFilter, statusFilter]);
@@ -233,7 +316,7 @@ export default function ConfigurationUsersPage() {
     });
   }
 
-  const anyFilter = query !== "" || roleFilter !== "all" || statusFilter !== "all";
+  const anyFilter = query !== "" || roleFilter.size > 0 || statusFilter !== "all";
 
   return (
     <ConfigShell>
@@ -282,19 +365,6 @@ export default function ConfigurationUsersPage() {
             />
           </div>
           <div className="flex items-center gap-2">
-            <Select value={roleFilter} onValueChange={(v) => setRoleFilter(v as RoleId | "all")}>
-              <SelectTrigger className="h-9 w-[150px] bg-card">
-                <SelectValue placeholder="All Roles" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Roles</SelectItem>
-                {(Object.keys(ROLE_LABEL) as RoleId[]).map((r) => (
-                  <SelectItem key={r} value={r}>
-                    {ROLE_LABEL[r]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
             <Select
               value={statusFilter}
               onValueChange={(v) => setStatusFilter(v as StatusFilter)}
@@ -328,7 +398,7 @@ export default function ConfigurationUsersPage() {
                 className="mt-1"
                 onClick={() => {
                   setQuery("");
-                  setRoleFilter("all");
+                  setRoleFilter(new Set());
                   setStatusFilter("all");
                 }}
               >
@@ -343,7 +413,13 @@ export default function ConfigurationUsersPage() {
                 <TableRow>
                   <TableHead>User</TableHead>
                   <TableHead>Email</TableHead>
-                  <TableHead>Role</TableHead>
+                  <TableHead>
+                    <RoleFilterHeader
+                      active={roleFilter}
+                      onChange={setRoleFilter}
+                      counts={roleCounts}
+                    />
+                  </TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Joined</TableHead>
                   <TableHead className="w-12 text-right">Actions</TableHead>

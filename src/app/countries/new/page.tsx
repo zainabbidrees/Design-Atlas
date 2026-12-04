@@ -434,25 +434,13 @@ function OnboardCountryInner() {
   // Add a return type by hand from the modal: name is required, rationale and a
   // source URL are optional. It lands selected (so it carries forward), and its
   // source, if given, fills the row's Sources cell and is kept in the overlay.
-  function addReturnType({
-    name,
-    rationale,
-    sourceUrl,
-  }: {
-    name: string;
-    rationale: string;
-    sourceUrl: string;
-  }) {
+  function addReturnType({ name, rationale }: { name: string; rationale: string }) {
     const nm = name.trim();
     if (!nm) return;
     const id = `hand-${Date.now()}`;
-    const url = sourceUrl.trim();
-    const source: Source | null = url
-      ? { label: hostOf(url), url, authority: "Added by you", updated: "today", byHand: true }
-      : null;
     setExtra((p) => [
       ...p,
-      { id, name: nm, rationale: rationale.trim() || "Added by hand.", sources: source ? [source] : [] },
+      { id, name: nm, rationale: rationale.trim() || "Added by hand.", sources: [] },
     ]);
     setSelected((p) => ({ ...p, [id]: true }));
     toast.success(`Added “${nm}”`, { description: "It’s carried forward to every step." });
@@ -720,19 +708,9 @@ function OnboardCountryInner() {
                     </div>
                     {openReturns && (
                     <div id="returns-panel" className="flex flex-col gap-3 px-6 pb-6 sm:px-8 sm:pb-8">
-                      {/* Controls on top: how many carry forward, select / clear all,
-                          and add a return type. */}
+                      {/* Controls on top: add a return type. Select/clear-all now
+                          lives as the header checkbox over the row checkboxes. */}
                       <div className="flex flex-wrap items-center justify-end gap-3">
-                        {identified.length > 0 && (
-                          // One toggle: Clear all whenever anything is selected
-                          // (so unselect is always reachable), else Select all.
-                          <Button
-                            variant="outline"
-                            onClick={selectedCount > 0 ? clearAll : selectAll}
-                          >
-                            {selectedCount > 0 ? "Clear all" : "Select all"}
-                          </Button>
-                        )}
                         <AddReturnTypeDialog
                           existing={identified.map((r) => r.name)}
                           onAdd={addReturnType}
@@ -745,9 +723,20 @@ function OnboardCountryInner() {
                       <div className="-mx-6 overflow-x-auto px-6 sm:-mx-8 sm:px-8">
                       <ul className="min-w-[820px] divide-y divide-border border-y border-border">
                         <li className="flex items-center gap-6 py-2 text-xs font-medium text-muted-foreground">
-                          {/* Leading controls: select + rename + delete (width
-                              matches the checkbox-pencil-trash group on each row). */}
-                          <span className="w-[88px] shrink-0" aria-hidden />
+                          {/* Leading controls — the header checkbox selects or
+                              clears every row; its width matches the
+                              checkbox-pencil-trash group on each row. */}
+                          <span className="flex w-[88px] shrink-0 items-center">
+                            <Checkbox
+                              checked={
+                                allSelected ? true : selectedCount > 0 ? "indeterminate" : false
+                              }
+                              onCheckedChange={() => (allSelected ? clearAll() : selectAll())}
+                              disabled={identified.length === 0}
+                              aria-label={allSelected ? "Clear all" : "Select all"}
+                              className="shrink-0"
+                            />
+                          </span>
                           <span className="w-60 shrink-0">Return type</span>
                           <span className="min-w-0 flex-1 max-w-lg">Rationale</span>
                           <span className="w-44 shrink-0">Sources</span>
@@ -1034,22 +1023,20 @@ function AddUrlDialog({ onAdd }: { onAdd: (url: string) => void }) {
 }
 
 /* ── Add a return type by hand ───────────────────────────────────────────────────
-   Replaces the old catalogue dropdown: the expert names the return type, gives a
-   rationale, and can attach one source URL. On confirm it joins the Return types
-   list (selected, so it carries forward to every later step). Name is required and
-   can't duplicate one already identified; the source URL is only validated when
-   given. */
+   Replaces the old catalogue dropdown: the expert names the return type and gives
+   a rationale. On confirm it joins the Return types list (selected, so it carries
+   forward to every later step). Name is required and can't duplicate one already
+   identified; a rationale is required too. */
 function AddReturnTypeDialog({
   existing,
   onAdd,
 }: {
   existing: string[];
-  onAdd: (v: { name: string; rationale: string; sourceUrl: string }) => void;
+  onAdd: (v: { name: string; rationale: string }) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [rationale, setRationale] = useState("");
-  const [sourceUrl, setSourceUrl] = useState("");
   const [touched, setTouched] = useState(false);
 
   const taken = new Set(existing.map((n) => n.trim().toLowerCase()));
@@ -1057,12 +1044,10 @@ function AddReturnTypeDialog({
   const dupe = trimmed !== "" && taken.has(trimmed.toLowerCase());
   const nameError = trimmed === "" ? "Enter a return type name." : dupe ? "That return type is already listed." : "";
   const rationaleError = rationale.trim() === "" ? "Enter a rationale." : "";
-  const urlBad = sourceUrl.trim() !== "" && !/^https?:\/\/\S+\.\S+/.test(sourceUrl.trim());
 
   function reset() {
     setName("");
     setRationale("");
-    setSourceUrl("");
     setTouched(false);
   }
 
@@ -1115,18 +1100,6 @@ function AddReturnTypeDialog({
             />
             <FieldError>{touched && rationaleError ? rationaleError : undefined}</FieldError>
           </Field>
-          <Field data-invalid={touched && urlBad}>
-            <FieldLabel htmlFor="art-source">Source URL</FieldLabel>
-            <Input
-              id="art-source"
-              inputMode="url"
-              value={sourceUrl}
-              placeholder="https://… — optional"
-              aria-invalid={touched && urlBad}
-              onChange={(e) => setSourceUrl(e.target.value)}
-            />
-            <FieldError>{touched && urlBad ? "Enter a valid URL." : undefined}</FieldError>
-          </Field>
         </div>
         <DialogFooter>
           <DialogClose asChild>
@@ -1135,8 +1108,8 @@ function AddReturnTypeDialog({
           <Button
             onClick={() => {
               setTouched(true);
-              if (nameError !== "" || rationaleError !== "" || urlBad) return;
-              onAdd({ name: trimmed, rationale, sourceUrl });
+              if (nameError !== "" || rationaleError !== "") return;
+              onAdd({ name: trimmed, rationale });
               setOpen(false);
             }}
           >

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Check, Copy, Pencil, Trash2, X } from "lucide-react";
+import { Check, Copy, FileText, Pencil, Trash2, X } from "lucide-react";
 import { cn } from "cn";
 import {
   ConfidenceBadge,
@@ -63,6 +63,7 @@ export function RuleSheet({
   onCancel,
   onDuplicate,
   onDelete,
+  onView,
   onCellChange,
   addedColumn,
   onDeleteColumn,
@@ -104,6 +105,9 @@ export function RuleSheet({
   onCancel: (row: number) => void;
   onDuplicate: (row: number) => void;
   onDelete: (row: number) => void;
+  /** Opens the row's evidence drawer — where its values came from. The leading
+      document action, shown when given. */
+  onView?: (row: number) => void;
   onCellChange: (row: number, col: number, value: string) => void;
 }) {
   const headRef = React.useRef<HTMLTableRowElement>(null);
@@ -228,7 +232,28 @@ export function RuleSheet({
                       risk colour on hover only; at rest the actions are equal
                       and quiet. The pair holds the same width, so the columns
                       never shift. */}
-                  <span className="relative flex w-[104px] items-center gap-0.5">
+                  <span
+                    className={cn(
+                      "relative flex items-center gap-0.5",
+                      onView ? "w-[136px]" : "w-[104px]",
+                    )}
+                  >
+                    {/* Evidence — where this row's values came from. Leads the
+                        actions and stays available while a row is open. */}
+                    {onView && (
+                      <button
+                        type="button"
+                        onClick={() => onView(r)}
+                        aria-label={`Where ${name} came from`}
+                        title={`Where ${name} came from`}
+                        className={cn(
+                          ACTION,
+                          "text-muted-foreground/70 hover:bg-muted hover:text-foreground",
+                        )}
+                      >
+                        <FileText className="size-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => (editing ? onDone(r) : onEdit(r))}
@@ -280,7 +305,10 @@ export function RuleSheet({
                     {isChanged(r) && !editing && (
                       <span
                         aria-label="Unsaved changes"
-                        className="absolute left-[26px] top-0.5 size-1.5 rounded-full bg-brand"
+                        className={cn(
+                          "absolute top-0.5 size-1.5 rounded-full bg-brand",
+                          onView ? "left-[60px]" : "left-[26px]",
+                        )}
                       />
                     )}
                   </span>

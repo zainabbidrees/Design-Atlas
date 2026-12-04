@@ -13,6 +13,9 @@ import {
   Clock,
   Mail,
   Check,
+  FileText,
+  ArrowUpRight,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Pager } from "@/components/pager";
@@ -41,6 +44,13 @@ import {
   DialogClose,
 } from "@/components/ui/dialog";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import {
+  Drawer,
+  DrawerContent,
+  DrawerHeader,
+  DrawerTitle,
+  DrawerClose,
+} from "@/components/ui/drawer";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
@@ -72,6 +82,7 @@ import { matchesConfidence, tallyConfidence, type Scored, type Confidence } from
 import { RuleSheet, columnLetter } from "./rule-sheet";
 import { useRuleEdits, type SheetId, type ColumnType } from "./use-rule-edits";
 import { RATE_NOTES } from "./tax-rules-data";
+import { FORM_SOURCE, type FormSource } from "../rules/build-annotated";
 
 type Country = { code: string; name: string };
 // Step 5 — Tax Rules Generation screen.
@@ -97,6 +108,89 @@ const TYPE_LABELS: Record<ColumnType, string> = {
   boolean: "True / false",
   date: "Date",
 };
+
+/* The workbook every generated rule traces back to — the documented source in
+   tax-rules-data.ts. Named in the evidence drawer so a row points at where it
+   came from, never an invented reference. */
+const SOURCE_WORKBOOK = "HU_01012025_NA.xlsx";
+const SOURCE_SHEET: Record<SheetId, string> = {
+  rates: "Rates sheet",
+  sales: "Sale sheet",
+  purchases: "Purchase sheet",
+};
+
+/* The openable official source behind the generated rules — the same form the
+   step-four box mapping reads from, so the evidence drawer links out the way the
+   earlier screens do. The rules fill the periodic VAT return's boxes, so that
+   form leads; the annual return, then any other retrieved form, stand in when it
+   carries no link. Returns undefined when none has a URL (then no link shows). */
+const RULE_SOURCE_ORDER = ["VAT Return", "Annual VAT Return", "VIES Return"];
+function ruleFormSource(): FormSource | undefined {
+  for (const rt of RULE_SOURCE_ORDER) {
+    if (FORM_SOURCE[rt]?.url) return FORM_SOURCE[rt];
+  }
+  return Object.values(FORM_SOURCE).find((s) => s.url);
+}
+
+/** One evidence card: a group of the row's own fields, read straight from it. */
+type RuleEvidence = { field: string; facts: { label: string; value: string }[] };
+
+/* The evidence behind a generated row: the inputs it matches on, and the return
+   box it routes to. Every value is the row's own cell — nothing is invented. */
+function ruleEvidence(sheet: SheetId, columns: readonly string[], row: string[]): RuleEvidence[] {
+  const val = (name: string) => row[columns.indexOf(name)] ?? "";
+  const pick = (pairs: [string, string][]) =>
+    pairs.filter(([, v]) => v && v.trim() !== "").map(([label, value]) => ({ label, value }));
+
+  if (sheet === "rates") {
+    return [
+      {
+        field: "What this rate is",
+        facts: pick([
+          ["Rate", val("Rate")],
+          ["Code", val("Code")],
+          ["Value", val("Hungary")],
+          ["Start date", val("Start date")],
+          ["End date", val("End date")],
+        ]),
+      },
+    ];
+  }
+
+  const out: RuleEvidence[] = [
+    {
+      field: "What this rule matches",
+      facts: pick([
+        ["Transaction type", val("Transaction type2")],
+        ["Document Type", val("Document Type")],
+        ["Region", val("Region")],
+        ["Goods / Services", val("Goods/Services")],
+        ["Rate", val("Rate")],
+        ...(sheet === "purchases"
+          ? ([["Deductibility", val("Deductibility")]] as [string, string][])
+          : []),
+        ["Sub-category", val("sub_category")],
+      ]),
+    },
+  ];
+  const boxes = pick(
+    sheet === "sales"
+      ? [
+          ["Tax base box", val("VAT return box - OUT (TAX BASE)")],
+          ["Output tax box", val("VAT return box - OUT (OUTPUT TAX)")],
+          ["Box name", val("return_box_name")],
+        ]
+      : [
+          ["Input tax base box", val("VAT return box - IN (TAX BASE)")],
+          ["Deductible input tax box", val("VAT return box - IN (DEDUCTIBLE INPUT TAX)")],
+          ["Output tax base box", val("VAT return box - OUT (TAX BASE)")],
+          ["Output tax box", val("VAT return box - OUT (OUTPUT TAX)")],
+          ["Box name", val("return_box_name")],
+        ],
+  );
+  if (boxes.length) out.push({ field: "Where it reports to", facts: boxes });
+  return out;
+}
 
 /* The agent generating the rules as the step opens — the same shared AgentWorking
    view as the earlier steps (Fin cycles thinking → working → done, a progress bar
@@ -194,14 +288,14 @@ export function BuildView({ country }: { country: Country }) {
   const [goReady, setGoReady] = React.useState(false); // "Go to approvals" revealed
   const [decisionOpen, setDecisionOpen] = React.useState(false); // approved / changes modal
 
-  // On arrival, surface the right modal for where the approval stands — but never
-  // in read-only review mode, where the approver is only inspecting the step. A
-  // pending step reminds the consultant it's with the approver; a sent-back step
-  // surfaces the note so they can act on it. Neither freezes the screen.
+  // The waiting-on-approval gate belongs at the *end* of the step — it opens when
+  // the consultant sends it for approval (submitForReview), not on arrival. So
+  // moving in from step four onto a step that's already pending no longer pops it.
+  // Only a sent-back step surfaces on arrival, so the expert sees the reviewer's
+  // note and can act on it. Never in read-only review mode.
   React.useEffect(() => {
     if (review) return;
-    if (status === "pending") setGateOpen(true);
-    else if (status === "rejected") setDecisionOpen(true);
+    if (status === "rejected") setDecisionOpen(true);
   }, [status, review]);
 
   // The "Go to approvals" button surfaces a beat after the gate opens — the
@@ -239,6 +333,10 @@ export function BuildView({ country }: { country: Country }) {
   const current = SHEETS.find((s) => s.id === tab) ?? SHEETS[0];
 
   const edits = useRuleEdits();
+
+  /* The row whose evidence drawer is open, by its index in the current sheet;
+     it closes when the tab changes, since an index means a different row there. */
+  const [viewIdx, setViewIdx] = React.useState<number | null>(null);
 
   /* Each sheet keeps its own filter and page, so switching tabs keeps your
      place. Ten rows a page, so the page never runs long. */
@@ -424,7 +522,13 @@ export function BuildView({ country }: { country: Country }) {
               {/* The three generated sheets */}
               <div className="rounded-xl border border-border bg-card">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-5">
-                  <Tabs value={tab} onValueChange={(v) => setTab(v as SheetId)}>
+                  <Tabs
+                    value={tab}
+                    onValueChange={(v) => {
+                      setTab(v as SheetId);
+                      setViewIdx(null);
+                    }}
+                  >
                     <TabsList className="flex-wrap">
                       {SHEETS.map((s) => (
                         <TabTrigger key={s.id} value={s.id} label={s.label} n={counts[s.id]} />
@@ -486,6 +590,7 @@ export function BuildView({ country }: { country: Country }) {
                     onEdit={(r) => edits.openEdit(current.id, r)}
                     onDone={(r) => edits.commitEdit(current.id, r)}
                     onCancel={(r) => edits.cancelEdit(current.id, r)}
+                    onView={(r) => setViewIdx(r)}
                     onDuplicate={duplicateRow}
                     onDelete={(r) => {
                       setDeleteReason("");
@@ -631,6 +736,91 @@ export function BuildView({ country }: { country: Country }) {
           </div>
         </footer>
       </SidebarInset>
+
+      {/* Where these values came from — the shared evidence design (as step
+          four), with the source the generated row traces back to. */}
+      <Drawer direction="right" open={viewIdx !== null} onOpenChange={(o) => !o && setViewIdx(null)}>
+        <DrawerContent className="data-[vaul-drawer-direction=right]:sm:max-w-2xl">
+          {(() => {
+            const viewRow = viewIdx !== null ? edits.rows[current.id][viewIdx] : undefined;
+            return (
+              <>
+                <DrawerHeader className="flex flex-row items-start justify-between gap-4 border-b border-border p-6 text-left sm:px-8">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Fin state="done" size={48} className="shrink-0 text-primary" decorative />
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <DrawerTitle className="text-xl font-semibold text-foreground">
+                        Where these values came from
+                      </DrawerTitle>
+                      <p className="text-[13px] text-muted-foreground">
+                        The {current.label.toLowerCase().replace(/s$/, "")} rule on{" "}
+                        <span className="font-medium text-foreground">
+                          {viewRow ? nameOf(viewRow) : "this row"}
+                        </span>{" "}
+                        — read straight from the source workbook.
+                      </p>
+                    </div>
+                  </div>
+                  <DrawerClose asChild>
+                    <button
+                      type="button"
+                      aria-label="Close"
+                      className="shrink-0 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                    >
+                      <X className="size-5" aria-hidden />
+                    </button>
+                  </DrawerClose>
+                </DrawerHeader>
+                <div className="flex-1 overflow-auto">
+                  <div className="flex w-full flex-col gap-6 p-6 sm:p-8">
+                    {viewRow && (
+                      <>
+                        {(() => {
+                          const src = ruleFormSource();
+                          return (
+                            <section className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-6">
+                              <h3 className="text-sm font-semibold text-primary">Source</h3>
+                              {src?.url ? (
+                                <a
+                                  href={src.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex w-fit items-center gap-2 rounded-sm text-lg font-semibold text-primary underline underline-offset-4 outline-none hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring/50"
+                                >
+                                  <FileText className="size-5 shrink-0" aria-hidden />
+                                  {src.code} — {src.title}
+                                  <ArrowUpRight className="size-5 shrink-0" aria-hidden />
+                                  <span className="sr-only">(opens in a new tab)</span>
+                                </a>
+                              ) : (
+                                <span className="inline-flex w-fit items-center gap-2 text-lg font-semibold text-foreground">
+                                  <FileText className="size-5 shrink-0" aria-hidden />
+                                  {SOURCE_WORKBOOK} — {SOURCE_SHEET[current.id]}
+                                </span>
+                              )}
+                              <p className="text-[13px] text-muted-foreground">
+                                {src?.authority ?? "Fintua Comply · standardized VAT tax-rules workbook"}
+                              </p>
+                              {/* The derivation trace — which workbook sheet and rule this row is. */}
+                              <p className="inline-flex w-fit items-center gap-1.5 rounded-md bg-muted/70 px-2 py-1 text-[12px] font-medium text-muted-foreground">
+                                <FileText className="size-3.5 shrink-0" aria-hidden />
+                                {SOURCE_WORKBOOK} · {SOURCE_SHEET[current.id]} · {nameOf(viewRow)}
+                              </p>
+                            </section>
+                          );
+                        })()}
+                        {ruleEvidence(current.id, edits.columns[current.id], viewRow).map((ev) => (
+                          <EvidenceFacts key={ev.field} ev={ev} />
+                        ))}
+                      </>
+                    )}
+                  </div>
+                </div>
+              </>
+            );
+          })()}
+        </DrawerContent>
+      </Drawer>
 
       {/* Deleting keeps its why — the reason is kept with the record. */}
       <AlertDialog
@@ -881,6 +1071,28 @@ function DecisionCard({ request }: { request?: ApprovalRequest }) {
         <p className="text-xs text-muted-foreground">No note left.</p>
       )}
     </div>
+  );
+}
+
+/* One evidence card in the "Where these values came from" drawer — a field
+   group as a facts grid, the same design as the step-four evidence. */
+function EvidenceFacts({ ev }: { ev: RuleEvidence }) {
+  return (
+    <section className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-6">
+      <h3 className="text-sm font-semibold text-primary">{ev.field}</h3>
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-2 rounded-lg bg-muted/50 p-4 ring-1 ring-inset ring-border/60">
+        {ev.facts.map((f) => (
+          <div key={f.label} className="flex flex-col gap-0.5">
+            <dt className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+              {f.label}
+            </dt>
+            <dd className="text-sm font-medium text-foreground" data-numeric>
+              {f.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 

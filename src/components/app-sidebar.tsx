@@ -36,6 +36,7 @@ import {
 import {
   Globe,
   Database,
+  Wrench,
   ClipboardCheck,
   ScrollText,
   Settings,
@@ -65,6 +66,7 @@ import {
 export type NavKey =
   | "countries"
   | "query-builder"
+  | "maintenance"
   | "approvals"
   | "audit"
   | "settings"
@@ -76,6 +78,7 @@ const CONSULTANT_PATH_KEY = "atlas:consultant:lastPath";
 const NAV: { key: NavKey; icon: typeof Globe; label: string; href: string }[] = [
   { key: "countries", icon: Globe, label: "Countries", href: "/countries" },
   { key: "query-builder", icon: Database, label: "Query Builder", href: "/query-builder" },
+  { key: "maintenance", icon: Wrench, label: "Maintenance", href: "/maintenance" },
   { key: "approvals", icon: ClipboardCheck, label: "Approvals", href: "/approvals" },
   { key: "audit", icon: ScrollText, label: "Audit log", href: "/audit" },
 ];
@@ -140,7 +143,14 @@ export function AppSidebar({ active }: { active: NavKey }) {
   // sidebar item for seats without it — a Tax Consultant or Developer shouldn't
   // see a screen they can't open. (The page itself also guards on this.)
   const canSeeAudit = role === "tax_expert" || role === "admin";
-  const navItems = canSeeAudit ? NAV : NAV.filter((item) => item.key !== "audit");
+  // Maintenance View is held by every seat except Developers (R1). Hide the item
+  // for a Developer — the page guards on this too.
+  const canSeeMaintenance = role !== "developer";
+  const navItems = NAV.filter(
+    (item) =>
+      (item.key !== "audit" || canSeeAudit) &&
+      (item.key !== "maintenance" || canSeeMaintenance),
+  );
   return (
     <Sidebar collapsible="icon" className="border-r border-sidebar-border">
       <SidebarHeader>

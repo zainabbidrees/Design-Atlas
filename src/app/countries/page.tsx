@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Fin, type FinState } from "@/components/brand/fin";
 import { AppSidebar } from "@/components/app-sidebar";
 import { useApprovals, onboardedCountries } from "@/lib/approvals";
+import { useMaintenance, maintenanceCountryOverrides } from "../maintenance/maint-store";
 import {
   SidebarInset,
   SidebarProvider,
@@ -94,6 +95,7 @@ type StatusKind =
   | "ready"
   | "in-test"
   | "published"
+  | "maintenance-applied"
   | "draft";
 
 type Country = {
@@ -125,6 +127,7 @@ const STATUS: Record<
   ready: { label: "Ready to publish", variant: "neutral" },
   "in-test": { label: "In test", variant: "neutral" },
   published: { label: "Published", variant: "settled" },
+  "maintenance-applied": { label: "Maintenance changes applied", variant: "settled" },
   draft: { label: "Draft", variant: "outline" },
 };
 
@@ -137,6 +140,7 @@ const AGENT_STATE: Record<StatusKind, FinState> = {
   ready: "done",
   "in-test": "working",
   published: "done",
+  "maintenance-applied": "done",
   draft: "sleeping",
 };
 const AGENT_TONE: Record<StatusKind, string> = {
@@ -146,6 +150,7 @@ const AGENT_TONE: Record<StatusKind, string> = {
   ready: "text-settled-foreground",
   "in-test": "text-muted-foreground",
   published: "text-settled-foreground",
+  "maintenance-applied": "text-settled-foreground",
   draft: "text-muted-foreground/50",
 };
 const AGENT_LABEL: Record<StatusKind, string> = {
@@ -155,6 +160,7 @@ const AGENT_LABEL: Record<StatusKind, string> = {
   ready: "Approved — ready to publish",
   "in-test": "Agent is applying to the test environment",
   published: "Agent finished — published",
+  "maintenance-applied": "Maintenance changes applied",
   draft: "Agent is dormant",
 };
 
@@ -193,8 +199,8 @@ const FILTERS: {
   // "In progress" is everything still in the middle of the flow — being worked,
   // in test, with an approver, ready to publish, or a bare draft left part-way.
   // It folds the old "Progress" and "Drafts" cards into one.
-  { key: "inprogress", label: "In progress", tone: "neutral", icon: <RotateCw />, match: (c) => c.status !== "awaiting" && c.status !== "published" },
-  { key: "published", label: "Published", tone: "settled", icon: <Check />, match: (c) => c.status === "published" },
+  { key: "inprogress", label: "In progress", tone: "neutral", icon: <RotateCw />, match: (c) => c.status !== "awaiting" && c.status !== "published" && c.status !== "maintenance-applied" },
+  { key: "published", label: "Published", tone: "settled", icon: <Check />, match: (c) => c.status === "published" || c.status === "maintenance-applied" },
 ];
 
 /* Tone-tinted icon chip for the filter boxes (same palette as the dashboard
@@ -607,6 +613,7 @@ export default function CountriesPage() {
   // Countries freshly onboarded this session (every screen approved) join the
   // list as Published, newest first — alongside the pre-loaded fixtures.
   const { requests } = useApprovals();
+  const maint = useMaintenance();
   const liveCountries = useMemo(() => {
     const existing = new Set(countries.map((c) => c.code.toLowerCase()));
     const extra: Country[] = onboardedCountries(requests)
@@ -626,12 +633,27 @@ export default function CountriesPage() {
         activityAgo: "Just now",
         recency: 100,
       }));
-    return [...extra, ...countries];
-  }, [countries, requests]);
+    // A country whose latest maintenance run was published shows "Maintenance
+    // changes applied" with its bumped version (R8).
+    const overrides = maintenanceCountryOverrides(maint);
+    const merged = [...extra, ...countries].map((c) => {
+      const ov = overrides[c.code.toLowerCase()];
+      return ov?.applied
+        ? {
+            ...c,
+            status: "maintenance-applied" as StatusKind,
+            activity: `Maintenance changes applied — ${ov.version}`,
+          }
+        : c;
+    });
+    return merged;
+  }, [countries, requests, maint]);
 
   // Live stats, from the live list — never a diverging fixture (§3.2).
   const stats = useMemo(() => {
-    const published = liveCountries.filter((c) => c.status === "published").length;
+    const published = liveCountries.filter(
+      (c) => c.status === "published" || c.status === "maintenance-applied",
+    ).length;
     const awaiting = liveCountries.filter((c) => c.status === "awaiting").length;
     return { total: liveCountries.length, published, awaiting };
   }, [liveCountries]);
@@ -877,7 +899,7 @@ export default function CountriesPage() {
                               </TableCell>
                               <TableCell>
                                 <Badge variant={s.variant}>
-                                  {c.status === "published" && <Check />}
+                                  {(c.status === "published" || c.status === "maintenance-applied") && <Check />}
                                   {s.label}
                                 </Badge>
                               </TableCell>

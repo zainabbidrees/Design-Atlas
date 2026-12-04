@@ -14,6 +14,7 @@ import {
   Check,
   Globe,
   Database,
+  Wrench,
   ClipboardCheck,
   ScrollText,
   Settings as SettingsIcon,
@@ -44,6 +45,7 @@ import {
 const SCREEN_ICON: Record<ScreenKey, typeof Globe> = {
   countries: Globe,
   "query-builder": Database,
+  maintenance: Wrench,
   approvals: ClipboardCheck,
   audit: ScrollText,
 };

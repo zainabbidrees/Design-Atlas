@@ -75,6 +75,7 @@ export const MANAGEABLE_SCREENS: {
 }[] = [
   { key: "countries", label: "Countries", blurb: "Onboard and browse country workspaces" },
   { key: "query-builder", label: "Query Builder", blurb: "Build and test calculation SQL" },
+  { key: "maintenance", label: "Maintenance", blurb: "Re-check published countries and apply changes" },
   { key: "approvals", label: "Approvals", blurb: "Review and sign off submitted screens" },
   { key: "audit", label: "Audit log", blurb: "The workspace's activity history" },
 ];
@@ -86,10 +87,10 @@ export type ScreenAccess = Record<ScreenKey, boolean>;
    Expert, for instance, lands on Approvals and nothing else (the meeting's own
    example); an admin sees everything. */
 const ACCESS_BY_ROLE: Record<RoleId, ScreenKey[]> = {
-  consultant: ["countries", "query-builder", "audit"],
-  tax_expert: ["approvals"],
+  consultant: ["countries", "query-builder", "maintenance", "audit"],
+  tax_expert: ["maintenance", "approvals"],
   developer: ["query-builder", "approvals"],
-  admin: ["countries", "query-builder", "approvals", "audit"],
+  admin: ["countries", "query-builder", "maintenance", "approvals", "audit"],
 };
 
 function accessFor(role: RoleId, extra: ScreenKey[] = [], without: ScreenKey[] = []): ScreenAccess {

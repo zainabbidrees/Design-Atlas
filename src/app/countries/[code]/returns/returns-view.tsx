@@ -1322,9 +1322,14 @@ function AddRowDialog({
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
 
+  // Return type, frequency, deadline and non-working days are all required —
+  // a hand-added row must carry the same core schedule a researched one does.
+  const nwdFilled = nwd.trim() !== "";
+  const canAdd = Boolean(name && freq && deadline && nwdFilled);
+
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!name) return;
+    if (!canAdd) return;
     onAdd({
       name,
       freq,
@@ -1361,7 +1366,7 @@ function AddRowDialog({
             {/* return type — the one required value */}
             <Field className="sm:col-span-2">
               <FieldLabel className="text-[15px]">
-                Return type <span className="text-attention-foreground">*</span>
+                Return type <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
               </FieldLabel>
               <ReturnTypeCombobox
                 options={options}
@@ -1384,7 +1389,7 @@ function AddRowDialog({
             {/* filing frequency */}
             <Field>
               <FieldLabel htmlFor="a-freq" className="text-[15px]">
-                Filing frequency
+                Filing frequency <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
               </FieldLabel>
               <Select value={freq} onValueChange={setFreq}>
                 <SelectTrigger id="a-freq" className="h-11 w-full text-[15px]">
@@ -1403,7 +1408,7 @@ function AddRowDialog({
             {/* filing deadline + detail + next due */}
             <Field>
               <FieldLabel htmlFor="a-deadline" className="text-[15px]">
-                Filing deadline
+                Filing deadline <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
               </FieldLabel>
               <Select value={deadline} onValueChange={setDeadline}>
                 <SelectTrigger id="a-deadline" className="h-11 w-full text-[15px]">
@@ -1447,7 +1452,7 @@ function AddRowDialog({
             {/* non-working days */}
             <Field>
               <FieldLabel htmlFor="a-nwd" className="text-[15px]">
-                Non-working days
+                Non-working days <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
               </FieldLabel>
               <Input
                 id="a-nwd"
@@ -1458,7 +1463,7 @@ function AddRowDialog({
                 className="h-11 w-28 text-[15px]"
               />
               <p className="text-[13px] text-muted-foreground">
-                How many non-working days fall inside the filing window. Leave blank for none.
+                How many non-working days fall inside the filing window. Enter 0 if none.
               </p>
             </Field>
 
@@ -1542,7 +1547,7 @@ function AddRowDialog({
           <DialogClose asChild>
             <Button variant="ghost">Cancel</Button>
           </DialogClose>
-          <Button type="submit" form="add-row-form" disabled={!name}>
+          <Button type="submit" form="add-row-form" disabled={!canAdd}>
             <Plus /> Add row
           </Button>
         </DialogFooter>

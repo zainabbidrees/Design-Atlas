@@ -29,7 +29,8 @@ export type Stage =
   | "form_mapping"
   | "tax_rules"
   | "query_builder"
-  | "approval";
+  | "approval"
+  | "maintenance";
 
 export const STAGES: { key: Stage; label: string }[] = [
   { key: "select_country", label: "Select Country" },
@@ -39,6 +40,9 @@ export const STAGES: { key: Stage; label: string }[] = [
   { key: "tax_rules", label: "Tax Rules Generation" },
   { key: "query_builder", label: "Query Builder" },
   { key: "approval", label: "Approval" },
+  // Maintenance re-checks a published country and applies the changes the AI
+  // found — a stage in its own right, after the onboarding flow.
+  { key: "maintenance", label: "Maintenance" },
 ];
 
 export const STAGE_LABEL: Record<Stage, string> = Object.fromEntries(
@@ -65,6 +69,17 @@ export const STAGE_ACTIONS: Record<Stage, string[]> = {
     "Edit request approved",
     "Edit request rejected",
   ],
+  maintenance: [
+    "Schedule changed",
+    "Maintenance started",
+    "Alert acknowledged",
+    "Accepted change",
+    "Kept original",
+    "Sent for approval",
+    "Approved",
+    "Sent back",
+    "Published",
+  ],
 };
 
 /* The meaning layer for the Action pill — only approval outcomes and removals
@@ -77,12 +92,16 @@ const ACTION_TONE: Record<string, ActionTone> = {
   Approved: "settled",
   Finalized: "settled",
   "Edit request approved": "settled",
+  "Accepted change": "settled",
+  Published: "settled",
   Rejected: "risk",
   Removed: "risk",
   "Edit request rejected": "risk",
+  "Sent back": "risk",
   "Sent for approval": "attention",
   Resubmitted: "attention",
   "Requested edit": "attention",
+  "Maintenance started": "attention",
 };
 
 export function actionTone(action: string): ActionTone {

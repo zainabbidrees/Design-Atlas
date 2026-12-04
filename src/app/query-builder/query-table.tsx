@@ -35,6 +35,7 @@ import {
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { toast } from "sonner";
 import { useRole } from "@/lib/approvals";
+import { calcFlaggedBoxIds } from "@/app/maintenance/maint-store";
 import {
   PUBLISHED_COUNTRIES,
   QB_STATUS_LABEL,
@@ -56,7 +57,20 @@ const PAGE_SIZE = 8;
 export function QueryTable({ code, onBack }: { code: string; onBack: () => void }) {
   const country = PUBLISHED_COUNTRIES.find((c) => c.code === code);
   const fx = qbFixture(code);
-  const rows = React.useMemo<QBRow[]>(() => rowsForCountry(code), [code]);
+  // A published maintenance run can flag a box's calculation as changed (R8).
+  // Folded in from the maintenance store (which hydrates after mount), so the
+  // first server and client render match and only then does the flag appear.
+  const baseRows = React.useMemo<QBRow[]>(() => rowsForCountry(code), [code]);
+  // A published maintenance run can flag a box's calculation as changed (R8).
+  // Read from the (client-only) maintenance store after mount, so the first
+  // render matches the server and the flags fold in once hydrated.
+  const [maintFlags, setMaintFlags] = React.useState<ReadonlySet<string>>(() => new Set());
+  React.useEffect(() => {
+    setMaintFlags(calcFlaggedBoxIds(code));
+  }, [code]);
+  const rows: QBRow[] = maintFlags.size
+    ? baseRows.map((r) => (maintFlags.has(r.boxName) ? { ...r, calcChanged: true } : r))
+    : baseRows;
   const returnTypes = React.useMemo(() => returnTypesForCountry(code), [code]);
 
   const [role] = useRole();

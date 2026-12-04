@@ -164,7 +164,8 @@ export function rowsForCountry(code: string): QBRow[] {
       sql: q.query,
       seededSql: seeded ? q.query : "",
       // The flagged rows are the first N of the country's list, so the demo
-      // always has a concrete "Calculation changed" example to point at.
+      // always has a concrete "Calculation changed" example to point at. A
+      // published maintenance run can flag more — folded in by the view.
       calcChanged: i < fx.calcChangedCount,
     };
   });

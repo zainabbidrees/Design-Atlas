@@ -16,9 +16,6 @@ import {
   Download,
   Maximize2,
   Check,
-  X,
-  ArrowUpRight,
-  MoreHorizontal,
 } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
@@ -27,13 +24,6 @@ import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Drawer,
-  DrawerContent,
-  DrawerHeader,
-  DrawerTitle,
-  DrawerClose,
-} from "@/components/ui/drawer";
 import {
   Select,
   SelectTrigger,
@@ -107,7 +97,7 @@ import {
   type Cluster,
   type Status,
 } from "./annotated-form-data";
-import { buildAnnotatedForms, FORM_SOURCE } from "./build-annotated";
+import { buildAnnotatedForms } from "./build-annotated";
 import type { SchemaNode } from "../forms/forms-data";
 import { BOX_COLUMNS, FIELD_MAP_BY_RETURN } from "./field-map-data";
 import {
@@ -1239,7 +1229,6 @@ function BoxMappingCard({
   const [draft, setDraft] = React.useState<string[]>([]);
   const [deleteIdx, setDeleteIdx] = React.useState<number | null>(null);
   const [deleteReason, setDeleteReason] = React.useState("");
-  const [viewIdx, setViewIdx] = React.useState<number | null>(null);
   // Row selection (Mandatory fields tab) — a set of baseRows indices.
   const [selected, setSelected] = React.useState<Set<number>>(new Set());
 
@@ -1516,7 +1505,6 @@ function BoxMappingCard({
                           aria-label={`Select ${nameOf(i)}`}
                         />
                       )}
-                      <RowAction icon={FileText} label={`View ${nameOf(i)}`} onClick={() => setViewIdx(i)} />
                       {isEdit ? (
                         <RowAction icon={Check} label="Save row" highlight onClick={saveEdit} />
                       ) : (
@@ -1581,47 +1569,6 @@ function BoxMappingCard({
         />
       </div>
 
-      {/* View — where the box's values came from (the shared evidence design) */}
-      <Drawer direction="right" open={viewIdx !== null} onOpenChange={(o) => !o && setViewIdx(null)}>
-        <DrawerContent className="data-[vaul-drawer-direction=right]:sm:max-w-3xl">
-          <DrawerHeader className="flex flex-row items-start justify-between gap-4 border-b border-border p-6 text-left sm:px-8">
-            <div className="flex min-w-0 items-center gap-3">
-              <Fin state="done" size={48} className="shrink-0 text-primary" decorative />
-              <div className="flex min-w-0 flex-col gap-0.5">
-                <DrawerTitle className="text-xl font-semibold text-foreground">
-                  Where these values came from
-                </DrawerTitle>
-                <p className="text-[13px] text-muted-foreground">
-                  The mapping on{" "}
-                  <span className="font-medium text-foreground">{viewIdx !== null ? nameOf(viewIdx) : "this box"}</span>{" "}
-                  — the official form it reads from, and the wording it carries.
-                </p>
-              </div>
-            </div>
-            <DrawerClose asChild>
-              <button
-                type="button"
-                aria-label="Close"
-                className="shrink-0 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-              >
-                <X className="size-5" aria-hidden />
-              </button>
-            </DrawerClose>
-          </DrawerHeader>
-          <div className="flex-1 overflow-auto">
-            <div className="flex w-full flex-col gap-6 p-6 sm:p-8">
-              {viewIdx !== null &&
-                boxEvidence(baseRows[viewIdx], active.columns, returnType).map((ev) => (
-                  <BoxEvidenceSection key={ev.field} ev={ev} />
-                ))}
-              {viewIdx !== null && boxEvidence(baseRows[viewIdx], active.columns, returnType).length === 0 && (
-                <p className="text-sm text-muted-foreground">No source detail has been recorded for this box yet.</p>
-              )}
-            </div>
-          </div>
-        </DrawerContent>
-      </Drawer>
-
       {/* Delete — with a reason kept on the record */}
       <AlertDialog
         open={deleteIdx !== null}
@@ -1667,148 +1614,6 @@ function TabTrigger({ value, label, n }: { value: string; label: string; n: numb
         {n}
       </Badge>
     </TabsTrigger>
-  );
-}
-
-/* ── "Where these values came from" — the shared evidence design (as Step 3) ─── */
-
-type BoxEvidence = {
-  field: string;
-  source: { label: string; url?: string; authority: string; locator?: string };
-  quote?: string;
-  mono?: boolean;
-  context?: string;
-  facts?: { label: string; value: string }[];
-};
-
-/* Turn one real box row into evidence cards: the official form it reads from
-   (the source — bold + underlined), its exact wording, the calculation, and its
-   format flags. Everything is the box's own data; nothing is invented. */
-function boxEvidence(row: string[], columns: string[], returnType: string): BoxEvidence[] {
-  const val = (c: string) => row[columns.indexOf(c)] ?? "";
-  const src = FORM_SOURCE[returnType];
-  const formSource = (locator?: string): BoxEvidence["source"] =>
-    src
-      ? { label: `${src.code} — ${src.title}`, url: src.url, authority: src.authority, locator }
-      : { label: "Germany box database", authority: "Fintua Comply · box mapping", locator };
-  const out: BoxEvidence[] = [];
-
-  const desc = val("return_box_description");
-  const local = val("return_box_description_local_language");
-  if (desc || local) {
-    const locator = val("page_reference") || (val("position_nr") ? `Position ${val("position_nr")}` : undefined);
-    out.push({
-      field: "What the box reports",
-      source: formSource(locator),
-      quote: desc || local,
-      context: desc && local ? `Local wording — ${local}` : val("info_note") || undefined,
-    });
-  }
-
-  if (val("is_calculated") === "1" && val("calculation")) {
-    out.push({
-      field: "How it's calculated",
-      source: formSource(val("calculation_order") ? `Calculation order ${val("calculation_order")}` : undefined),
-      quote: val("calculation"),
-      mono: true,
-      context: "Computed, not entered by the filer.",
-    });
-  }
-
-  const facts: { label: string; value: string }[] = (
-    [
-      ["Data type", val("data_type")],
-      ["Return box value", val("return_box_value")],
-      [
-        "Rounded",
-        val("is_rounded") === "1"
-          ? `Yes${val("rounding_method") ? ` · method ${val("rounding_method")}` : ""}`
-          : val("is_rounded") === "0"
-            ? "No"
-            : "",
-      ],
-      ["Active", val("is_active") === "1" ? "Yes" : val("is_active") === "0" ? "No" : ""],
-      ["Position", val("position_nr")],
-    ] as [string, string][]
-  )
-    .filter(([, v]) => v)
-    .map(([label, value]) => ({ label, value }));
-  if (facts.length) {
-    out.push({ field: "Format & flags", source: formSource(), facts });
-  }
-
-  return out;
-}
-
-function BoxEvidenceSection({ ev }: { ev: BoxEvidence }) {
-  const [showContext, setShowContext] = React.useState(false);
-  return (
-    <section className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-6">
-      <h3 className="text-sm font-semibold text-primary">{ev.field}</h3>
-      {ev.source.url ? (
-        <a
-          href={ev.source.url}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex w-fit items-center gap-2 rounded-sm text-lg font-semibold text-primary underline underline-offset-4 outline-none hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring/50"
-        >
-          <FileText className="size-5 shrink-0" aria-hidden />
-          {ev.source.label}
-          <ArrowUpRight className="size-5 shrink-0" aria-hidden />
-          <span className="sr-only">(opens in a new tab)</span>
-        </a>
-      ) : (
-        <span className="inline-flex w-fit items-center gap-2 text-lg font-semibold text-foreground">
-          <FileText className="size-5 shrink-0" aria-hidden />
-          {ev.source.label}
-        </span>
-      )}
-      <p className="text-[13px] text-muted-foreground">{ev.source.authority}</p>
-
-      {ev.source.locator && (
-        <p className="inline-flex w-fit items-center gap-1.5 rounded-md bg-muted/70 px-2 py-1 text-[12px] font-medium text-muted-foreground">
-          <FileText className="size-3.5 shrink-0" aria-hidden />
-          {ev.source.locator}
-        </p>
-      )}
-
-      {ev.facts ? (
-        <dl className="mt-1 grid grid-cols-2 gap-x-6 gap-y-2 rounded-lg bg-muted/50 p-4 ring-1 ring-inset ring-border/60">
-          {ev.facts.map((f) => (
-            <div key={f.label} className="flex flex-col gap-0.5">
-              <dt className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{f.label}</dt>
-              <dd className="text-sm font-medium text-foreground" data-numeric>
-                {f.value}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      ) : (
-        <div className="mt-1 rounded-lg bg-muted/50 p-4 ring-1 ring-inset ring-border/60">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Quoted from the source</p>
-          <p className={cn("mt-2 leading-relaxed text-foreground", ev.mono ? "font-mono text-[12px] break-words" : "text-[15px] font-medium")}>
-            {ev.quote}
-          </p>
-        </div>
-      )}
-
-      {ev.context && (
-        <>
-          <button
-            type="button"
-            onClick={() => setShowContext((v) => !v)}
-            aria-expanded={showContext}
-            className="inline-flex w-fit items-center gap-2 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-          >
-            <MoreHorizontal className="size-4" aria-hidden />
-            {showContext ? "Hide context" : "Show in context"}
-          </button>
-          {showContext && (
-            <p className="rounded-lg bg-muted/40 p-3 text-[13px] leading-relaxed text-muted-foreground">{ev.context}</p>
-          )}
-        </>
-      )}
-    </section>
   );
 }
 
