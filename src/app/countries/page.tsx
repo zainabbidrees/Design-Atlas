@@ -121,7 +121,7 @@ const STATUS: Record<
   StatusKind,
   { label: string; variant: "attention" | "settled" | "neutral" | "outline" }
 > = {
-  awaiting: { label: "Awaiting you", variant: "attention" },
+  awaiting: { label: "Waiting for approval", variant: "attention" },
   "in-progress": { label: "In progress", variant: "neutral" },
   "with-approver": { label: "With approver", variant: "neutral" },
   ready: { label: "Ready to publish", variant: "neutral" },
@@ -130,6 +130,25 @@ const STATUS: Record<
   "maintenance-applied": { label: "Maintenance changes applied", variant: "settled" },
   draft: { label: "Draft", variant: "outline" },
 };
+
+/* Where a country row opens: the page for its current stage. The five onboarding
+   stages map to their own step route; stages past onboarding (Query Builder /
+   Approved / Published) open the last step read-only so the finished work shows,
+   rather than a dead country-root URL. */
+const STAGE_ROUTE: Record<string, string> = {
+  "Select Country": "new",
+  "Return Types": "returns",
+  "Tax Form Retrieval": "forms",
+  "Form Annotations & Box Mapping": "rules",
+  "Tax Rules Generation": "build",
+};
+function countryHref(c: Country): string {
+  const code = c.code.toLowerCase();
+  const route = STAGE_ROUTE[c.stage];
+  if (route === "new") return "/countries/new";
+  if (route) return `/countries/${code}/${route}?jump=1`;
+  return `/countries/${code}/build?view=1`;
+}
 
 /* Fin shows the agent's live work on each row — the state it defines, toned by
    meaning: amber when it needs you, green when done, quiet motion while working. */
@@ -840,8 +859,8 @@ export default function CountriesPage() {
                         <TableHead className="w-[13%]" aria-sort={ariaSort("name")}>
                           <SortHeader label="Country" k="name" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
-                        <TableHead className="w-[11%]">Status</TableHead>
-                        <TableHead className="w-[17%]" aria-sort={ariaSort("stageDone")}>
+                        <TableHead className="w-[15%] text-center">Status</TableHead>
+                        <TableHead className="w-[13%]" aria-sort={ariaSort("stageDone")}>
                           <SortHeader label="Stage" k="stageDone" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
                         <TableHead className="w-[9%]">Return types</TableHead>
@@ -890,14 +909,14 @@ export default function CountriesPage() {
                             >
                               <TableCell>
                                 <Link
-                                  href={`/countries/${c.code.toLowerCase()}`}
+                                  href={countryHref(c)}
                                   className="flex min-w-0 items-center gap-2.5 rounded-sm font-medium text-foreground outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring/50"
                                 >
                                   <FlagChip code={c.code} />
                                   <span className="truncate">{c.name}</span>
                                 </Link>
                               </TableCell>
-                              <TableCell>
+                              <TableCell className="text-center">
                                 <Badge variant={s.variant}>
                                   {(c.status === "published" || c.status === "maintenance-applied") && <Check />}
                                   {s.label}
@@ -975,7 +994,7 @@ export default function CountriesPage() {
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent align="end">
                                     <DropdownMenuItem asChild>
-                                      <Link href={`/countries/${c.code.toLowerCase()}`}>
+                                      <Link href={countryHref(c)}>
                                         <Eye /> Open
                                       </Link>
                                     </DropdownMenuItem>

@@ -939,7 +939,9 @@ export function ReturnTypesView({ code }: { code: string }) {
         <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
           <div className={`${PAGE_FRAME} flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between`}>
             <Button variant="ghost" asChild>
-              <Link href="/countries/new">
+              {/* Back to Step 1 — carry the country so it opens as the read-only
+                  snapshot (the expert has moved past Select Country). */}
+              <Link href={`/countries/new?resume=${country.code}`}>
                 <ChevronLeft /> Back
               </Link>
             </Button>

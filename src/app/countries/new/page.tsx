@@ -73,6 +73,7 @@ import {
   Plus,
   Pencil,
   Link2,
+  Lock,
   UploadCloud,
   FileText,
   X,
@@ -195,9 +196,18 @@ function OnboardCountryInner() {
   const params = useSearchParams();
   const reviewCode = params.get("review") ?? "";
   const review = params.has("view") && reviewCode !== "";
+  // Reached Step 1 again from a later step — the stepper carries `?resume=<code>`.
+  // The expert has already moved past this step, so it opens as a read-only
+  // snapshot (locked): they can look but not edit, and this applies to Step 1 only.
+  // Reached Step 1 again from a later step — the stepper's Select Country pill and
+  // Step 2's Back button both carry `?resume=<code>`. The expert has moved past
+  // this step, so it opens as a read-only snapshot (locked): look but don't edit.
+  const resumeCode = params.get("resume") ?? "";
+  const locked = !review && resumeCode !== "";
+  const readOnly = review || locked;
 
-  const [code, setCode] = useState(review ? reviewCode : "");
-  const [phase, setPhase] = useState<Phase>(review ? "done" : "pick");
+  const [code, setCode] = useState(review ? reviewCode : resumeCode || "");
+  const [phase, setPhase] = useState<Phase>(review || resumeCode ? "done" : "pick");
 
   // Results, populated when a run finishes.
   const [extraSources, setExtraSources] = useState<Source[]>([]);
@@ -250,6 +260,19 @@ function OnboardCountryInner() {
     setExtraSources(o.sources);
     setRemoved(new Set(o.removedReturnTypes));
     setMaterials(o.documents);
+    // Restore which return types carry forward (everything except the overlay's
+    // de-selected set), so a resumed or reviewed step shows the right checks
+    // instead of defaulting to none. In the normal flow the overlay is empty, so
+    // this just marks them all selected, and onReturnsDone keeps that.
+    const deselectedSet = new Set(o.deselected);
+    const sel: Record<string, boolean> = {};
+    returnTypeNamesForCountry(code).forEach((rt, i) => {
+      sel[slugify(rt) || `rt-${i}`] = !deselectedSet.has(rt);
+    });
+    o.addedReturnTypes.forEach((a, i) => {
+      sel[`hand-saved-${i}`] = !deselectedSet.has(a.name);
+    });
+    setSelected(sel);
     setLocalReady(true);
   }, [code]);
 
@@ -315,7 +338,9 @@ function OnboardCountryInner() {
   // forward (de-selected). Gated on `localReady` so it never overwrites a saved
   // draft before this step has hydrated from it.
   useEffect(() => {
-    if (!localReady || !code) return;
+    // Never write back in a read-only snapshot (review or locked) — the expert
+    // is only looking, so the curated set must stay exactly as they left it.
+    if (!localReady || !code || readOnly) return;
     const canonical = new Set(returnTypeNamesForCountry(code));
     updateOverlay((o) => ({
       ...o,
@@ -334,7 +359,7 @@ function OnboardCountryInner() {
       documents: materials,
     }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [localReady, code, extra, removed, selected, extraSources, materials, phase]);
+  }, [localReady, code, extra, removed, selected, extraSources, materials, phase, readOnly]);
 
   function startResearch() {
     if (!code) return;
@@ -494,11 +519,24 @@ function OnboardCountryInner() {
               </div>
             </div>
 
-            {/* Stepper */}
-            <OnboardStepper current={0} code={review ? reviewCode : undefined} review={review} />
+            {/* Stepper — pass the code when reviewing or locked so the expert can
+                still step forward from here (Step 1 stays read-only, the rest don't). */}
+            <OnboardStepper
+              current={0}
+              code={review ? reviewCode : locked ? resumeCode : undefined}
+              review={review}
+            />
 
             {review && <ViewOnlyBanner code={reviewCode} />}
-            <ReadOnlyFieldset active={review} className="flex flex-col gap-6">
+            {locked && (
+              <div className="flex items-center gap-2 rounded-xl border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+                <Lock className="size-4 shrink-0" aria-hidden />
+                <span>
+                  You&rsquo;ve moved on to Return Types, so this step is locked and read-only.
+                </span>
+              </div>
+            )}
+            <ReadOnlyFieldset active={readOnly} className="flex flex-col gap-6">
 
             {/* Pick a jurisdiction */}
             {phase === "pick" && (
@@ -648,10 +686,10 @@ function OnboardCountryInner() {
                           </li>
                         ))}
                       </ul>
-                      {/* Add URL and Continue only during the first-pass review —
-                          once Continue is pressed the sources are locked in, so
-                          neither control comes back on later phases. */}
-                      {phase === "sources" && (
+                      {/* Add URL and Continue stay available through the result
+                          phases — add a source any time, and Continue (re-)runs the
+                          pass that identifies the return types below. */}
+                      {(phase === "sources" || phase === "done") && (
                         <div className="flex flex-wrap items-center justify-end gap-3">
                           <AddUrlDialog onAdd={addSourceUrl} />
                           <Button onClick={continueToReturns}>

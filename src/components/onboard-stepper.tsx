@@ -35,8 +35,13 @@ export const ONBOARD_STEPS: { label: string }[] = [
    back or forward — straight from the bar. */
 function stepHref(index: number, code?: string, review?: boolean): string | undefined {
   // Select Country carries the country in `review` so that page knows which
-  // onboarding it is reviewing (its own URL has no country code).
-  if (index === 0) return review && code ? `/countries/new?review=${code}&view=1` : "/countries/new";
+  // onboarding it is reviewing (its own URL has no country code). Outside review,
+  // coming back to it from a later step carries `?resume=<code>` — the expert has
+  // moved past Step 1, so that page opens it as a read-only (locked) snapshot.
+  if (index === 0) {
+    if (review && code) return `/countries/new?review=${code}&view=1`;
+    return code ? `/countries/new?resume=${code}` : "/countries/new";
+  }
   if (!code) return undefined;
   const route = STEP_ROUTES[index];
   if (review) {
