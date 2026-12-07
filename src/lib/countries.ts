@@ -27,3 +27,10 @@ export const COUNTRY_NAMES: Record<string, string> = {
 export function countryName(code: string): string {
   return COUNTRY_NAMES[code.toLowerCase()] ?? code.toUpperCase();
 }
+
+/* True when `code` is a jurisdiction ATLAS recognises. Route segments use this to
+   guard the dynamic `[code]`, so an unknown code shows a "not found" state rather
+   than rendering a full wizard over fallback data. */
+export function isKnownCountry(code: string): boolean {
+  return code.toLowerCase() in COUNTRY_NAMES;
+}

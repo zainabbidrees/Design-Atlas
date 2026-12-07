@@ -47,9 +47,13 @@ export function ViewInDepth({
 
   return (
     <div className="flex flex-col gap-4">
-      <Button variant="ghost" size="sm" className="w-fit gap-1.5 px-2" onClick={onBack}>
-        <ChevronLeft className="size-4" /> Back to updates
-      </Button>
+      <button
+        type="button"
+        onClick={onBack}
+        className="inline-flex w-fit items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+      >
+        <ChevronLeft className="size-3.5" /> Back to updates
+      </button>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
         {/* Left — the change details + decision. Clicking it brings focus back to

@@ -364,3 +364,21 @@
 }
 
 /* mascot: Fin states (rebuilt) */
+
+/* Toasts (sonner): quiet elevation — a light border does the work, not a heavy
+   drop shadow. Targets sonner's own toast element so it overrides the library
+   default across the app. */
+[data-sonner-toast] {
+  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05) !important;
+}
+/* Sonner dims its title/description by default, which left the text barely
+   legible. Pin them to the theme's own text colours so toasts read clearly:
+   a near-black title and a muted — but AA-contrast — description. */
+[data-sonner-toast] [data-title] {
+  color: var(--popover-foreground) !important;
+  font-weight: 500;
+}
+[data-sonner-toast] [data-description] {
+  color: var(--muted-foreground) !important;
+  opacity: 1 !important;
+}

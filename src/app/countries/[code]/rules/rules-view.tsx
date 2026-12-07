@@ -16,14 +16,25 @@ import {
   Download,
   Maximize2,
   Check,
+  X,
+  ArrowUpRight,
+  MoreHorizontal,
 } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Pager } from "@/components/pager";
+import { StableHeight } from "@/components/stable-height";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Drawer,
+  DrawerContent,
+  DrawerHeader,
+  DrawerTitle,
+  DrawerClose,
+} from "@/components/ui/drawer";
 import {
   Select,
   SelectTrigger,
@@ -52,7 +63,6 @@ import {
 } from "@/components/ui/table";
 import {
   AlertDialog,
-  AlertDialogTrigger,
   AlertDialogContent,
   AlertDialogHeader,
   AlertDialogTitle,
@@ -97,7 +107,7 @@ import {
   type Cluster,
   type Status,
 } from "./annotated-form-data";
-import { buildAnnotatedForms } from "./build-annotated";
+import { buildAnnotatedForms, FORM_SOURCE } from "./build-annotated";
 import type { SchemaNode } from "../forms/forms-data";
 import { BOX_COLUMNS, FIELD_MAP_BY_RETURN } from "./field-map-data";
 import {
@@ -270,6 +280,11 @@ export function RulesView({ country }: { country: Country }) {
   const [addedByPage, setAddedByPage] = React.useState<Record<string, Record<number, AddedBox[]>>>({});
   // The open "Add a box" dialog: the pre-selected page index, or null for none.
   const [addBox, setAddBox] = React.useState<{ page: number | null } | null>(null);
+  // A row open for editing with empty required cells (reported up by the box
+  // table) blocks Continue; the two footer dialogs are controlled off it.
+  const [rowIncomplete, setRowIncomplete] = React.useState(false);
+  const [approveOpen, setApproveOpen] = React.useState(false);
+  const [blockOpen, setBlockOpen] = React.useState(false);
 
   // Build the annotated forms at runtime so they reflect the expert's Step-3 forms
   // (kept editions, manually-added forms, page selections). Hydrated after mount so
@@ -333,7 +348,8 @@ export function RulesView({ country }: { country: Country }) {
         ),
       placeholderRequired(name),
     ];
-    setTableOverrides((o) => ({ ...o, [key]: [...baseRows, row] }));
+    // Lead with the new box so a just-added row sits at the top of the field map.
+    setTableOverrides((o) => ({ ...o, [key]: [row, ...baseRows] }));
     if (page !== null) {
       setAddedByPage((a) => {
         const forRt = { ...(a[returnType] ?? {}) };
@@ -440,6 +456,7 @@ export function RulesView({ country }: { country: Country }) {
                 overrides={tableOverrides}
                 setOverrides={setTableOverrides}
                 onAddBox={() => setAddBox({ page: null })}
+                onIncomplete={setRowIncomplete}
               />
               </ReadOnlyFieldset>
             </div>
@@ -466,12 +483,35 @@ export function RulesView({ country }: { country: Country }) {
               >
                 Save changes
               </Button>
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button>
-                    Continue <ArrowRight />
-                  </Button>
-                </AlertDialogTrigger>
+              <Button onClick={() => (rowIncomplete ? setBlockOpen(true) : setApproveOpen(true))}>
+                Continue <ArrowRight />
+              </Button>
+
+              {/* Required-field gate — a row left open with empty cells holds the
+                  step; every field has to be filled in before continuing. */}
+              <AlertDialog open={blockOpen} onOpenChange={setBlockOpen}>
+                <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
+                  <AlertDialogHeader className="gap-3">
+                    <div className="flex items-center gap-3">
+                      <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+                      <AlertDialogTitle className="text-xl">
+                        Finish the row you&rsquo;re editing
+                      </AlertDialogTitle>
+                    </div>
+                    <AlertDialogDescription className="text-[15px] leading-relaxed">
+                      A box is still open with empty fields. Every field is required — fill in the
+                      remaining cells and save the row before you continue to the next step.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter className="-mx-6 -mb-6 p-6">
+                    <AlertDialogAction onClick={() => setBlockOpen(false)}>
+                      Back to the row
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+
+              <AlertDialog open={approveOpen} onOpenChange={setApproveOpen}>
                 <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
                   <AlertDialogHeader className="gap-3">
                     <div className="flex items-center gap-3">
@@ -481,9 +521,8 @@ export function RulesView({ country }: { country: Country }) {
                       </AlertDialogTitle>
                     </div>
                     <AlertDialogDescription className="text-[15px] leading-relaxed">
-                      I&rsquo;ll send this step&rsquo;s form annotations and box mapping to your
-                      reviewer for approval now, then take you on to Tax Rules Generation. Are you
-                      sure you want to confirm?
+                      Sends this step&rsquo;s form annotations and box mapping to your reviewer,
+                      then continues to Tax Rules Generation.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter className="-mx-6 -mb-6 p-6">
@@ -795,7 +834,7 @@ function PageViewer({
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="flex h-[90vh] w-[calc(100%-2rem)] max-w-[72rem] flex-col gap-0 overflow-hidden p-0 sm:max-w-[72rem]">
+      <DialogContent className="flex h-[96vh] w-[calc(100%-2rem)] max-w-[94rem] flex-col gap-0 overflow-hidden p-0 sm:max-w-[94rem]">
         <DialogHeader className="flex-row items-start justify-between gap-3 space-y-0 border-b border-border p-4 pr-12">
           <div className="flex flex-col gap-1 text-left">
             <DialogTitle className="text-base">{form.docTitle}</DialogTitle>
@@ -806,15 +845,9 @@ function PageViewer({
         </DialogHeader>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
-          {/* document */}
-          <div className="hidden flex-1 overflow-auto bg-muted/40 p-6 md:block">
-            <div className="relative mx-auto w-full max-w-[42rem] rounded-md border border-border bg-white shadow-sm">
-              <AnnotatedPaperPage page={page} showBoxes={showBoxes} base={11} />
-              {showBoxes &&
-                added
-                  .filter((b) => b.pos)
-                  .map((b) => <CoordRect key={b.name} rect={b.pos!} label={b.name} />)}
-            </div>
+          {/* document — scaled to fit so the whole page is visible at once */}
+          <div className="hidden flex-1 overflow-hidden bg-muted/40 p-6 md:block">
+            <FitAnnotatedPage page={page} showBoxes={showBoxes} added={added} />
           </div>
 
           {/* rail */}
@@ -904,6 +937,64 @@ function StatRow({ color, label, n }: { color: string; label: string; n: number 
 }
 
 /* ── The annotated paper renderer (thumbnail + viewer, one source of truth) ──── */
+
+/* The annotated page scaled to fit its container — the whole form is visible at
+   once (same approach as Step 3's FitPage), instead of a fixed-width page that
+   leaves the modal half-empty. The added-box overlays sit inside the scaled
+   paper so they move and size with it. */
+function FitAnnotatedPage({
+  page,
+  showBoxes,
+  added,
+  base = 11,
+}: {
+  page: AnnPage;
+  showBoxes: boolean;
+  added: AddedBox[];
+  base?: number;
+}) {
+  const REF_WIDTH = 672; // 42rem — the width the annotated layout was tuned at
+  const boxRef = React.useRef<HTMLDivElement>(null);
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const [fit, setFit] = React.useState({ scale: 1, w: REF_WIDTH, h: 0 });
+
+  React.useLayoutEffect(() => {
+    const box = boxRef.current;
+    const content = contentRef.current;
+    if (!box || !content) return;
+    const measure = () => {
+      const availW = box.clientWidth;
+      const availH = box.clientHeight;
+      const natH = content.offsetHeight; // pre-transform height at the reference width
+      if (!availW || !availH || !natH) return;
+      const scale = Math.min(availW / REF_WIDTH, availH / natH);
+      setFit({ scale, w: REF_WIDTH * scale, h: natH * scale });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(box);
+    ro.observe(content);
+    return () => ro.disconnect();
+  }, [page, showBoxes, added]);
+
+  return (
+    <div ref={boxRef} className="flex h-full w-full items-center justify-center overflow-hidden">
+      <div style={{ width: fit.w, height: fit.h }} className="relative">
+        <div
+          ref={contentRef}
+          style={{ width: REF_WIDTH, transform: `scale(${fit.scale})`, transformOrigin: "top left" }}
+          className="absolute left-0 top-0 rounded-md border border-border bg-white shadow-sm"
+        >
+          <AnnotatedPaperPage page={page} showBoxes={showBoxes} base={base} />
+          {showBoxes &&
+            added
+              .filter((b) => b.pos)
+              .map((b) => <CoordRect key={b.name} rect={b.pos!} label={b.name} />)}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function AnnotatedPaperPage({ page, showBoxes, base }: { page: AnnPage; showBoxes: boolean; base: number }) {
   return (
@@ -1209,6 +1300,7 @@ function BoxMappingCard({
   overrides,
   setOverrides,
   onAddBox,
+  onIncomplete,
 }: {
   returnType: string;
   // The onboarded country's ISO code, shown in the iso_code column (the source
@@ -1221,6 +1313,9 @@ function BoxMappingCard({
   overrides: Record<string, string[][]>;
   setOverrides: React.Dispatch<React.SetStateAction<Record<string, string[][]>>>;
   onAddBox: () => void;
+  // Reports up when a row is open for editing with empty required cells, so the
+  // footer's Continue can hold until the row is filled in.
+  onIncomplete: (v: boolean) => void;
 }) {
   const [filter, setFilter] = React.useState("");
   const [page, setPage] = React.useState(0);
@@ -1229,6 +1324,7 @@ function BoxMappingCard({
   const [draft, setDraft] = React.useState<string[]>([]);
   const [deleteIdx, setDeleteIdx] = React.useState<number | null>(null);
   const [deleteReason, setDeleteReason] = React.useState("");
+  const [viewIdx, setViewIdx] = React.useState<number | null>(null);
   // Row selection (Mandatory fields tab) — a set of baseRows indices.
   const [selected, setSelected] = React.useState<Set<number>>(new Set());
 
@@ -1321,6 +1417,16 @@ function BoxMappingCard({
     return 1;
   })();
   const nameOf = (i: number) => baseRows[i]?.[nameIdx] || "this row";
+
+  // A row open for editing with one or more empty cells (the is_active checkbox
+  // is never "empty") — every field is required, so Continue waits on it.
+  const editIncomplete =
+    editing !== null && draft.some((c, ci) => ci !== isActiveIdx && c.trim() === "");
+  React.useEffect(() => {
+    onIncomplete(editIncomplete);
+  }, [editIncomplete, onIncomplete]);
+  // Clear the gate when this card unmounts (tab/return-type swap mounts a fresh one).
+  React.useEffect(() => () => onIncomplete(false), [onIncomplete]);
 
   const q = filter.trim().toLowerCase();
   // Confidence counts + filter only apply on the field-map tab (the one with a
@@ -1446,6 +1552,7 @@ function BoxMappingCard({
         </div>
       </div>
 
+      <StableHeight>
       <Table>
         <TableHeader>
           <TableRow>
@@ -1505,6 +1612,9 @@ function BoxMappingCard({
                           aria-label={`Select ${nameOf(i)}`}
                         />
                       )}
+                      {tab !== "mandatory" && (
+                        <RowAction icon={FileText} label={`View ${nameOf(i)}`} onClick={() => setViewIdx(i)} />
+                      )}
                       {isEdit ? (
                         <RowAction icon={Check} label="Save row" highlight onClick={saveEdit} />
                       ) : (
@@ -1557,6 +1667,7 @@ function BoxMappingCard({
           )}
         </TableBody>
       </Table>
+      </StableHeight>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-4">
         <span className="text-sm text-attention-foreground" aria-live="polite">
@@ -1568,6 +1679,47 @@ function BoxMappingCard({
           onPageChange={(p) => setPage(p - 1)}
         />
       </div>
+
+      {/* View — where the box's values came from (the shared evidence design) */}
+      <Drawer direction="right" open={viewIdx !== null} onOpenChange={(o) => !o && setViewIdx(null)}>
+        <DrawerContent className="data-[vaul-drawer-direction=right]:sm:max-w-3xl">
+          <DrawerHeader className="flex flex-row items-start justify-between gap-4 border-b border-border p-6 text-left sm:px-8">
+            <div className="flex min-w-0 items-center gap-3">
+              <Fin state="done" size={48} className="shrink-0 text-primary" decorative />
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <DrawerTitle className="text-xl font-semibold text-foreground">
+                  Where these values came from
+                </DrawerTitle>
+                <p className="text-[13px] text-muted-foreground">
+                  The mapping on{" "}
+                  <span className="font-medium text-foreground">{viewIdx !== null ? nameOf(viewIdx) : "this box"}</span>{" "}
+                  — the official form it reads from, and the wording it carries.
+                </p>
+              </div>
+            </div>
+            <DrawerClose asChild>
+              <button
+                type="button"
+                aria-label="Close"
+                className="shrink-0 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                <X className="size-5" aria-hidden />
+              </button>
+            </DrawerClose>
+          </DrawerHeader>
+          <div className="flex-1 overflow-auto">
+            <div className="flex w-full flex-col gap-6 p-6 sm:p-8">
+              {viewIdx !== null &&
+                boxEvidence(baseRows[viewIdx], active.columns, returnType).map((ev) => (
+                  <BoxEvidenceSection key={ev.field} ev={ev} />
+                ))}
+              {viewIdx !== null && boxEvidence(baseRows[viewIdx], active.columns, returnType).length === 0 && (
+                <p className="text-sm text-muted-foreground">No source detail has been recorded for this box yet.</p>
+              )}
+            </div>
+          </div>
+        </DrawerContent>
+      </Drawer>
 
       {/* Delete — with a reason kept on the record */}
       <AlertDialog
@@ -1614,6 +1766,148 @@ function TabTrigger({ value, label, n }: { value: string; label: string; n: numb
         {n}
       </Badge>
     </TabsTrigger>
+  );
+}
+
+/* ── "Where these values came from" — the shared evidence design (as Step 3) ─── */
+
+type BoxEvidence = {
+  field: string;
+  source: { label: string; url?: string; authority: string; locator?: string };
+  quote?: string;
+  mono?: boolean;
+  context?: string;
+  facts?: { label: string; value: string }[];
+};
+
+/* Turn one real box row into evidence cards: the official form it reads from
+   (the source — bold + underlined), its exact wording, the calculation, and its
+   format flags. Everything is the box's own data; nothing is invented. */
+function boxEvidence(row: string[], columns: string[], returnType: string): BoxEvidence[] {
+  const val = (c: string) => row[columns.indexOf(c)] ?? "";
+  const src = FORM_SOURCE[returnType];
+  const formSource = (locator?: string): BoxEvidence["source"] =>
+    src
+      ? { label: `${src.code} — ${src.title}`, url: src.url, authority: src.authority, locator }
+      : { label: "Germany box database", authority: "Fintua Comply · box mapping", locator };
+  const out: BoxEvidence[] = [];
+
+  const desc = val("return_box_description");
+  const local = val("return_box_description_local_language");
+  if (desc || local) {
+    const locator = val("page_reference") || (val("position_nr") ? `Position ${val("position_nr")}` : undefined);
+    out.push({
+      field: "What the box reports",
+      source: formSource(locator),
+      quote: desc || local,
+      context: desc && local ? `Local wording — ${local}` : val("info_note") || undefined,
+    });
+  }
+
+  if (val("is_calculated") === "1" && val("calculation")) {
+    out.push({
+      field: "How it's calculated",
+      source: formSource(val("calculation_order") ? `Calculation order ${val("calculation_order")}` : undefined),
+      quote: val("calculation"),
+      mono: true,
+      context: "Computed, not entered by the filer.",
+    });
+  }
+
+  const facts: { label: string; value: string }[] = (
+    [
+      ["Data type", val("data_type")],
+      ["Return box value", val("return_box_value")],
+      [
+        "Rounded",
+        val("is_rounded") === "1"
+          ? `Yes${val("rounding_method") ? ` · method ${val("rounding_method")}` : ""}`
+          : val("is_rounded") === "0"
+            ? "No"
+            : "",
+      ],
+      ["Active", val("is_active") === "1" ? "Yes" : val("is_active") === "0" ? "No" : ""],
+      ["Position", val("position_nr")],
+    ] as [string, string][]
+  )
+    .filter(([, v]) => v)
+    .map(([label, value]) => ({ label, value }));
+  if (facts.length) {
+    out.push({ field: "Format & flags", source: formSource(), facts });
+  }
+
+  return out;
+}
+
+function BoxEvidenceSection({ ev }: { ev: BoxEvidence }) {
+  const [showContext, setShowContext] = React.useState(false);
+  return (
+    <section className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-6">
+      <h3 className="text-sm font-semibold text-primary">{ev.field}</h3>
+      {ev.source.url ? (
+        <a
+          href={ev.source.url}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex w-fit items-center gap-2 rounded-sm text-lg font-semibold text-primary underline underline-offset-4 outline-none hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <FileText className="size-5 shrink-0" aria-hidden />
+          {ev.source.label}
+          <ArrowUpRight className="size-5 shrink-0" aria-hidden />
+          <span className="sr-only">(opens in a new tab)</span>
+        </a>
+      ) : (
+        <span className="inline-flex w-fit items-center gap-2 text-lg font-semibold text-foreground">
+          <FileText className="size-5 shrink-0" aria-hidden />
+          {ev.source.label}
+        </span>
+      )}
+      <p className="text-[13px] text-muted-foreground">{ev.source.authority}</p>
+
+      {ev.source.locator && (
+        <p className="inline-flex w-fit items-center gap-1.5 rounded-md bg-muted/70 px-2 py-1 text-[12px] font-medium text-muted-foreground">
+          <FileText className="size-3.5 shrink-0" aria-hidden />
+          {ev.source.locator}
+        </p>
+      )}
+
+      {ev.facts ? (
+        <dl className="mt-1 grid grid-cols-2 gap-x-6 gap-y-2 rounded-lg bg-muted/50 p-4 ring-1 ring-inset ring-border/60">
+          {ev.facts.map((f) => (
+            <div key={f.label} className="flex flex-col gap-0.5">
+              <dt className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{f.label}</dt>
+              <dd className="text-sm font-medium text-foreground" data-numeric>
+                {f.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <div className="mt-1 rounded-lg bg-muted/50 p-4 ring-1 ring-inset ring-border/60">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Quoted from the source</p>
+          <p className={cn("mt-2 leading-relaxed text-foreground", ev.mono ? "font-mono text-[12px] break-words" : "text-[15px] font-medium")}>
+            {ev.quote}
+          </p>
+        </div>
+      )}
+
+      {ev.context && (
+        <>
+          <button
+            type="button"
+            onClick={() => setShowContext((v) => !v)}
+            aria-expanded={showContext}
+            className="inline-flex w-fit items-center gap-2 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            <MoreHorizontal className="size-4" aria-hidden />
+            {showContext ? "Hide context" : "Show in context"}
+          </button>
+          {showContext && (
+            <p className="rounded-lg bg-muted/40 p-3 text-[13px] leading-relaxed text-muted-foreground">{ev.context}</p>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -1669,6 +1963,33 @@ function BoxPositionField({
   const drawing = React.useRef(false);
   const start = React.useRef<{ x: number; y: number } | null>(null);
 
+  // The paper is scaled to fit the available crop area (same approach as the page
+  // viewer's FitAnnotatedPage), so the whole page is visible and large. The drag
+  // surface sits on the scaled box, so pointer→percent math stays correct.
+  const REF_WIDTH = 672; // 42rem — the width the annotated layout was tuned at
+  const fitRef = React.useRef<HTMLDivElement>(null);
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const [fit, setFit] = React.useState({ scale: 1, w: REF_WIDTH, h: 0 });
+
+  React.useLayoutEffect(() => {
+    const box = fitRef.current;
+    const content = contentRef.current;
+    if (!box || !content) return;
+    const measure = () => {
+      const availW = box.clientWidth;
+      const availH = box.clientHeight;
+      const natH = content.offsetHeight; // pre-transform height at the reference width
+      if (!availW || !availH || !natH) return;
+      const scale = Math.min(availW / REF_WIDTH, availH / natH);
+      setFit({ scale, w: REF_WIDTH * scale, h: natH * scale });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(box);
+    ro.observe(content);
+    return () => ro.disconnect();
+  }, [page]);
+
   // Pointer → page fraction, as a whole-percent point clamped to the page.
   function pointFromEvent(e: React.PointerEvent): { x: number; y: number } | null {
     const el = surfaceRef.current;
@@ -1695,17 +2016,26 @@ function BoxPositionField({
   ];
 
   return (
-    <div className="flex flex-col gap-2">
-      <div ref={surfaceRef} className="relative overflow-hidden rounded-lg border border-border bg-white">
-        <div className="pointer-events-none select-none">
-          <AnnotatedPaperPage page={page} showBoxes base={11} />
-          {pos && <CoordRect rect={pos} />}
-        </div>
-
-        {/* drag surface — press and drag to draw the rectangle; dragging again
-            redraws it from the new starting corner. */}
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
+      <div ref={fitRef} className="flex min-h-0 flex-1 items-center justify-center overflow-hidden">
         <div
-          className="absolute inset-0 cursor-crosshair touch-none"
+          ref={surfaceRef}
+          style={{ width: fit.w, height: fit.h }}
+          className="relative overflow-hidden rounded-lg border border-border bg-white shadow-sm"
+        >
+          <div
+            ref={contentRef}
+            style={{ width: REF_WIDTH, transform: `scale(${fit.scale})`, transformOrigin: "top left" }}
+            className="pointer-events-none absolute left-0 top-0 select-none"
+          >
+            <AnnotatedPaperPage page={page} showBoxes base={11} />
+          </div>
+          {pos && <CoordRect rect={pos} />}
+
+          {/* drag surface — press and drag to draw the rectangle; dragging again
+              redraws it from the new starting corner. */}
+          <div
+            className="absolute inset-0 cursor-crosshair touch-none"
           onPointerDown={(e) => {
             const p = pointFromEvent(e);
             if (!p) return;
@@ -1735,7 +2065,8 @@ function BoxPositionField({
             drawing.current = false;
             start.current = null;
           }}
-        />
+          />
+        </div>
       </div>
 
       <div className="flex flex-wrap items-end gap-3">
@@ -1838,7 +2169,7 @@ function AddBoxDialog({
   if (showPlacement) {
     return (
       <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-        <DialogContent className="flex h-[90vh] w-[calc(100%-2rem)] max-w-[72rem] flex-col gap-0 overflow-hidden p-0 sm:max-w-[72rem]">
+        <DialogContent className="flex h-[96vh] w-[calc(100%-2rem)] max-w-[94rem] flex-col gap-0 overflow-hidden p-0 sm:max-w-[94rem]">
           <DialogHeader className="space-y-1 border-b border-border p-4 pr-12 text-left">
             <DialogTitle className="text-primary">Add a box</DialogTitle>
             <DialogDescription>
@@ -1847,12 +2178,10 @@ function AddBoxDialog({
           </DialogHeader>
 
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
-            {/* big crop surface */}
-            <div className="flex-1 overflow-auto bg-muted/40 p-6">
+            {/* big crop surface — scaled to fit so the whole page is visible */}
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40 p-6">
               {page !== null ? (
-                <div className="mx-auto w-full max-w-[42rem]">
-                  <BoxPositionField key={page} page={pages[page]} pos={pos} onChange={setPos} />
-                </div>
+                <BoxPositionField key={page} page={pages[page]} pos={pos} onChange={setPos} />
               ) : (
                 <div className="grid h-full place-items-center">
                   <p className="rounded-lg border border-dashed border-border bg-background p-4 text-sm text-muted-foreground">

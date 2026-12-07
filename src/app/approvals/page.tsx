@@ -42,6 +42,7 @@ import {
   Globe,
   Minus,
   Wrench,
+  ArrowLeft,
 } from "lucide-react";
 import { Fin } from "@/components/brand/fin";
 import { PAGE_FRAME } from "@/lib/page-frame";
@@ -116,14 +117,19 @@ function StatTile({
   value,
   tone,
   icon,
+  onClick,
+  active = false,
 }: {
   label: string;
   value: number;
   tone: "attention" | "neutral" | "risk" | "settled";
   icon: React.ReactNode;
+  // When set, the tile becomes a button that switches the dashboard view.
+  onClick?: () => void;
+  active?: boolean;
 }) {
-  return (
-    <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+  const inner = (
+    <>
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm text-muted-foreground">{label}</span>
         <span className={`flex size-7 shrink-0 items-center justify-center rounded-full [&_svg]:size-3.5 ${TILE_TONE[tone]}`}>
@@ -133,7 +139,27 @@ function StatTile({
       <span className="text-2xl font-semibold text-foreground" data-numeric>
         {value}
       </span>
-    </div>
+    </>
+  );
+
+  if (!onClick) {
+    return (
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">{inner}</div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`flex flex-col gap-3 rounded-xl border bg-card p-4 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 ${
+        active
+          ? "border-primary/40 ring-2 ring-primary/25"
+          : "border-border hover:border-primary/30 hover:bg-muted/40"
+      }`}
+    >
+      {inner}
+    </button>
   );
 }
 
@@ -178,8 +204,10 @@ export default function ApprovalsPage() {
   // Only an approver has a queue here. The group IS the role for approvers.
   const group: Group | null = role === "consultant" || role === "admin" ? null : role;
 
-  // Every screen for this group, across all countries — pending and sent-back
-  // first (the to-do), then the ones already approved, so nothing is hidden.
+  // Every screen for this group, across all countries — the to-do first (pending,
+  // then sent-back), then the ones already approved, so nothing is hidden. Within
+  // a status the longest-waiting screen sorts to the top: oldest first is the
+  // review order, so the table reads as a priority list from the top down.
   const statusRank = (s: ScreenStatus) => (s === "approved" ? 2 : s === "rejected" ? 1 : 0);
   const queue = group
     ? requests
@@ -187,7 +215,7 @@ export default function ApprovalsPage() {
         .sort(
           (a, b) =>
             statusRank(a.status) - statusRank(b.status) ||
-            b.submittedAt.localeCompare(a.submittedAt),
+            a.submittedAt.localeCompare(b.submittedAt),
         )
     : [];
   const queueCountries = [...new Map(queue.map((r) => [r.code, r.country] as const))].map(
@@ -206,6 +234,14 @@ export default function ApprovalsPage() {
   const rejectedN = groupReqs.filter((r) => r.status === "rejected").length;
   const approvedN = groupReqs.filter((r) => r.status === "approved").length;
 
+  // Maintenance runs are a Tax Expert task (R8). They're their own thing, not a
+  // screen status, so the dashboard keeps them behind their own tile: clicking it
+  // swaps the body to the maintenance list and back.
+  const maint = useMaintenance();
+  const maintPending = group === "tax_expert" ? pendingMaintenanceApprovals(maint) : [];
+  const maintN = maintPending.length;
+  const [showMaintenance, setShowMaintenance] = React.useState(false);
+
   // The screen opened for full review (thread + decision) in a focused dialog —
   // keeps the dashboard itself to compact summary cards.
   const [reviewingId, setReviewingId] = React.useState<string | null>(null);
@@ -217,10 +253,11 @@ export default function ApprovalsPage() {
       <SidebarInset className="bg-card">
         <Toaster />
 
-        {/* Header — the admin's overview reads as a clean page, so it drops the
-            Pending Approvals chrome bar entirely (the sidebar carries its own
-            trigger and rail). Every other seat keeps the bar. */}
-        {role === "admin" ? null : (
+        {/* Header — only the consultant's own tracker keeps the Pending Approvals
+            chrome bar. The approver dashboards (Tax Expert, Developer) and the
+            admin overview read as clean pages, their own welcome header standing
+            in; the sidebar carries its own trigger and rail. */}
+        {role === "consultant" ? (
           <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
             <div className={`${PAGE_FRAME} flex items-center justify-between gap-4 py-4`}>
               <div className="flex items-center gap-3">
@@ -252,7 +289,7 @@ export default function ApprovalsPage() {
               ) : null}
             </div>
           </header>
-        )}
+        ) : null}
 
         {/* Body */}
         <main className={`${PAGE_FRAME} flex-1 py-6`}>
@@ -278,55 +315,88 @@ export default function ApprovalsPage() {
                 </div>
               </div>
 
-              {/* Overview tiles — the whole group's numbers at a glance */}
+              {/* Overview tiles. The first two also switch the view: "Awaiting
+                  review" shows the screen queue, "Maintenance" shows the runs —
+                  maintenance is its own task, not a screen status. (Only the Tax
+                  Expert group handles maintenance, so the switch is theirs.) */}
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                <StatTile label="Awaiting review" value={pendingN} tone="attention" icon={<Clock />} />
-                <StatTile label="Countries" value={queueCountries.length} tone="neutral" icon={<Globe />} />
+                <StatTile
+                  label="Awaiting review"
+                  value={pendingN}
+                  tone="attention"
+                  icon={<Clock />}
+                  onClick={group === "tax_expert" ? () => setShowMaintenance(false) : undefined}
+                  active={group === "tax_expert" && !showMaintenance}
+                />
+                <StatTile
+                  label="Maintenance"
+                  value={maintN}
+                  tone="neutral"
+                  icon={<Wrench />}
+                  onClick={group === "tax_expert" ? () => setShowMaintenance(true) : undefined}
+                  active={group === "tax_expert" && showMaintenance}
+                />
                 <StatTile label="Sent back" value={rejectedN} tone="risk" icon={<RotateCcw />} />
                 <StatTile label="Approved" value={approvedN} tone="settled" icon={<Check />} />
               </div>
 
-              {/* Maintenance runs sent for approval (R8) — Tax Expert group only. */}
-              {group === "tax_expert" ? <MaintenanceApprovalSection /> : null}
-
-              {queue.length === 0 ? (
-                <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-20 text-center">
-                  <Inbox className="size-8 text-muted-foreground" />
-                  <p className="text-sm text-muted-foreground">
-                    Nothing is waiting for the {GROUP_LABEL[group]} group right now.
-                  </p>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-4">
-                  {/* Country filter chips — "All" is the default dashboard view */}
-                  {queueCountries.length > 1 ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <FilterChip active={!activeFilter} onClick={() => setCountryFilter(null)}>
-                        All <ChipCount>{queue.length}</ChipCount>
-                      </FilterChip>
-                      {queueCountries.map((c) => (
-                        <FilterChip
-                          key={c.code}
-                          active={activeFilter === c.code}
-                          onClick={() => setCountryFilter(c.code)}
-                        >
-                          {c.country}{" "}
-                          <ChipCount>{queue.filter((r) => r.code === c.code).length}</ChipCount>
-                        </FilterChip>
-                      ))}
+              {/* The body switches between the two tasks, driven by the tiles:
+                  the screen review queue, or the maintenance runs on their own. */}
+              {showMaintenance ? (
+                <section className="flex flex-col gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setShowMaintenance(false)}
+                    className="inline-flex w-fit items-center gap-1.5 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                  >
+                    <ArrowLeft className="size-4" /> Back to review queue
+                  </button>
+                  {maintN > 0 ? (
+                    <MaintenanceApprovalSection />
+                  ) : (
+                    <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
+                      <Inbox className="size-8 text-muted-foreground" />
+                      <p className="text-sm text-muted-foreground">
+                        No maintenance runs are awaiting approval right now.
+                      </p>
                     </div>
-                  ) : null}
+                  )}
+                </section>
+              ) : (
+                <section className="flex flex-col gap-3">
+                  <h2 className="text-lg font-semibold text-foreground">Screens awaiting review</h2>
+                  {queue.length === 0 ? (
+                    <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
+                      <Inbox className="size-8 text-muted-foreground" />
+                      <p className="text-sm text-muted-foreground">
+                        Nothing is waiting for the {GROUP_LABEL[group]} group right now.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-4">
+                      {/* Country filter chips — "All" is the default dashboard view */}
+                      {queueCountries.length > 1 ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <FilterChip active={!activeFilter} onClick={() => setCountryFilter(null)}>
+                            All <ChipCount>{queue.length}</ChipCount>
+                          </FilterChip>
+                          {queueCountries.map((c) => (
+                            <FilterChip
+                              key={c.code}
+                              active={activeFilter === c.code}
+                              onClick={() => setCountryFilter(c.code)}
+                            >
+                              {c.country}{" "}
+                              <ChipCount>{queue.filter((r) => r.code === c.code).length}</ChipCount>
+                            </FilterChip>
+                          ))}
+                        </div>
+                      ) : null}
 
-                  <div className="grid gap-4 md:grid-cols-2">
-                    {shown.map((screen) => (
-                      <ScreenCard
-                        key={screen.id}
-                        screen={screen}
-                        onReview={() => setReviewingId(screen.id)}
-                      />
-                    ))}
-                  </div>
-                </div>
+                      <ScreenQueueTable rows={shown} onReview={setReviewingId} />
+                    </div>
+                  )}
+                </section>
               )}
             </div>
           )}
@@ -682,107 +752,166 @@ function MaintenanceApprovalSection() {
   if (pending.length === 0) return null;
   return (
     <section className="flex flex-col gap-3">
-      <div className="flex items-center gap-2">
-        <Wrench className="size-4 text-primary" />
-        <h2 className="text-sm font-semibold text-foreground">Maintenance runs awaiting approval</h2>
-        <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-          {pending.length}
-        </span>
+      <div className="flex items-start gap-3">
+        <Fin state="needs-input" size={38} title="Fin" className="shrink-0 text-primary" />
+        <div className="flex flex-col gap-1">
+          <h2 className="text-lg font-semibold text-foreground">
+            Maintenance runs awaiting approval
+          </h2>
+          <p className="max-w-[60ch] text-sm text-muted-foreground">
+            Fin re-checked these published countries. Approve a run to publish the new version.
+          </p>
+        </div>
       </div>
-      <div className="grid gap-4 md:grid-cols-2">
-        {pending.map(({ country, run }) => {
-          const { decided, total } = runProgress(run);
-          const accepted = acceptedCount(run);
-          return (
-            <div key={run.id} className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex flex-col">
-                  <span className="font-medium text-foreground">{country.name}</span>
-                  <span className="text-xs text-muted-foreground">
-                    Maintenance run · {fmtDateTime(new Date(run.runAt))}
-                  </span>
-                </div>
-                <Badge variant="attention">Maintenance</Badge>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                {decided} of {total} changes decided · {accepted} to apply.
-              </p>
-              <Button asChild size="sm" className="w-fit gap-1.5">
-                <Link href={`/maintenance?country=${country.code}&run=${run.id}`}>
-                  <Eye className="size-4" /> Review
-                </Link>
-              </Button>
-            </div>
-          );
-        })}
+      <div className="overflow-x-auto rounded-xl border border-border">
+        <Table className="[&_td]:px-4 [&_td]:py-4 [&_th]:px-4 [&_th]:py-3.5">
+          <TableHeader>
+            <TableRow className="border-b border-border hover:bg-transparent">
+              <TableHead>Country</TableHead>
+              <TableHead>Checked</TableHead>
+              <TableHead>Changes to apply</TableHead>
+              <TableHead className="text-right">Review</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {pending.map(({ country, run }, i) => {
+              const { decided, total } = runProgress(run);
+              const accepted = acceptedCount(run);
+              const zebra = i % 2 === 0 ? "bg-muted/50" : "";
+              return (
+                <TableRow key={run.id} className={`border-b border-border ${zebra}`}>
+                  <TableCell>
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-foreground">{country.name}</span>
+                      <Badge variant="attention">Maintenance</Badge>
+                    </div>
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
+                    {fmtDateTime(new Date(run.runAt))}
+                  </TableCell>
+                  <TableCell className="text-sm">
+                    <span className="font-medium text-foreground" data-numeric>
+                      {accepted}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {" "}
+                      change{accepted === 1 ? "" : "s"} to apply · {decided}/{total} reviewed
+                    </span>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex justify-end">
+                      <Button asChild size="sm" className="gap-1.5">
+                        <Link href={`/maintenance?country=${country.code}&run=${run.id}`}>
+                          <Eye className="size-4" /> Review
+                        </Link>
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
       </div>
     </section>
   );
 }
 
-/* A compact dashboard card for one submitted screen — country, status, title,
-   a one-line summary and meta, with Review (opens the full thread + decision in a
-   dialog) and Open (read-only). Keeps the dashboard light. */
-function ScreenCard({ screen, onReview }: { screen: ApprovalRequest; onReview: () => void }) {
-  const badge = STATUS_BADGE[screen.status];
-  const viewHref = screen.viewHref ?? `/countries/${screen.code}/${screen.route}?view`;
-  const dot =
-    screen.status === "rejected"
-      ? "bg-risk"
-      : screen.status === "approved"
-        ? "bg-settled"
-        : "bg-attention";
-  const comments = screen.messages.filter(
-    (m) => m.kind === "comment" || ((m.kind === "approved" || m.kind === "rejected") && m.body),
-  ).length;
-
+/* The approver's review queue as a table — one row per submitted screen, ordered
+   as a priority list (longest-waiting at the top). Country + screen in the first
+   cell, then status, who sent it, how long it's been waiting, the comment count,
+   and the actions: Review (opens the full thread + decision dialog) and Open
+   (read-only). The same table shape the consultant and admin see, so the whole
+   approvals area reads one way. */
+function ScreenQueueTable({
+  rows,
+  onReview,
+}: {
+  rows: ApprovalRequest[];
+  onReview: (id: string) => void;
+}) {
   return (
-    <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-          <span className={`size-1.5 rounded-full ${dot}`} aria-hidden />
-          {screen.country}
-        </span>
-        <Badge variant={badge.variant}>
-          {badge.icon}
-          {badge.label}
-        </Badge>
-      </div>
-
-      <div className="flex flex-col gap-1">
-        <h3 className="text-[15px] font-semibold text-foreground">{screen.stepLabel}</h3>
-        {screen.summary ? (
-          <p className="line-clamp-2 text-sm text-muted-foreground">{screen.summary}</p>
-        ) : null}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-        <span>
-          Requested by <span className="text-foreground">{screen.submittedBy.name}</span>
-        </span>
-        <span>· {fmtWhen(screen.submittedAt)}</span>
-        {screen.returnTypesCount ? (
-          <span data-numeric>
-            · {screen.returnTypesCount} return type{screen.returnTypesCount === 1 ? "" : "s"}
-          </span>
-        ) : null}
-      </div>
-
-      <div className="mt-1 flex items-center gap-2 border-t border-border pt-3">
-        <Button size="sm" onClick={onReview}>
-          Review
-        </Button>
-        <Button size="sm" variant="outline" asChild>
-          <Link href={viewHref}>
-            <Eye /> Open
-          </Link>
-        </Button>
-        {comments > 0 ? (
-          <span className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground">
-            <MessageSquare className="size-3.5" /> {comments}
-          </span>
-        ) : null}
-      </div>
+    <div className="overflow-x-auto rounded-xl border border-border">
+      <Table className="[&_td]:px-4 [&_td]:py-4 [&_th]:px-4 [&_th]:py-3.5">
+        <TableHeader>
+          <TableRow className="border-b border-border hover:bg-transparent">
+            <TableHead>Screen</TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead>Requested by</TableHead>
+            <TableHead>Waiting</TableHead>
+            <TableHead>Comments</TableHead>
+            <TableHead className="text-right">Review</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map((screen, i) => {
+            const badge = STATUS_BADGE[screen.status];
+            const viewHref = screen.viewHref ?? `/countries/${screen.code}/${screen.route}?view`;
+            const dot =
+              screen.status === "rejected"
+                ? "bg-risk"
+                : screen.status === "approved"
+                  ? "bg-settled"
+                  : "bg-attention";
+            const comments = screen.messages.filter(
+              (m) =>
+                m.kind === "comment" ||
+                ((m.kind === "approved" || m.kind === "rejected") && m.body),
+            ).length;
+            const zebra = i % 2 === 0 ? "bg-muted/50" : "";
+            return (
+              <TableRow key={screen.id} className={`border-b border-border ${zebra}`}>
+                <TableCell>
+                  <div className="flex flex-col gap-1">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                      <span className={`size-1.5 rounded-full ${dot}`} aria-hidden />
+                      {screen.country}
+                    </span>
+                    <span className="font-medium text-foreground">{screen.stepLabel}</span>
+                    {screen.summary ? (
+                      <span className="line-clamp-1 max-w-[42ch] text-xs text-muted-foreground">
+                        {screen.summary}
+                      </span>
+                    ) : null}
+                  </div>
+                </TableCell>
+                <TableCell>
+                  <Badge variant={badge.variant}>
+                    {badge.icon}
+                    {badge.label}
+                  </Badge>
+                </TableCell>
+                <TableCell className="text-sm text-foreground">
+                  {screen.submittedBy.name}
+                </TableCell>
+                <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
+                  {fmtWhen(screen.submittedAt)}
+                </TableCell>
+                <TableCell>
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-sm ${comments ? "text-foreground" : "text-muted-foreground"}`}
+                  >
+                    <MessageSquare className="size-4 text-muted-foreground" />
+                    {comments || "None"}
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <div className="flex items-center justify-end gap-2">
+                    <Button size="sm" onClick={() => onReview(screen.id)}>
+                      Review
+                    </Button>
+                    <Button size="sm" variant="outline" asChild>
+                      <Link href={viewHref}>
+                        <Eye /> Open
+                      </Link>
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
     </div>
   );
 }

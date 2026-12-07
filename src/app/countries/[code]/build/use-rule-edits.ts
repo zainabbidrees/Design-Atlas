@@ -87,13 +87,13 @@ export function useRuleEdits() {
 
   /** Appends a blank rule to a sheet, open for editing; returns its index. */
   function addRow(sheet: SheetId): number {
-    const index = draft[sheet].length;
     const id = newId(sheet);
-    setDraft((d) => ({ ...d, [sheet]: [...d[sheet], { id, cells: columns[sheet].map(() => "") }] }));
+    /* Lands at the top so a just-added rule is the first row, ready to fill in. */
+    setDraft((d) => ({ ...d, [sheet]: [{ id, cells: columns[sheet].map(() => "") }, ...d[sheet]] }));
     /* Added this session, so cancelling the edit takes it back out. */
     origins.current.set(keyOf(sheet, id), "new");
     open(sheet, id);
-    return index;
+    return 0;
   }
 
   /** Copies a rule in beneath itself, open so what differs can be changed. */
@@ -254,6 +254,17 @@ export function useRuleEdits() {
     return keys;
   }, [draft, saved]);
 
+  /** True while a row is open for editing with one or more empty cells — every
+      field is required, so Continue must wait until the row is filled in. */
+  const openIncomplete = React.useMemo(() => {
+    for (const sheet of Object.keys(draft) as SheetId[]) {
+      for (const r of draft[sheet]) {
+        if (editing.has(keyOf(sheet, r.id)) && r.cells.some((c) => c.trim() === "")) return true;
+      }
+    }
+    return false;
+  }, [draft, editing]);
+
   function save() {
     setSaved(draft);
     setEditing(new Set());
@@ -273,6 +284,7 @@ export function useRuleEdits() {
     columns,
     editing,
     changed,
+    openIncomplete,
     ruleKey,
     setCell,
     addRow,

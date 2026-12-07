@@ -28,6 +28,7 @@ import {
 } from "@/components/read-only";
 import { Button } from "@/components/ui/button";
 import { Pager } from "@/components/pager";
+import { StableHeight } from "@/components/stable-height";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -369,7 +370,7 @@ const makeRows = (code: string, overlay: WizardOverlay): Row[] => {
   const canonical = returnsForCountry(code);
   const canonicalNames = new Set(canonical.map((r) => r.ret));
 
-  const rows: Row[] = canonical
+  const canonicalRows: Row[] = canonical
     .filter((r) => carriedSet.has(r.ret))
     .map((r, i) => ({
       id: `${rowSlug(r.ret)}-${rowSlug(r.freq)}-${i}`,
@@ -387,10 +388,12 @@ const makeRows = (code: string, overlay: WizardOverlay): Row[] => {
 
   // A return type added by hand on an earlier step has no researched schedule yet,
   // so it lands as one "Not set" row for the expert to complete — the same shape
-  // Step 2's own "Add return type" produces.
+  // Step 2's own "Add return type" produces. Added rows lead the list (newest
+  // first, the order they sit in the overlay) so a just-added type is at the top.
+  const addedRows: Row[] = [];
   for (const nm of carried) {
     if (canonicalNames.has(nm)) continue;
-    rows.push({
+    addedRows.push({
       id: `${rowSlug(nm)}-added`,
       ret: nm,
       freq: "Not set",
@@ -403,7 +406,7 @@ const makeRows = (code: string, overlay: WizardOverlay): Row[] => {
       selected: true,
     });
   }
-  return rows;
+  return [...addedRows, ...canonicalRows];
 };
 
 const returnTypeCount = (code: string) =>
@@ -539,8 +542,8 @@ export function ReturnTypesView({ code }: { code: string }) {
   // deadline, non-working days, offset and any files — rather than a bare name.
   function addRow(data: NewReturn) {
     const id = `new-${Date.now()}`;
+    // Prepend so the new row leads the list, and jump to page 1 so it's on screen.
     setRows((p) => [
-      ...p,
       {
         id,
         ret: data.name,
@@ -556,7 +559,9 @@ export function ReturnTypesView({ code }: { code: string }) {
         status: "requires-review",
         selected: true,
       },
+      ...p,
     ]);
+    setPage(1);
     // Carry the new return type forward to Steps 3–6 (and un-remove it if it had
     // been removed before).
     const canonical = new Set(returnsForCountry(code).map((r) => r.ret));
@@ -566,7 +571,7 @@ export function ReturnTypesView({ code }: { code: string }) {
       addedReturnTypes:
         canonical.has(data.name) || o.addedReturnTypes.some((a) => a.name === data.name)
           ? o.addedReturnTypes
-          : [...o.addedReturnTypes, { name: data.name }],
+          : [{ name: data.name }, ...o.addedReturnTypes],
     }));
     toast("Return type added", {
       description: data.freq ? `${data.name} · ${data.freq}` : `${data.name} — set its frequency.`,
@@ -720,6 +725,7 @@ export function ReturnTypesView({ code }: { code: string }) {
             <div className="overflow-hidden rounded-lg border border-border bg-card">
               {/* Dashboard-style listing: clean 14px row rhythm, no hard row
                   dividers, white card with alternating gray rows. */}
+              <StableHeight>
               <Table className="w-full min-w-[1280px] table-fixed [&_td]:whitespace-normal [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr:nth-child(even)]:bg-muted/50 [&_tbody_tr:hover]:bg-muted">
                 <TableHeader>
                   <TableRow>
@@ -859,16 +865,22 @@ export function ReturnTypesView({ code }: { code: string }) {
                           </div>
                         </TableCell>
 
-                        {/* sources — the labels and working links live in the evidence drawer */}
+                        {/* sources — the labels and working links live in the evidence
+                            drawer. A hand-added row has no source attached, so there is
+                            nothing to view: show the empty placeholder instead. */}
                         <TableCell>
-                          <button
-                            type="button"
-                            onClick={() => setOpenRow(r)}
-                            className="inline-flex w-fit items-center gap-1.5 rounded-sm text-left text-sm font-medium text-primary underline-offset-4 outline-none underline focus-visible:ring-2 focus-visible:ring-ring/50"
-                          >
-                            <PanelRight className="size-3.5" aria-hidden />
-                            View evidence
-                          </button>
+                          {r.sources.some((s) => s.label === "Added by hand") ? (
+                            <span className="text-muted-foreground">—</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setOpenRow(r)}
+                              className="inline-flex w-fit items-center gap-1.5 rounded-sm text-left text-sm font-medium text-primary underline-offset-4 outline-none underline focus-visible:ring-2 focus-visible:ring-ring/50"
+                            >
+                              <PanelRight className="size-3.5" aria-hidden />
+                              View evidence
+                            </button>
+                          )}
                         </TableCell>
 
                         {/* offset — manual; edited from the row's Edit button */}
@@ -922,6 +934,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                   )}
                 </TableBody>
               </Table>
+              </StableHeight>
             </div>
 
             {/* Pagination — the shared pager; hidden while the list fits one page. */}
@@ -967,9 +980,8 @@ export function ReturnTypesView({ code }: { code: string }) {
                       </AlertDialogTitle>
                     </div>
                     <AlertDialogDescription className="text-[15px] leading-relaxed">
-                      I&rsquo;ll send all {rows.length} return type{rows.length === 1 ? "" : "s"} to
-                      your reviewer for approval now, then take you on to Tax Form Retrieval. Are you
-                      sure you want to confirm?
+                      Sends all {rows.length} return type{rows.length === 1 ? "" : "s"} to your
+                      reviewer, then continues to Tax Form Retrieval.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter className="-mx-6 -mb-6 p-6">
@@ -1507,7 +1519,7 @@ function AddRowDialog({
                 className="hidden"
                 onChange={(e) => {
                   const picked = Array.from(e.target.files ?? []).map((f) => f.name);
-                  if (picked.length) setFiles((p) => [...p, ...picked]);
+                  if (picked.length) setFiles((p) => [...picked, ...p]);
                   e.target.value = "";
                 }}
               />
@@ -1545,7 +1557,7 @@ function AddRowDialog({
           </FieldGroup>
         </form>
 
-        <DialogFooter>
+        <DialogFooter className="border-t-0 bg-transparent">
           <DialogClose asChild>
             <Button variant="ghost">Cancel</Button>
           </DialogClose>
@@ -1771,7 +1783,7 @@ function EditRowDialog({
           </FieldGroup>
         </form>
 
-        <DialogFooter>
+        <DialogFooter className="border-t-0 bg-transparent">
           <DialogClose asChild>
             <Button variant="ghost">Cancel</Button>
           </DialogClose>

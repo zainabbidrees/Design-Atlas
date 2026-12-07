@@ -39,9 +39,9 @@ import {
   Wrench,
   ClipboardCheck,
   ScrollText,
-  Settings,
   Users,
   ShieldCheck,
+  MailPlus,
   SlidersHorizontal,
   ChevronRight,
   ChevronsUpDown,
@@ -86,6 +86,7 @@ const NAV: { key: NavKey; icon: typeof Globe; label: string; href: string }[] = 
 // Configuration's nested sections (admin only) — the spine group's sub-items.
 const CONFIG_ITEMS: { icon: typeof Globe; label: string; href: string }[] = [
   { icon: Users, label: "Users", href: "/configuration/users" },
+  { icon: MailPlus, label: "Invitations", href: "/configuration/invitations" },
   { icon: ShieldCheck, label: "Permissions", href: "/configuration/acl" },
 ];
 
@@ -156,7 +157,10 @@ export function AppSidebar({ active }: { active: NavKey }) {
       <SidebarHeader>
         <div className="flex items-center justify-between gap-2 px-2 py-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
           <Wordmark className="text-xl text-foreground group-data-[collapsible=icon]:hidden" />
-          <SidebarTrigger className="text-muted-foreground [&_svg]:size-5!" />
+          <div className="flex items-center gap-0.5 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-1">
+            <NotificationsMenu role={role} />
+            <SidebarTrigger className="text-muted-foreground [&_svg]:size-5!" />
+          </div>
         </div>
       </SidebarHeader>
       <SidebarContent>
@@ -184,10 +188,6 @@ export function AppSidebar({ active }: { active: NavKey }) {
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               ))}
-
-              {/* Notifications — shown to every seat, feed scoped to the role.
-                  A pop-over trigger that sits among the nav destinations. */}
-              <NotificationsMenu role={role} />
 
               {/* Configuration — admin only. A spine group that opens to its two
                   nested sections (Users, ACL); the active one carries the purple
@@ -281,11 +281,6 @@ export function AppSidebar({ active }: { active: NavKey }) {
               );
             })}
             <DropdownMenuSeparator />
-            <DropdownMenuItem asChild>
-              <Link href="/settings/system-activity">
-                <Settings /> Account settings
-              </Link>
-            </DropdownMenuItem>
             <DropdownMenuItem>
               <LogOut /> Sign out
             </DropdownMenuItem>

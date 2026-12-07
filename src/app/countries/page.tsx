@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Fin, type FinState } from "@/components/brand/fin";
 import { AppSidebar } from "@/components/app-sidebar";
 import { useApprovals, onboardedCountries } from "@/lib/approvals";
 import { useMaintenance, maintenanceCountryOverrides } from "../maintenance/maint-store";
@@ -13,25 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from "@/components/ui/select";
 import {
   Table,
   TableHeader,
@@ -40,35 +21,19 @@ import {
   TableHead,
   TableCell,
 } from "@/components/ui/table";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
 import { Pager } from "@/components/pager";
+import { StableHeight } from "@/components/stable-height";
 import { PAGE_FRAME } from "@/lib/page-frame";
 import { FlagChip } from "@/components/flag-chip";
 import { PageHeader } from "@/components/page-header";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import {
   Globe,
-  ClipboardCheck,
-  ScrollText,
-  Settings,
   Search,
   Plus,
   ArrowUp,
   ArrowDown,
   ChevronsUpDown,
-  MoreHorizontal,
-  Eye,
-  Pencil,
-  Trash2,
-  LogOut,
-  ChevronRight,
   Check,
   Inbox,
   X,
@@ -127,7 +92,7 @@ const STATUS: Record<
   ready: { label: "Ready to publish", variant: "neutral" },
   "in-test": { label: "In test", variant: "neutral" },
   published: { label: "Published", variant: "settled" },
-  "maintenance-applied": { label: "Maintenance changes applied", variant: "settled" },
+  "maintenance-applied": { label: "Maintenance applied", variant: "settled" },
   draft: { label: "Draft", variant: "outline" },
 };
 
@@ -149,39 +114,6 @@ function countryHref(c: Country): string {
   if (route) return `/countries/${code}/${route}?jump=1`;
   return `/countries/${code}/build?view=1`;
 }
-
-/* Fin shows the agent's live work on each row — the state it defines, toned by
-   meaning: amber when it needs you, green when done, quiet motion while working. */
-const AGENT_STATE: Record<StatusKind, FinState> = {
-  awaiting: "needs-input",
-  "in-progress": "working",
-  "with-approver": "idle",
-  ready: "done",
-  "in-test": "working",
-  published: "done",
-  "maintenance-applied": "done",
-  draft: "sleeping",
-};
-const AGENT_TONE: Record<StatusKind, string> = {
-  awaiting: "text-attention-foreground",
-  "in-progress": "text-muted-foreground",
-  "with-approver": "text-muted-foreground/60",
-  ready: "text-settled-foreground",
-  "in-test": "text-muted-foreground",
-  published: "text-settled-foreground",
-  "maintenance-applied": "text-settled-foreground",
-  draft: "text-muted-foreground/50",
-};
-const AGENT_LABEL: Record<StatusKind, string> = {
-  awaiting: "Agent is waiting on you",
-  "in-progress": "Agent is working",
-  "with-approver": "Agent handed off to the approver",
-  ready: "Approved — ready to publish",
-  "in-test": "Agent is applying to the test environment",
-  published: "Agent finished — published",
-  "maintenance-applied": "Maintenance changes applied",
-  draft: "Agent is dormant",
-};
 
 export const COUNTRIES: Country[] = [
   { code: "DE", name: "Germany", status: "in-progress", stage: "Return Types", stageDone: 1, stageTotal: 6, confirmed: 1, found: 5, review: 2, owner: "Annelies Vermeulen", activity: "Marco Rossi confirmed the VAT Return", activityAgo: "2 hours ago", recency: 16 },
@@ -375,17 +307,6 @@ function TableSkeleton() {
   );
 }
 
-/* ── Row actions: Edit details & Remove (reason-required) ──────────────────── */
-const STATUS_OPTIONS: StatusKind[] = [
-  "in-progress",
-  "awaiting",
-  "with-approver",
-  "ready",
-  "in-test",
-  "published",
-  "draft",
-];
-
 /* ── Publish: the consultant's gate ──────────────────────────────────────────
    One button per row. A country can only be published once the tax expert has
    approved every step (`approved`), so the button stays disabled — with a reason
@@ -434,186 +355,6 @@ function PublishButton({
     </Tooltip>
   );
 }
-const STAGE_OPTIONS: { label: string; done: number }[] = [
-  { label: "Select Country", done: 0 },
-  { label: "Return Types", done: 1 },
-  { label: "Form Annotations & Box Mapping", done: 3 },
-  { label: "Tax Rules Generation", done: 4 },
-  { label: "Query Builder", done: 5 },
-  { label: "Published", done: 6 },
-];
-
-function EditCountryForm({
-  country,
-  onSave,
-  onCancel,
-}: {
-  country: Country;
-  onSave: (c: Country) => void;
-  onCancel: () => void;
-}) {
-  const [name, setName] = useState(country.name);
-  const [status, setStatus] = useState<StatusKind>(country.status);
-  const [stageIdx, setStageIdx] = useState(() => {
-    const i = STAGE_OPTIONS.findIndex((s) => s.label === country.stage);
-    return i >= 0 ? i : 0;
-  });
-  const [owner, setOwner] = useState(country.owner);
-  const [confirmed, setConfirmed] = useState(String(country.confirmed));
-  const [found, setFound] = useState(String(country.found));
-
-  function submit(e: React.FormEvent) {
-    e.preventDefault();
-    const stg = STAGE_OPTIONS[stageIdx];
-    onSave({
-      ...country,
-      name: name.trim() || country.name,
-      status,
-      stage: stg.label,
-      stageDone: stg.done,
-      owner: owner.trim() || country.owner,
-      confirmed: Math.max(0, Number(confirmed) || 0),
-      found: Math.max(0, Number(found) || 0),
-    });
-  }
-
-  return (
-    <form onSubmit={submit} className="flex flex-col gap-5">
-      <DialogHeader>
-        <DialogTitle>Edit {country.name}</DialogTitle>
-        <DialogDescription>
-          What the index shows for this country. The work inside each stage is
-          edited there, not here.
-        </DialogDescription>
-      </DialogHeader>
-
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="edit-name">Name</Label>
-        <Input id="edit-name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="edit-status">Status</Label>
-          <Select value={status} onValueChange={(v) => setStatus(v as StatusKind)}>
-            <SelectTrigger id="edit-status" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {STATUS_OPTIONS.map((s) => (
-                <SelectItem key={s} value={s}>
-                  {STATUS[s].label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="edit-stage">Stage</Label>
-          <Select value={String(stageIdx)} onValueChange={(v) => setStageIdx(Number(v))}>
-            <SelectTrigger id="edit-stage" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {STAGE_OPTIONS.map((s, i) => (
-                <SelectItem key={s.label} value={String(i)}>
-                  {s.label} · {s.done}/6
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="edit-owner">Owner</Label>
-        <Input id="edit-owner" value={owner} onChange={(e) => setOwner(e.target.value)} />
-      </div>
-
-      <div className="flex flex-col gap-2">
-        <span className="text-sm font-medium text-foreground">Obligations</span>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="edit-confirmed" className="text-xs font-normal text-muted-foreground">
-              Confirmed
-            </Label>
-            <Input
-              id="edit-confirmed"
-              type="number"
-              min={0}
-              value={confirmed}
-              onChange={(e) => setConfirmed(e.target.value)}
-              data-numeric
-            />
-          </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="edit-found" className="text-xs font-normal text-muted-foreground">
-              Found
-            </Label>
-            <Input
-              id="edit-found"
-              type="number"
-              min={0}
-              value={found}
-              onChange={(e) => setFound(e.target.value)}
-              data-numeric
-            />
-          </div>
-        </div>
-      </div>
-
-      <DialogFooter>
-        <Button type="button" variant="ghost" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button type="submit">Save changes</Button>
-      </DialogFooter>
-    </form>
-  );
-}
-
-function RemoveCountryForm({
-  country,
-  onRemove,
-  onCancel,
-}: {
-  country: Country;
-  onRemove: (code: string) => void;
-  onCancel: () => void;
-}) {
-  const [reason, setReason] = useState("");
-  return (
-    <div className="flex flex-col gap-5">
-      <DialogHeader>
-        <DialogTitle>Remove {country.name}?</DialogTitle>
-        <DialogDescription>
-          The onboarding is removed from the index. The reason is kept with the
-          country record for audit purposes.
-        </DialogDescription>
-      </DialogHeader>
-      <Textarea
-        value={reason}
-        onChange={(e) => setReason(e.target.value)}
-        placeholder="e.g. onboarding opened in error, duplicate of an existing record"
-        className="min-h-28 resize-none"
-        autoFocus
-      />
-      <DialogFooter>
-        <Button type="button" variant="ghost" onClick={onCancel}>
-          Keep {country.name}
-        </Button>
-        <Button
-          type="button"
-          variant="destructive"
-          disabled={!reason.trim()}
-          onClick={() => onRemove(country.code)}
-        >
-          Remove
-        </Button>
-      </DialogFooter>
-    </div>
-  );
-}
 
 export default function CountriesPage() {
   // Static fixtures — render immediately, no artificial load.
@@ -624,10 +365,8 @@ export default function CountriesPage() {
   const [dir, setDir] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(1);
 
-  // The index is editable — Edit details and Remove act on this live list.
+  // The live list — publishing a country updates it in place.
   const [countries, setCountries] = useState<Country[]>(COUNTRIES);
-  const [editing, setEditing] = useState<Country | null>(null);
-  const [removing, setRemoving] = useState<Country | null>(null);
 
   // Countries freshly onboarded this session (every screen approved) join the
   // list as Published, newest first — alongside the pre-loaded fixtures.
@@ -698,14 +437,6 @@ export default function CountriesPage() {
     return sorted;
   }, [liveCountries, filter, query, sortKey, dir]);
 
-  function saveEdit(updated: Country) {
-    setCountries((cs) => cs.map((c) => (c.code === updated.code ? updated : c)));
-    setEditing(null);
-  }
-  function removeCountry(code: string) {
-    setCountries((cs) => cs.filter((c) => c.code !== code));
-    setRemoving(null);
-  }
   // Consultant publishes an approved country: it goes live (and, as a published
   // jurisdiction, becomes selectable in the Query Builder's country dropdown).
   function publishCountry(code: string) {
@@ -853,7 +584,8 @@ export default function CountriesPage() {
             ) : (
               <div className="flex flex-col gap-3">
                 <div className="overflow-x-auto rounded-xl border border-border">
-                  <Table className="w-full table-fixed [&_td]:px-5 [&_td]:py-5 [&_th]:px-5 [&_th]:py-4 [&_tbody_tr:last-child]:border-0">
+                  <StableHeight>
+                  <Table className="w-full table-fixed [&_td]:overflow-hidden [&_td]:px-5 [&_td]:py-5 [&_th]:px-5 [&_th]:py-4 [&_tbody_tr:last-child]:border-0">
                     <TableHeader>
                       <TableRow className="border-b border-border hover:bg-transparent">
                         <TableHead className="w-[13%]" aria-sort={ariaSort("name")}>
@@ -917,8 +649,10 @@ export default function CountriesPage() {
                                 </Link>
                               </TableCell>
                               <TableCell className="text-center">
-                                <Badge variant={s.variant}>
-                                  {(c.status === "published" || c.status === "maintenance-applied") && <Check />}
+                                <Badge variant={s.variant} className="max-w-full whitespace-nowrap">
+                                  {(c.status === "published" || c.status === "maintenance-applied") && (
+                                    <Check className="shrink-0" />
+                                  )}
                                   {s.label}
                                 </Badge>
                               </TableCell>
@@ -961,60 +695,18 @@ export default function CountriesPage() {
                                 </span>
                               </TableCell>
                               <TableCell>
-                                <span className="flex min-w-0 items-center gap-2.5">
-                                  <Fin
-                                    state={AGENT_STATE[c.status]}
-                                    size={24}
-                                    title={AGENT_LABEL[c.status]}
-                                    className={`shrink-0 ${AGENT_TONE[c.status]}`}
-                                  />
-                                  <span className="flex min-w-0 flex-col">
-                                    <span className="truncate text-sm text-foreground">
-                                      {c.activity}
-                                    </span>
-                                    <span className="text-xs text-muted-foreground">
-                                      {c.activityAgo}
-                                    </span>
+                                <span className="flex min-w-0 flex-col">
+                                  <span className="truncate text-sm text-foreground">
+                                    {c.activity}
+                                  </span>
+                                  <span className="text-xs text-muted-foreground">
+                                    {c.activityAgo}
                                   </span>
                                 </span>
                               </TableCell>
                               <TableCell>
-                                <div className="flex items-center justify-end gap-1">
-                                <PublishButton country={c} onPublish={publishCountry} />
-                                <DropdownMenu>
-                                  <DropdownMenuTrigger asChild>
-                                    <Button
-                                      variant="ghost"
-                                      size="icon-sm"
-                                      aria-label={`Actions for ${c.name}`}
-                                      className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100"
-                                    >
-                                      <MoreHorizontal />
-                                    </Button>
-                                  </DropdownMenuTrigger>
-                                  <DropdownMenuContent align="end">
-                                    <DropdownMenuItem asChild>
-                                      <Link href={countryHref(c)}>
-                                        <Eye /> Open
-                                      </Link>
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem onSelect={() => setEditing(c)}>
-                                      <Pencil /> Edit details
-                                    </DropdownMenuItem>
-                                    {/* Settings — will open the country's settings page
-                                        (the sidebar Settings route); no handler yet. */}
-                                    <DropdownMenuItem>
-                                      <Settings /> Settings
-                                    </DropdownMenuItem>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuItem
-                                      variant="destructive"
-                                      onSelect={() => setRemoving(c)}
-                                    >
-                                      <Trash2 /> Remove
-                                    </DropdownMenuItem>
-                                  </DropdownMenuContent>
-                                </DropdownMenu>
+                                <div className="flex items-center justify-end">
+                                  <PublishButton country={c} onPublish={publishCountry} />
                                 </div>
                               </TableCell>
                             </TableRow>
@@ -1023,6 +715,7 @@ export default function CountriesPage() {
                       )}
                     </TableBody>
                   </Table>
+                  </StableHeight>
                 </div>
 
                 {/* Footer: pagination -------------------------------------- */}
@@ -1034,32 +727,6 @@ export default function CountriesPage() {
           </div>
         </div>
       </SidebarInset>
-
-      <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
-        <DialogContent className="sm:max-w-xl">
-          {editing && (
-            <EditCountryForm
-              key={editing.code}
-              country={editing}
-              onSave={saveEdit}
-              onCancel={() => setEditing(null)}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
-        <DialogContent className="sm:max-w-xl">
-          {removing && (
-            <RemoveCountryForm
-              key={removing.code}
-              country={removing}
-              onRemove={removeCountry}
-              onCancel={() => setRemoving(null)}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
     </SidebarProvider>
   );
 }

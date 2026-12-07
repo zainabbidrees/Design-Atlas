@@ -11,6 +11,9 @@ import {
   CircleCheck,
   Send,
   Upload,
+  Sparkles,
+  ArrowRight,
+  Maximize2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "cn";
@@ -25,6 +28,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+} from "@/components/ui/sheet";
 import { useRole, type Role } from "@/lib/approvals";
 import {
   useMaintenance,
@@ -38,13 +48,13 @@ import { ViewInDepth } from "./view-in-depth";
 import {
   AREA_LABEL,
   CHANGE_TYPE_LABEL,
-  runProgress,
   allDecided,
   acceptedCount,
   fmtDateTime,
   fmtDate,
   type Decision,
   type ChangeType,
+  type MaintChange,
 } from "./maint-data";
 
 /* R6/R8 — the review screen for one maintenance run. The decided table of
@@ -64,6 +74,8 @@ export function ReviewScreen({
   const store = useMaintenance();
   const [role] = useRole();
   const [depthId, setDepthId] = React.useState<string | null>(null);
+  // The change whose full AI context is shown in the right-side drawer.
+  const [contextOf, setContextOf] = React.useState<MaintChange | null>(null);
 
   const country = store.countries.find((c) => c.code === code);
   const run = country?.runs.find((r) => r.id === runId);
@@ -73,9 +85,13 @@ export function ReviewScreen({
   if (!store.hydrated) {
     return (
       <div className="flex flex-col gap-4">
-        <Button variant="ghost" size="sm" className="w-fit gap-1.5 px-2" onClick={onBack}>
-          <ChevronLeft className="size-4" /> All countries
-        </Button>
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex w-fit items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <ChevronLeft className="size-3.5" /> All countries
+        </button>
         <div className="h-64 animate-pulse rounded-xl border border-border bg-muted/30" />
       </div>
     );
@@ -84,9 +100,13 @@ export function ReviewScreen({
   if (!country || !run) {
     return (
       <div className="flex flex-col gap-4">
-        <Button variant="ghost" size="sm" className="w-fit gap-1.5 px-2" onClick={onBack}>
-          <ChevronLeft className="size-4" /> All countries
-        </Button>
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex w-fit items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <ChevronLeft className="size-3.5" /> All countries
+        </button>
         <p className="text-sm text-muted-foreground">This maintenance run is no longer available.</p>
       </div>
     );
@@ -101,7 +121,6 @@ export function ReviewScreen({
   const readOnly = published || (waiting && !approveMode);
   const canDecide = !approveMode && !readOnly;
 
-  const { decided, total } = runProgress(run);
   const everyDecided = allDecided(run);
   const accepted = acceptedCount(run);
 
@@ -128,13 +147,17 @@ export function ReviewScreen({
     <div className="flex flex-col gap-5">
       {/* Header */}
       <div className="flex flex-col gap-3">
-        <Button variant="ghost" size="sm" className="w-fit gap-1.5 px-2" onClick={onBack}>
-          <ChevronLeft className="size-4" /> All countries
-        </Button>
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex w-fit items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <ChevronLeft className="size-3.5" /> All countries
+        </button>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex flex-col gap-1">
             <div className="flex items-center gap-2.5">
-              <h1 className="text-[1.6rem] font-semibold tracking-tight text-foreground">
+              <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">
                 {country.name}
               </h1>
               {readOnly && (
@@ -149,10 +172,7 @@ export function ReviewScreen({
               )}
             </div>
             <p className="text-sm text-muted-foreground">
-              Maintenance run · {fmtDateTime(new Date(run.runAt))} ·{" "}
-              <span className="font-medium text-foreground">
-                {decided} of {total} decided
-              </span>
+              Maintenance run · {fmtDateTime(new Date(run.runAt))}
             </p>
           </div>
 
@@ -185,59 +205,62 @@ export function ReviewScreen({
         <div className="overflow-x-auto">
           <Table className="w-full min-w-[1120px] table-fixed [&_tbody_tr:nth-child(even)]:bg-muted/40">
             <colgroup>
-              <col className="w-[12%]" />
+              <col className="w-[10%]" />
               <col className="w-[9%]" />
-              <col className="w-[23%]" />
-              <col className="w-[15%]" />
-              <col className="w-[15%]" />
-              <col className="w-[12%]" />
+              <col className="w-[25%]" />
+              <col className="w-[16%]" />
+              <col className="w-[16%]" />
+              <col className="w-[10%]" />
               <col className="w-[14%]" />
             </colgroup>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="px-5">Area</TableHead>
-                <TableHead className="px-5">Change type</TableHead>
-                <TableHead className="px-5">AI context</TableHead>
-                <TableHead className="px-5">Original value</TableHead>
-                <TableHead className="px-5">Updated value</TableHead>
-                <TableHead className="px-5">Decision</TableHead>
-                <TableHead className="px-5 text-right">Review</TableHead>
+                <TableHead className="pl-4 pr-1">Area</TableHead>
+                <TableHead className="px-6 text-center">Status</TableHead>
+                <TableHead className="px-6">AI context</TableHead>
+                <TableHead className="px-6">Original value</TableHead>
+                <TableHead className="px-6">Updated value</TableHead>
+                <TableHead className="px-6">Decision</TableHead>
+                <TableHead className="px-6 text-right">Review</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {run.changes.map((ch) => (
                 <TableRow key={ch.id} className="align-top hover:bg-transparent">
-                  <TableCell className="px-5 py-4 align-top font-medium whitespace-normal text-foreground">
+                  <TableCell className="pl-4 pr-1 py-4 align-top font-medium whitespace-normal text-foreground">
                     <span className="break-words">{AREA_LABEL[ch.area]}</span>
                   </TableCell>
-                  <TableCell className="px-5 py-4 align-top">
+                  <TableCell className="px-6 py-4 text-center align-top">
                     <ChangeTypeBadge type={ch.changeType} />
                   </TableCell>
-                  <TableCell className="px-5 py-4 align-top whitespace-normal">
-                    <p className="break-words text-sm text-foreground">{ch.aiContext}</p>
-                    <a
-                      href={ch.sourceUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="mt-1.5 inline-flex items-center gap-1 break-all text-xs text-primary hover:underline"
-                    >
-                      <ExternalLink className="size-3 shrink-0" /> {ch.sourceLabel} · {fmtDate(ch.foundAt)}
-                    </a>
+                  <TableCell className="px-6 py-4 align-top whitespace-normal">
+                    <div className="flex flex-col items-start gap-1.5">
+                      <p className="break-words text-sm font-medium text-foreground">
+                        {ch.target.label}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setContextOf(ch)}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-brand-quiet px-2.5 py-1 text-sm font-medium text-primary transition-colors hover:bg-brand-quiet/70"
+                      >
+                        <Eye className="size-4 shrink-0" /> View context
+                      </button>
+                    </div>
                   </TableCell>
-                  <TableCell className="px-5 py-4 align-top whitespace-normal text-sm text-muted-foreground">
+                  <TableCell className="px-6 py-4 align-top whitespace-normal text-sm text-muted-foreground">
                     <span className="break-words">
                       <Value v={ch.original} />
                     </span>
                   </TableCell>
-                  <TableCell className="px-5 py-4 align-top whitespace-normal text-sm text-foreground">
+                  <TableCell className="px-6 py-4 align-top whitespace-normal text-sm text-foreground">
                     <span className="break-words">
                       <Value v={ch.updated} />
                     </span>
                   </TableCell>
-                  <TableCell className="px-5 py-4 align-top">
+                  <TableCell className="px-6 py-4 align-top">
                     <DecisionCell decision={ch.decision} />
                   </TableCell>
-                  <TableCell className="px-5 py-4 align-top">
+                  <TableCell className="px-6 py-4 align-top">
                     <div className="flex flex-col items-end gap-1.5">
                       {canDecide && ch.decision === "pending" ? (
                         <>
@@ -264,7 +287,7 @@ export function ReviewScreen({
                         className="w-full gap-1.5"
                         onClick={() => setDepthId(ch.id)}
                       >
-                        <Eye className="size-4" /> In depth
+                        <Maximize2 className="size-4" /> Preview
                       </Button>
                     </div>
                   </TableCell>
@@ -290,7 +313,81 @@ export function ReviewScreen({
         publishedVersion={run.publishedVersion}
         onDone={onBack}
       />
+
+      {/* AI context drawer — the full detail behind a row's "View context" eye. */}
+      <ContextDrawer change={contextOf} onClose={() => setContextOf(null)} />
     </div>
+  );
+}
+
+/* The right-side drawer that holds a change's full AI context — the same Sheet
+   pattern the Audit and onboarding steps use for their detail panels. */
+function ContextDrawer({
+  change,
+  onClose,
+}: {
+  change: MaintChange | null;
+  onClose: () => void;
+}) {
+  return (
+    <Sheet open={!!change} onOpenChange={(o) => !o && onClose()}>
+      <SheetContent
+        side="right"
+        className="flex w-full flex-col gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-3xl"
+      >
+        <SheetHeader className="gap-1 border-b border-border p-5">
+          <SheetTitle className="flex items-center gap-2">
+            <Sparkles className="size-4 text-primary" /> AI context
+          </SheetTitle>
+          <SheetDescription>
+            What the AI found for this field, and the source it read it from.
+          </SheetDescription>
+        </SheetHeader>
+        {change ? (
+          <div className="flex-1 overflow-y-auto p-5">
+            <div className="flex flex-col gap-5">
+              <div className="flex flex-col gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="neutral">{AREA_LABEL[change.area]}</Badge>
+                  <ChangeTypeBadge type={change.changeType} />
+                </div>
+                <h3 className="text-base font-semibold leading-snug tracking-tight text-foreground">
+                  {change.target.label}
+                </h3>
+              </div>
+
+              <p className="text-sm leading-relaxed text-foreground">{change.aiContext}</p>
+
+              {/* Original → Updated */}
+              <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-4">
+                <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  The change
+                </span>
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="text-muted-foreground">
+                    <Value v={change.original} />
+                  </span>
+                  <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="font-medium text-foreground">
+                    <Value v={change.updated} />
+                  </span>
+                </div>
+              </div>
+
+              <a
+                href={change.sourceUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex w-fit items-center gap-1.5 text-sm text-primary hover:underline"
+              >
+                <ExternalLink className="size-3.5 shrink-0" /> {change.sourceLabel} ·{" "}
+                {fmtDate(change.foundAt)}
+              </a>
+            </div>
+          </div>
+        ) : null}
+      </SheetContent>
+    </Sheet>
   );
 }
 

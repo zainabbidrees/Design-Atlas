@@ -1,4 +1,6 @@
 import { ReturnTypesView } from "./returns-view";
+import { isKnownCountry } from "@/lib/countries";
+import { UnknownCountry } from "@/components/states/unknown-country";
 
 /* cacheComponents is on (next.config.ts). This is an authenticated, fully
    interactive route that reads the dynamic `[code]` param, so there is no static
@@ -13,5 +15,6 @@ export default async function ReturnTypesPage({
   params: Promise<{ code: string }>;
 }) {
   const { code } = await params;
+  if (!isKnownCountry(code)) return <UnknownCountry code={code} />;
   return <ReturnTypesView code={code} />;
 }

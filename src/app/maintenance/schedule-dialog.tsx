@@ -94,7 +94,7 @@ export function ScheduleDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="gap-6 p-7 sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Maintenance schedule — {country.name}</DialogTitle>
           <DialogDescription>

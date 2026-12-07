@@ -424,9 +424,9 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
     setForms((prev) =>
       prev.map((x) => {
         if (x.id !== returnId) return x;
-        // Replace a lone not-found placeholder; otherwise append alongside.
+        // Replace a lone not-found placeholder; otherwise lead with the new one.
         const base = x.forms.filter((f) => f.status !== "not-found");
-        return { ...x, forms: [...base, added] };
+        return { ...x, forms: [added, ...base] };
       }),
     );
     toast.success("Form added", {
@@ -1448,6 +1448,50 @@ function PageTile({
   );
 }
 
+/* Scales a whole form page to fit the available area, so the entire page is
+   visible at once (no scrolling) and as large as the space allows. The paper is
+   laid out at its known-good proportions (34rem / 13px) and then transform-
+   scaled to fit — so nothing re-wraps as it grows or shrinks. */
+function FitPage({ meta, page, total }: { meta: FormMeta; page: FormPage; total: number }) {
+  const REF_WIDTH = 544; // 34rem — the width the paper layout was tuned at
+  const boxRef = React.useRef<HTMLDivElement>(null);
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const [fit, setFit] = React.useState({ scale: 1, w: REF_WIDTH, h: 0 });
+
+  React.useLayoutEffect(() => {
+    const box = boxRef.current;
+    const content = contentRef.current;
+    if (!box || !content) return;
+    const measure = () => {
+      const availW = box.clientWidth;
+      const availH = box.clientHeight;
+      const natH = content.offsetHeight; // pre-transform height at the reference width
+      if (!availW || !availH || !natH) return;
+      const scale = Math.min(availW / REF_WIDTH, availH / natH);
+      setFit({ scale, w: REF_WIDTH * scale, h: natH * scale });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(box);
+    ro.observe(content);
+    return () => ro.disconnect();
+  }, [page, total]);
+
+  return (
+    <div ref={boxRef} className="flex h-full w-full items-center justify-center overflow-hidden">
+      <div style={{ width: fit.w, height: fit.h }} className="relative">
+        <div
+          ref={contentRef}
+          style={{ width: REF_WIDTH, transform: `scale(${fit.scale})`, transformOrigin: "top left" }}
+          className="absolute left-0 top-0 rounded-md border border-border bg-white shadow-sm"
+        >
+          <PaperPage meta={meta} page={page} total={total} base={13} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* ── The full-page viewer (opens on click) ─────────────────────────────────── */
 
 function PageViewer({
@@ -1530,7 +1574,7 @@ function PageViewer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={`${name} — page ${page.n}`}
@@ -1544,13 +1588,11 @@ function PageViewer({
       <div
         ref={panelRef}
         tabIndex={-1}
-        className="relative z-10 flex h-full max-h-[88vh] w-full max-w-[64rem] overflow-hidden rounded-xl border border-border bg-background shadow-2xl outline-none"
+        className="relative z-10 flex h-full max-h-[96vh] w-full max-w-[94rem] overflow-hidden rounded-xl border border-border bg-background shadow-2xl outline-none"
       >
-        {/* document */}
-        <div className="hidden flex-1 overflow-auto bg-muted/40 p-8 md:block">
-          <div className="mx-auto w-full max-w-[34rem] rounded-md border border-border bg-white shadow-sm">
-            <PaperPage meta={meta} page={page} total={pages.length} base={13} />
-          </div>
+        {/* document — scaled to fit so the whole page is visible at once */}
+        <div className="hidden flex-1 overflow-hidden bg-muted/40 p-6 md:block">
+          <FitPage meta={meta} page={page} total={pages.length} />
         </div>
 
         {/* rail */}
@@ -2098,11 +2140,12 @@ function FormControls({
   const addButton = (
     <Button
       variant="outline"
-      size="sm"
+      size="icon-sm"
       disabled={!canAdd}
       onClick={() => ref.current?.click()}
+      aria-label="Add form"
     >
-      <Plus /> Add form
+      <Plus />
     </Button>
   );
   return (
@@ -2118,24 +2161,28 @@ function FormControls({
           e.target.value = "";
         }}
       />
-      {canAdd ? (
-        addButton
-      ) : (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span tabIndex={0}>{addButton}</span>
-          </TooltipTrigger>
-          <TooltipContent>Up to {MAX_FORMS_PER_RETURN} forms per return type</TooltipContent>
-        </Tooltip>
-      )}
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={onDelete}
-        className="text-risk-foreground hover:bg-risk-quiet hover:text-risk-foreground"
-      >
-        <Trash2 /> Delete form
-      </Button>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          {canAdd ? addButton : <span tabIndex={0}>{addButton}</span>}
+        </TooltipTrigger>
+        <TooltipContent>
+          {canAdd ? "Add form" : `Up to ${MAX_FORMS_PER_RETURN} forms per return type`}
+        </TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={onDelete}
+            aria-label="Delete form"
+            className="text-risk-foreground hover:bg-risk-quiet hover:text-risk-foreground"
+          >
+            <Trash2 />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>Delete form</TooltipContent>
+      </Tooltip>
     </div>
   );
 }

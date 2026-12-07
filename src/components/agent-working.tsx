@@ -38,7 +38,16 @@ export function AgentWorking({
   subtasks?: string[];
 }) {
   const [progress, setProgress] = useState(0);
+  // The bar's fill is a single CSS transition over the whole duration, so it
+  // sweeps 0 → 100 smoothly (on the compositor) instead of stepping per frame.
+  const [fill, setFill] = useState(0);
   const done = useRef(false);
+
+  useEffect(() => {
+    // Kick the fill on the next frame so the transition animates from 0.
+    const start = requestAnimationFrame(() => setFill(100));
+    return () => cancelAnimationFrame(start);
+  }, []);
 
   useEffect(() => {
     const t0 = performance.now();
@@ -79,8 +88,8 @@ export function AgentWorking({
       <div className="w-full">
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
           <div
-            className="h-full rounded-full bg-primary transition-[width] duration-200 ease-out"
-            style={{ width: `${progress}%` }}
+            className="h-full rounded-full bg-primary"
+            style={{ width: `${fill}%`, transition: `width ${duration}ms linear` }}
           />
         </div>
         <div className="mt-1.5 text-right text-xs tabular-nums text-muted-foreground">

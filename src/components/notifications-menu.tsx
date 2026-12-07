@@ -20,7 +20,6 @@ import {
 } from "@/components/ui/popover";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { SidebarMenuItem, SidebarMenuButton } from "@/components/ui/sidebar";
 import type { Role } from "@/lib/approvals";
 import {
   useNotifications,
@@ -32,9 +31,10 @@ import {
 } from "@/lib/notifications";
 import { useMaintenance, maintenanceNotifications } from "@/app/maintenance/maint-store";
 
-/* The sidebar's notification bell + its pop-over feed. Lives in the General nav
-   group alongside the other destinations, but it's a pop-over trigger, not a
-   link. Every seat sees the same control with a feed scoped to that role (see
+/* The notification bell + its pop-over feed. The bell sits in the sidebar header
+   (beside the wordmark and the collapse toggle), not among the nav destinations,
+   so it reads as an app-chrome control the way it does in real products. Every
+   seat sees the same control with a feed scoped to that role (see
    `ROLE_NOTIFICATIONS`). The unread tally rides the bell as a badge; opening an
    item reads it, and because read-state is shared it stays read across pages. */
 
@@ -64,32 +64,31 @@ export function NotificationsMenu({ role }: { role: Role }) {
   const { items, unread, markRead, markAllRead } = useNotifications(role, maintNotifs);
 
   return (
-    <SidebarMenuItem>
-      <Popover>
-        <PopoverTrigger asChild>
-          <SidebarMenuButton
-            aria-label={`Notifications${unread > 0 ? ` (${unread} unread)` : ""}`}
-            className="h-10 gap-3 px-3 text-[0.925rem] [&>svg]:size-5 group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0!"
-          >
-            <Bell />
-            <span className="group-data-[collapsible=icon]:hidden">Notifications</span>
-            {unread > 0 ? (
-              <span
-                className="ml-auto inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-attention-quiet px-1 text-[10px] font-medium text-attention-foreground group-data-[collapsible=icon]:hidden"
-                data-numeric
-              >
-                {unread}
-              </span>
-            ) : null}
-          </SidebarMenuButton>
-        </PopoverTrigger>
-
-        <PopoverContent
-          side="right"
-          align="start"
-          sideOffset={10}
-          className="w-[28rem] gap-0 p-0"
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Notifications${unread > 0 ? ` (${unread} unread)` : ""}`}
+          className="relative inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-5"
         >
+          <Bell />
+          {unread > 0 ? (
+            <span
+              className="absolute -right-0.5 -top-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-attention px-1 text-[10px] font-semibold text-attention-foreground ring-2 ring-sidebar"
+              data-numeric
+            >
+              {unread > 9 ? "9+" : unread}
+            </span>
+          ) : null}
+        </button>
+      </PopoverTrigger>
+
+      <PopoverContent
+        side="right"
+        align="start"
+        sideOffset={10}
+        className="w-[28rem] gap-0 p-0"
+      >
           {/* Header */}
           <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3.5">
             <div className="flex items-center gap-2">
@@ -142,9 +141,8 @@ export function NotificationsMenu({ role }: { role: Role }) {
               );
             })}
           </Tabs>
-        </PopoverContent>
-      </Popover>
-    </SidebarMenuItem>
+      </PopoverContent>
+    </Popover>
   );
 }
 

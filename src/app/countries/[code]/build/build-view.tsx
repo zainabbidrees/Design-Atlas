@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Pager } from "@/components/pager";
+import { StableHeight } from "@/components/stable-height";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
@@ -81,7 +82,7 @@ import { AgentWorking, type WorkPhase } from "@/components/agent-working";
 import { matchesConfidence, tallyConfidence, type Scored, type Confidence } from "@/components/confidence";
 import { RuleSheet, columnLetter } from "./rule-sheet";
 import { useRuleEdits, type SheetId, type ColumnType } from "./use-rule-edits";
-import { RATE_NOTES } from "./tax-rules-data";
+import { RATE_NOTES, RATES } from "./tax-rules-data";
 import { FORM_SOURCE, type FormSource } from "../rules/build-annotated";
 
 type Country = { code: string; name: string };
@@ -132,8 +133,21 @@ function ruleFormSource(): FormSource | undefined {
   return Object.values(FORM_SOURCE).find((s) => s.url);
 }
 
-/** One evidence card: a group of the row's own fields, read straight from it. */
-type RuleEvidence = { field: string; facts: { label: string; value: string }[] };
+/* Rate code → its name, so a rule reads "the Zero Rate" rather than just "ZR". */
+const RATE_NAME: Record<string, string> = Object.fromEntries(
+  RATES.map((r) => [r[1], r[0]]),
+);
+
+/** One evidence card: the row's own fields, plus an optional plain-language
+ *  reading of them with the key values marked for emphasis. */
+type RuleEvidence = {
+  field: string;
+  facts: { label: string; value: string }[];
+  /* A sentence that reads the row back in plain terms — the same cells, nothing
+     added — shown like the step-two context, with `highlights` marked. */
+  context?: string;
+  highlights?: string[];
+};
 
 /* The evidence behind a generated row: the inputs it matches on, and the return
    box it routes to. Every value is the row's own cell — nothing is invented. */
@@ -143,34 +157,65 @@ function ruleEvidence(sheet: SheetId, columns: readonly string[], row: string[])
     pairs.filter(([, v]) => v && v.trim() !== "").map(([label, value]) => ({ label, value }));
 
   if (sheet === "rates") {
+    const name = val("Rate");
+    const code = val("Code");
+    const value = val("Hungary");
     return [
       {
         field: "What this rate is",
         facts: pick([
-          ["Rate", val("Rate")],
-          ["Code", val("Code")],
-          ["Value", val("Hungary")],
+          ["Rate", name],
+          ["Code", code],
+          ["Value", value],
           ["Start date", val("Start date")],
           ["End date", val("End date")],
         ]),
+        context: value
+          ? `The ${name} (${code}) is applied at ${value}.`
+          : `The ${name} (${code}) has no value set in the source sheet yet.`,
+        highlights: [name, code, value].filter(Boolean),
       },
     ];
   }
+
+  // A plain-language reading of the rule, from its own cells: what it matches on,
+  // and the return box it feeds.
+  const txn = val("Transaction type2");
+  const rateCode = val("Rate");
+  const rateLabel = RATE_NAME[rateCode] ?? (rateCode === "ALL" ? "all rates" : rateCode);
+  const quals = [val("Region"), val("Goods/Services")].filter((q) => q && q !== "ALL");
+  const sub = val("sub_category");
+  const boxName = val("return_box_name");
+  const deductibility = val("Deductibility");
+  const deductible = sheet === "purchases" && /\d/.test(deductibility);
+  const where = boxName
+    ? `reports it to ${boxName} on the VAT return`
+    : "does not route it to a return box";
+  const context =
+    `This rule matches ${txn} at the ${rateLabel}` +
+    (quals.length ? ` (${quals.join(", ")})` : "") +
+    (sub ? `, for ${sub.toLowerCase()},` : "") +
+    ` and ${where}.` +
+    (deductible ? ` Input VAT is ${deductibility} deductible.` : "");
 
   const out: RuleEvidence[] = [
     {
       field: "What this rule matches",
       facts: pick([
-        ["Transaction type", val("Transaction type2")],
+        ["Transaction type", txn],
         ["Document Type", val("Document Type")],
         ["Region", val("Region")],
         ["Goods / Services", val("Goods/Services")],
-        ["Rate", val("Rate")],
+        ["Rate", rateCode],
         ...(sheet === "purchases"
-          ? ([["Deductibility", val("Deductibility")]] as [string, string][])
+          ? ([["Deductibility", deductibility]] as [string, string][])
           : []),
-        ["Sub-category", val("sub_category")],
+        ["Sub-category", sub],
       ]),
+      context,
+      highlights: [txn, rateLabel, ...quals, sub, boxName, deductible ? deductibility : ""].filter(
+        Boolean,
+      ),
     },
   ];
   const boxes = pick(
@@ -287,6 +332,7 @@ export function BuildView({ country }: { country: Country }) {
   const [gateOpen, setGateOpen] = React.useState(false); // "waiting on approval" modal
   const [goReady, setGoReady] = React.useState(false); // "Go to approvals" revealed
   const [decisionOpen, setDecisionOpen] = React.useState(false); // approved / changes modal
+  const [blockOpen, setBlockOpen] = React.useState(false); // "finish the open row" gate
 
   // The waiting-on-approval gate belongs at the *end* of the step — it opens when
   // the consultant sends it for approval (submitForReview), not on arrival. So
@@ -382,12 +428,12 @@ export function BuildView({ country }: { country: Country }) {
     ruleName(current.rowName, edits.columns[current.id], row) || "New rule";
   const rowLabel = (r: number) => nameOf(edits.rows[current.id][r] ?? []);
 
-  /* A new row lands at the end, open: drop the filter and go to its page. */
+  /* A new row lands at the top, open: drop the filter and go to the first page. */
   function addRow() {
     edits.addRow(current.id);
     setTerms((t) => ({ ...t, [current.id]: "" }));
-    setPages((p) => ({ ...p, [current.id]: Number.MAX_SAFE_INTEGER }));
-    toast("New rule added at the end", { icon: finDone });
+    setPages((p) => ({ ...p, [current.id]: 1 }));
+    toast("New rule added at the top", { icon: finDone });
   }
 
   function duplicateRow(r: number) {
@@ -513,10 +559,6 @@ export function BuildView({ country }: { country: Country }) {
                     box, generated from the mapping you confirmed.
                   </p>
                 </div>
-                <span className="text-[13px] text-muted-foreground" data-numeric>
-                  {counts.rates} rates · {counts.sales} sales rules · {counts.purchases} purchase
-                  rules
-                </span>
               </div>
 
               {/* The three generated sheets */}
@@ -561,6 +603,7 @@ export function BuildView({ country }: { country: Country }) {
                   </div>
                 </div>
 
+                <StableHeight>
                 {entries.length === 0 ? (
                   <div className="px-6 py-12 text-center text-sm text-muted-foreground">
                     {term
@@ -606,6 +649,7 @@ export function BuildView({ country }: { country: Country }) {
                     onCellChange={(r, c, v) => edits.setCell(current.id, r, c, v)}
                   />
                 )}
+                </StableHeight>
 
                 {current.id === "rates" && RATE_NOTES.length > 0 && (
                   <div className="px-6 py-4">
@@ -684,7 +728,13 @@ export function BuildView({ country }: { country: Country }) {
               <Button variant="outline" onClick={saveChanges} disabled={unsaved === 0}>
                 Save changes
               </Button>
-              {status === "approved" ? (
+              {edits.openIncomplete ? (
+                // A row is open with empty fields — every field is required, so
+                // hold Continue until the row is filled in and saved.
+                <Button onClick={() => setBlockOpen(true)}>
+                  {status === "approved" ? "Continue" : "Send for approval"} <ArrowRight />
+                </Button>
+              ) : status === "approved" ? (
                 // Signed off — Continue goes straight through to the Query Builder.
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -720,9 +770,8 @@ export function BuildView({ country }: { country: Country }) {
                         </AlertDialogTitle>
                       </div>
                       <AlertDialogDescription className="text-[15px] leading-relaxed">
-                        I&rsquo;ll send the generated tax rules for {country.name} to {APPROVER.name}{" "}
-                        for approval. The Query Builder unlocks once it&rsquo;s approved. Are you sure
-                        you want to confirm?
+                        Sends {country.name}&rsquo;s generated tax rules to {APPROVER.name}. Query
+                        Builder unlocks once approved.
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter className="-mx-6 -mb-6 p-6">
@@ -732,6 +781,30 @@ export function BuildView({ country }: { country: Country }) {
                   </AlertDialogContent>
                 </AlertDialog>
               )}
+
+              {/* Required-field gate — a row left open with empty cells blocks
+                  the step; every field has to be filled in before continuing. */}
+              <AlertDialog open={blockOpen} onOpenChange={setBlockOpen}>
+                <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
+                  <AlertDialogHeader className="gap-3">
+                    <div className="flex items-center gap-3">
+                      <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+                      <AlertDialogTitle className="text-xl">
+                        Finish the row you&rsquo;re editing
+                      </AlertDialogTitle>
+                    </div>
+                    <AlertDialogDescription className="text-[15px] leading-relaxed">
+                      A rule is still open with empty fields. Every field is required — fill in the
+                      remaining cells and save the row before you continue to the next step.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter className="-mx-6 -mb-6 p-6">
+                    <AlertDialogAction onClick={() => setBlockOpen(false)}>
+                      Back to the row
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             </ReadOnlyFieldset>
           </div>
         </footer>
@@ -869,7 +942,7 @@ export function BuildView({ country }: { country: Country }) {
           }
         }}
       >
-        <DialogContent>
+        <DialogContent className="gap-6 p-6 sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Add a column to the {current.label} sheet</DialogTitle>
             <DialogDescription>
@@ -1074,12 +1147,40 @@ function DecisionCard({ request }: { request?: ApprovalRequest }) {
   );
 }
 
-/* One evidence card in the "Where these values came from" drawer — a field
-   group as a facts grid, the same design as the step-four evidence. */
+/* Marks the key values inside the plain-language reading — the same emphasis as
+   the step-two evidence quote. */
+function highlightReading(text: string, phrases?: string[]) {
+  if (!phrases?.length) return text;
+  const escaped = phrases.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = new RegExp(`(${escaped.join("|")})`, "gi");
+  return text.split(re).map((part, i) =>
+    phrases.some((p) => p.toLowerCase() === part.toLowerCase()) ? (
+      <mark key={i} className="rounded bg-brand-quiet px-1 font-semibold text-primary">
+        {part}
+      </mark>
+    ) : (
+      <span key={i}>{part}</span>
+    ),
+  );
+}
+
+/* One evidence card in the "Where these values came from" drawer — a field group
+   as a facts grid, with a plain-language reading above it when there is one. The
+   same design as the step-two / step-four evidence. */
 function EvidenceFacts({ ev }: { ev: RuleEvidence }) {
   return (
     <section className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-6">
       <h3 className="text-sm font-semibold text-primary">{ev.field}</h3>
+      {ev.context && (
+        <div className="rounded-lg bg-muted/50 p-4 ring-1 ring-inset ring-border/60">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            In plain terms
+          </p>
+          <p className="mt-2 text-[15px] font-medium leading-relaxed text-foreground">
+            {highlightReading(ev.context, ev.highlights)}
+          </p>
+        </div>
+      )}
       <dl className="grid grid-cols-2 gap-x-6 gap-y-2 rounded-lg bg-muted/50 p-4 ring-1 ring-inset ring-border/60">
         {ev.facts.map((f) => (
           <div key={f.label} className="flex flex-col gap-0.5">

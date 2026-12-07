@@ -79,7 +79,7 @@ export function CountryList({ onOpen }: { onOpen: (code: string) => void }) {
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="px-6">Country</TableHead>
                   <TableHead className="px-6">Return types</TableHead>
-                  <TableHead className="px-6">Queries done</TableHead>
+                  <TableHead className="px-6">Unfinished queries</TableHead>
                   <TableHead className="px-6">Status</TableHead>
                   <TableHead className="px-6">Last updated</TableHead>
                   <TableHead className="w-12 px-6" />
@@ -89,6 +89,7 @@ export function CountryList({ onOpen }: { onOpen: (code: string) => void }) {
                 {countries.map((c) => {
                   const fx = qbFixture(c.code);
                   const { done, total } = queriesDone(c.code);
+                  const unfinished = total - done;
                   const types = returnTypesForCountry(c.code).length;
                   return (
                     <TableRow
@@ -112,12 +113,11 @@ export function CountryList({ onOpen }: { onOpen: (code: string) => void }) {
                         {types}
                       </TableCell>
                       <TableCell className="px-6 py-3.5">
-                        <span data-numeric className="text-foreground">
-                          {done}
-                        </span>
-                        <span className="text-muted-foreground" data-numeric>
-                          {" "}
-                          / {total}
+                        <span
+                          data-numeric
+                          className={unfinished === 0 ? "text-muted-foreground" : "text-foreground"}
+                        >
+                          {unfinished}
                         </span>
                       </TableCell>
                       <TableCell className="px-6 py-3.5">

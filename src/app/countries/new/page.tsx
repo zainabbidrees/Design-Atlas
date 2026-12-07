@@ -53,7 +53,7 @@ import {
 import { Toaster } from "@/components/ui/sonner";
 import { Pager } from "@/components/pager";
 import { toast } from "sonner";
-import { AgentWorking } from "@/components/agent-working";
+import { AgentWorking, type WorkPhase } from "@/components/agent-working";
 import { rationaleForReturnType } from "@/lib/return-types";
 import { PAGE_FRAME } from "@/lib/page-frame";
 import { returnTypeNamesForCountry } from "@/lib/country-returns";
@@ -62,6 +62,7 @@ import { ReadOnlyFieldset, ViewOnlyBanner } from "@/components/read-only";
 import { useSearchParams } from "next/navigation";
 import { Fin, type FinState } from "@/components/brand/fin";
 import { useWizardData, loadOverlay } from "@/lib/wizard-data";
+import { StableHeight } from "@/components/stable-height";
 import {
   ChevronLeft,
   ChevronRight,
@@ -180,6 +181,19 @@ const RETURNS_PAGE_SIZE = 8;
    second pass (phase "returns") that identifies the return types under them. */
 type Phase = "pick" | "working" | "sources" | "returns" | "done";
 
+/* Each pass shows only the task it is actually doing. Pass 1 just finds the
+   sources; pass 2 (after Continue) only identifies the return types. */
+const SOURCES_PHASES: WorkPhase[] = [
+  { state: "thinking", label: "Reading the jurisdiction's tax sources…", to: 45 },
+  { state: "working", label: "Gathering the official references…", to: 90 },
+  { state: "done", label: "Done — ready for your review.", to: 100 },
+];
+const RETURNS_PHASES: WorkPhase[] = [
+  { state: "thinking", label: "Reviewing the confirmed sources…", to: 40 },
+  { state: "working", label: "Drafting the return types and deadlines…", to: 85 },
+  { state: "done", label: "Done — ready for your review.", to: 100 },
+];
+
 /* useSearchParams needs a Suspense boundary on a client page, so the body lives
    in an inner component and the page wraps it. */
 export default function OnboardCountryPage() {
@@ -219,17 +233,6 @@ function OnboardCountryInner() {
   const [sourceOff, setSourceOff] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [returnsPage, setReturnsPage] = useState(1);
-  // The Return types section, so paging can anchor the view to its top. Without
-  // this, pages of different heights make the browser clamp the scroll position
-  // when you jump between them — a jarring flash. Landing at the list top instead
-  // makes every page change read the same.
-  const returnsSectionRef = useRef<HTMLElement>(null);
-  function goReturnsPage(p: number) {
-    setReturnsPage(p);
-    requestAnimationFrame(() => {
-      returnsSectionRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
-    });
-  }
   // Custom display names the expert sets per return type (keyed by row id). The
   // agent's original name then reads as a subtitle beneath it.
   const [renames, setRenames] = useState<Record<string, string>>({});
@@ -317,11 +320,15 @@ function OnboardCountryInner() {
   // after the expert hits Continue and the second pass runs.
   const showResults = phase === "sources" || phase === "returns" || phase === "done";
   const baseSources = showResults ? sourcesFor(name) : [];
-  const sources = [...baseSources, ...extraSources].filter((s) => !removedSources.has(s.url));
+  // Hand-added sources lead (newest first), so what the expert just added is at
+  // the top of the list rather than below the researched ones.
+  const sources = [...extraSources, ...baseSources].filter((s) => !removedSources.has(s.url));
   const baseRows = phase === "done" ? returnTypesFor(code, name) : [];
   // `removed` holds return-type NAMES (the cross-step identity), so a removal here
-  // maps straight onto the overlay the later steps read.
-  const identified = [...baseRows, ...extra].filter((r) => !removed.has(r.name));
+  // maps straight onto the overlay the later steps read. Hand-added types lead the
+  // list (newest first) so whatever the expert just added sits at the very top,
+  // on page 1, ready to review — not buried at the end.
+  const identified = [...extra, ...baseRows].filter((r) => !removed.has(r.name));
   const selectedCount = identified.filter((r) => selected[r.id]).length;
   const allSelected = identified.length > 0 && selectedCount === identified.length;
 
@@ -463,17 +470,21 @@ function OnboardCountryInner() {
     const nm = name.trim();
     if (!nm) return;
     const id = `hand-${Date.now()}`;
+    // Prepend so the newest addition is first in the list…
     setExtra((p) => [
-      ...p,
       { id, name: nm, rationale: rationale.trim() || "Added by hand.", sources: [] },
+      ...p,
     ]);
     setSelected((p) => ({ ...p, [id]: true }));
+    // …and jump to page 1 so it's on screen to review right away.
+    setReturnsPage(1);
     toast.success(`Added “${nm}”`, { description: "It’s carried forward to every step." });
   }
   function addSourceUrl(url: string) {
+    // Prepend so a just-added source sits at the top of the list, ready to see.
     setExtraSources((p) => [
-      ...p,
       { label: hostOf(url), url, authority: "Added by you", updated: "today", byHand: true },
+      ...p,
     ]);
     toast.success("Source added", { description: "It’s carried forward with your sources." });
   }
@@ -488,7 +499,7 @@ function OnboardCountryInner() {
       tag: returnName,
       tagName: displayName,
     }));
-    setMaterials((p) => [...p, ...next]);
+    setMaterials((p) => [...next, ...p]);
     toast.success(next.length === 1 ? "Attachment added" : `${next.length} attachments added`);
   }
   function removeAttachment(id: string) {
@@ -504,7 +515,7 @@ function OnboardCountryInner() {
           page wider than the viewport on smaller laptops. */}
       <SidebarInset className="min-w-0">
         <Toaster />
-        <div className="py-6">
+        <div className="flex-1 py-6">
           <div className={`${PAGE_FRAME} flex flex-col gap-6`}>
             {/* Header */}
             <div className="flex items-start gap-2">
@@ -582,7 +593,12 @@ function OnboardCountryInner() {
             {/* Researching — first pass finds the sources */}
             {phase === "working" && (
               <div className="rounded-xl border border-border bg-card p-6 sm:p-8">
-                <AgentWorking title={`Finding sources for ${name}`} onDone={onSourcesDone} />
+                <AgentWorking
+                  title={`Finding sources for ${name}`}
+                  onDone={onSourcesDone}
+                  subtasks={["Sources"]}
+                  phases={SOURCES_PHASES}
+                />
               </div>
             )}
 
@@ -708,6 +724,8 @@ function OnboardCountryInner() {
                       <AgentWorking
                         title={`Identifying return types for ${name}`}
                         onDone={onReturnsDone}
+                        subtasks={["Return types & deadlines"]}
+                        phases={RETURNS_PHASES}
                       />
                     </div>
                   )}
@@ -717,7 +735,7 @@ function OnboardCountryInner() {
                   {phase === "done" && (
                   <>
                   {/* Return types — collapsible, open by default */}
-                  <section ref={returnsSectionRef} className="scroll-mt-4 border-t border-border" aria-labelledby="returns-heading">
+                  <section className="border-t border-border" aria-labelledby="returns-heading">
                     <div className="flex items-start gap-3 px-6 py-4 sm:px-8 sm:py-5">
                       <button
                         type="button"
@@ -759,6 +777,7 @@ function OnboardCountryInner() {
                           within the card, rather than inflating the page and cutting
                           content off at the edge. */}
                       <div className="-mx-6 overflow-x-auto px-6 sm:-mx-8 sm:px-8">
+                      <StableHeight>
                       <ul className="min-w-[820px] divide-y divide-border border-y border-border">
                         <li className="flex items-center gap-6 py-2 text-xs font-medium text-muted-foreground">
                           {/* Leading controls — the header checkbox selects or
@@ -880,6 +899,7 @@ function OnboardCountryInner() {
                           </li>
                         )}
                       </ul>
+                      </StableHeight>
                       </div>
                       {/* Pagination — only once the list runs past a page. */}
                       {returnsPageCount > 1 && (
@@ -887,7 +907,7 @@ function OnboardCountryInner() {
                           <Pager
                             page={returnsSafePage}
                             pageCount={returnsPageCount}
-                            onPageChange={goReturnsPage}
+                            onPageChange={setReturnsPage}
                           />
                         </div>
                       )}
@@ -901,14 +921,35 @@ function OnboardCountryInner() {
                   )}
                 </div>
 
-                {/* Continue — only once the return types are in and chosen */}
-                {phase === "done" && (
-                <div className="flex items-center justify-between border-t border-border pt-5">
-                  <Button variant="ghost" asChild>
-                    <Link href="/countries">
-                      <ChevronLeft /> Back to Countries
-                    </Link>
-                  </Button>
+              </div>
+            )}
+            </ReadOnlyFieldset>
+          </div>
+        </div>
+
+        {/* Footer — sticky, consistent with every other onboarding step so the
+            action bar stays pinned at the bottom through scroll and paging. */}
+        {phase === "done" && (
+          <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
+            <div className={`${PAGE_FRAME} flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between`}>
+              <Button variant="ghost" asChild>
+                <Link href="/countries">
+                  <ChevronLeft /> Back to Countries
+                </Link>
+              </Button>
+              {locked ? (
+                // Locked = the expert already moved on to Step 2. Keep Continue
+                // enabled so they can go forward from here, and carry `jump` so
+                // Step 2 opens straight to its table — no research run again.
+                <Button asChild>
+                  <Link href={`/countries/${code}/returns?jump=1`}>
+                    Continue to Return Types <ArrowRight />
+                  </Link>
+                </Button>
+              ) : (
+                // Review (approver) stays read-only; the normal first pass needs a
+                // selection and runs Step 2's research on genuine first arrival.
+                <ReadOnlyFieldset active={review} className="flex">
                   {selectedCount > 0 ? (
                     <Button asChild>
                       <Link href={`/countries/${code}/returns`}>
@@ -920,13 +961,11 @@ function OnboardCountryInner() {
                       Continue to Return Types <ArrowRight />
                     </Button>
                   )}
-                </div>
-                )}
-              </div>
-            )}
-            </ReadOnlyFieldset>
-          </div>
-        </div>
+                </ReadOnlyFieldset>
+              )}
+            </div>
+          </footer>
+        )}
       </SidebarInset>
     </SidebarProvider>
   );
@@ -1139,7 +1178,9 @@ function AddReturnTypeDialog({
             <FieldError>{touched && rationaleError ? rationaleError : undefined}</FieldError>
           </Field>
         </div>
-        <DialogFooter>
+        {/* Flush white footer — drop the shared gray bar and divider so it reads
+            as one surface with the form above it. */}
+        <DialogFooter className="mx-0 mb-0 rounded-none border-t-0 bg-transparent p-0">
           <DialogClose asChild>
             <Button variant="ghost">Cancel</Button>
           </DialogClose>
@@ -1345,6 +1386,8 @@ function UploadMaterial({
   setMaterials: Dispatch<SetStateAction<Material[]>>;
 }) {
   const [dragOver, setDragOver] = useState(false);
+  // Collapsible like the other cards (Sources, Return types) — open by default.
+  const [open, setOpen] = useState(true);
   const inputRef = useRef<HTMLInputElement>(null);
 
   function addFiles(files: FileList | null) {
@@ -1356,7 +1399,7 @@ function UploadMaterial({
       tag: "general",
       tagName: "General",
     }));
-    setMaterials((p) => [...p, ...next]);
+    setMaterials((p) => [...next, ...p]);
     if (inputRef.current) inputRef.current.value = "";
     toast.success(
       next.length === 1 ? "Material uploaded" : `${next.length} files uploaded`,
@@ -1369,8 +1412,34 @@ function UploadMaterial({
   }
 
   return (
-    <section className="border-t border-border p-6 sm:p-8" aria-label="Supporting documents">
+    <section className="border-t border-border p-6 sm:p-8" aria-labelledby="supporting-docs-heading">
       <div className="flex flex-col gap-4">
+        <div className="flex items-start gap-3">
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            aria-controls="supporting-docs-panel"
+            aria-label={open ? "Collapse supporting documents" : "Expand supporting documents"}
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            <ChevronDown
+              className={`size-5 transition-transform ${open ? "" : "-rotate-90"}`}
+              aria-hidden
+            />
+          </button>
+          <div className="flex flex-col gap-1.5">
+            <h3 id="supporting-docs-heading" className="text-lg font-semibold tracking-tight text-foreground">
+              Supporting documents
+            </h3>
+            <p className="text-sm text-muted-foreground">
+              Attach anything that helps — a filing you already have, a worked example, or
+              guidance. They&rsquo;re kept with this country and carried forward.
+            </p>
+          </div>
+        </div>
+        {open && (
+        <div id="supporting-docs-panel" className="flex flex-col gap-4">
         {/* Dropzone */}
         <div
           onDragOver={(e) => {
@@ -1445,6 +1514,8 @@ function UploadMaterial({
               </li>
             ))}
           </ul>
+        )}
+        </div>
         )}
       </div>
     </section>

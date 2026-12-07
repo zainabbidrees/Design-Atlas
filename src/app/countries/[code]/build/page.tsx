@@ -1,5 +1,6 @@
 import { BuildView } from "./build-view";
-import { countryName } from "@/lib/countries";
+import { countryName, isKnownCountry } from "@/lib/countries";
+import { UnknownCountry } from "@/components/states/unknown-country";
 
 /* Step 5 — Tax Rules Generation. A thin Server Component: resolve the (async,
    Next 16) route param, map it to a country, and hand the interactive client
@@ -13,6 +14,7 @@ export const instant = false;
 
 export default async function Page({ params }: PageProps<"/countries/[code]/build">) {
   const { code } = await params;
+  if (!isKnownCountry(code)) return <UnknownCountry code={code} />;
   const country = { code, name: countryName(code) };
   return <BuildView country={country} />;
 }

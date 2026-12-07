@@ -662,9 +662,8 @@ export function ApprovalView({
                           </AlertDialogTitle>
                         </div>
                         <AlertDialogDescription className="text-[15px] leading-relaxed">
-                          All {total} queries are generated. I&rsquo;ll bundle them with the return
-                          types, forms, box mapping and rules, and send {country.name} to your
-                          reviewer for sign-off.
+                          Sends {country.name} — return types, forms, box mapping, rules and all{" "}
+                          {total} queries — to your reviewer for final sign-off.
                         </AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter className="-mx-6 -mb-6 p-6">

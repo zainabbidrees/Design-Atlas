@@ -28,6 +28,8 @@ import {
   SheetHeader,
   SheetTitle,
   SheetDescription,
+  SheetFooter,
+  SheetClose,
 } from "@/components/ui/sheet";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
@@ -42,7 +44,7 @@ import {
   TriangleAlert,
   RotateCw,
   Lock,
-  Info,
+  Eye,
 } from "lucide-react";
 import { countryName } from "@/lib/countries";
 import { PAGE_FRAME } from "@/lib/page-frame";
@@ -82,7 +84,6 @@ import {
    screen, by design.
    ─────────────────────────────────────────────────────────────────────────── */
 
-const PAGE_SIZE = 25;
 const ALL = "all";
 
 /* Which seats carry Audit log View by default (R1). Tax Consultants and
@@ -177,9 +178,9 @@ function ValueCell({
             onInfo();
           }}
           aria-label="View full value"
-          className="shrink-0 rounded-sm text-muted-foreground/70 transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="shrink-0 rounded-sm text-muted-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Info className="size-3.5" />
+          <Eye className="size-[1.15rem]" />
         </button>
       ) : null}
     </span>
@@ -215,11 +216,64 @@ function SelectFilter({
 
 /* ── Row details (R5) ───────────────────────────────────────────────────────── */
 
-function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
+/* A small section label — uppercase, muted, consistent across the panel. */
+function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-[7.5rem_1fr] items-start gap-3 py-3">
-      <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 text-sm text-foreground">{children}</dd>
+    <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+      {children}
+    </span>
+  );
+}
+
+/* One labelled field in the meta grid — label above value. */
+function Meta({
+  label,
+  className,
+  children,
+}: {
+  label: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={`flex flex-col gap-1.5 ${className ?? ""}`}>
+      <SectionLabel>{label}</SectionLabel>
+      <div className="text-sm text-foreground">{children}</div>
+    </div>
+  );
+}
+
+/* One side of the before/after comparison — a bordered panel with its own label.
+   The new value reads as the current state (card surface, medium weight); the
+   previous one recedes (sunken, muted). An absent side shows an em dash. */
+function ValuePanel({
+  label,
+  value,
+  emphasis,
+}: {
+  label: string;
+  value?: string;
+  emphasis?: boolean;
+}) {
+  return (
+    <div
+      className={`flex flex-col gap-2 rounded-xl border border-border p-3.5 ${
+        emphasis ? "bg-card" : "bg-muted/40"
+      }`}
+    >
+      <SectionLabel>{label}</SectionLabel>
+      {value ? (
+        <span
+          className={`break-words text-sm ${
+            emphasis ? "font-medium text-foreground" : "text-muted-foreground"
+          }`}
+          data-numeric
+        >
+          {value}
+        </span>
+      ) : (
+        <span className="text-sm text-muted-foreground/50">—</span>
+      )}
     </div>
   );
 }
@@ -228,61 +282,70 @@ function EntryDetails({ entry }: { entry: AuditEntry }) {
   const when = formatWhen(entry.at);
   const inactive = INACTIVE_NAMES.has(entry.user);
   return (
-    <dl className="divide-y divide-border">
-      <DetailRow label="Country">
-        <span className="inline-flex items-center gap-2">
-          <FlagChip code={entry.countryCode} size={22} />
-          {countryName(entry.countryCode)}
-        </span>
-      </DetailRow>
-      <DetailRow label="User">
-        <span className="inline-flex items-center gap-2">
-          <Avatar name={entry.user} />
-          {entry.user}
-          {inactive ? <Badge variant="neutral">Inactive</Badge> : null}
-        </span>
-      </DetailRow>
-      <DetailRow label="Stage">{STAGE_LABEL[entry.stage]}</DetailRow>
-      <DetailRow label="Action">
-        <Badge variant={actionTone(entry.action)}>{entry.action}</Badge>
-      </DetailRow>
-      <DetailRow label="Date & time">
-        <span data-numeric>
-          {when.date} <span className="mx-0.5 text-border">·</span> {when.time}
-        </span>
-      </DetailRow>
-      {entry.field ? <DetailRow label="Field">{entry.field}</DetailRow> : null}
-      <DetailRow label="Before → After">
-        <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={
-              entry.before
-                ? "rounded-md border border-border bg-muted px-2 py-1 text-xs text-muted-foreground"
-                : "text-muted-foreground/60"
-            }
-          >
-            {entry.before ?? "—"}
-          </span>
-          <ArrowRight className="size-3.5 shrink-0 text-muted-foreground/60" aria-hidden />
-          <span
-            className={
-              entry.after
-                ? "rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground"
-                : "text-muted-foreground/60"
-            }
-          >
-            {entry.after ?? "—"}
-          </span>
+    <div className="flex flex-col">
+      {/* Summary — which country, which stage, and the action taken */}
+      <div className="flex items-center justify-between gap-4 border-b border-border px-5 py-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <FlagChip code={entry.countryCode} size={38} />
+          <div className="min-w-0 leading-tight">
+            <div className="truncate text-base font-medium text-foreground">
+              {countryName(entry.countryCode)}
+            </div>
+            <div className="truncate text-sm text-muted-foreground">{STAGE_LABEL[entry.stage]}</div>
+          </div>
         </div>
-      </DetailRow>
+        <Badge variant={actionTone(entry.action)} className="shrink-0">
+          {entry.action}
+        </Badge>
+      </div>
+
+      {/* Who, when, and the field touched */}
+      <div className="grid grid-cols-2 gap-x-6 gap-y-5 px-5 py-5">
+        <Meta label="User">
+          <span className="flex flex-wrap items-center gap-2">
+            <Avatar name={entry.user} />
+            <span>{entry.user}</span>
+            {inactive ? <Badge variant="neutral">Inactive</Badge> : null}
+          </span>
+        </Meta>
+        <Meta label="Date & time">
+          <span data-numeric>
+            {when.date} <span className="mx-0.5 text-border">·</span> {when.time}
+          </span>
+        </Meta>
+        {entry.field ? (
+          <Meta label="Field" className="col-span-2">
+            {entry.field}
+          </Meta>
+        ) : null}
+      </div>
+
+      {/* The change — previous → new, side by side */}
+      <div className="border-t border-border px-5 py-5">
+        <div className="mb-3">
+          <SectionLabel>The change</SectionLabel>
+        </div>
+        <div className="grid grid-cols-[1fr_auto_1fr] items-stretch gap-3">
+          <ValuePanel label="Previous value" value={entry.before} />
+          <div className="flex items-center justify-center">
+            <ArrowRight className="size-4 text-muted-foreground/50" aria-hidden />
+          </div>
+          <ValuePanel label="New value" value={entry.after} emphasis />
+        </div>
+      </div>
+
+      {/* Any note left with the action (e.g. a rejection reason) */}
       {entry.comment ? (
-        <DetailRow label="Comment">
-          <p className="rounded-md border border-border bg-muted/40 p-3 text-sm leading-relaxed text-foreground">
+        <div className="border-t border-border px-5 py-5">
+          <div className="mb-2">
+            <SectionLabel>Comment</SectionLabel>
+          </div>
+          <p className="rounded-xl border border-border bg-muted/40 p-3.5 text-sm leading-relaxed text-foreground">
             {entry.comment}
           </p>
-        </DetailRow>
+        </div>
       ) : null}
-    </dl>
+    </div>
   );
 }
 
@@ -334,12 +397,34 @@ export default function AuditLogPage() {
   const [page, setPage] = React.useState(1);
   const [selected, setSelected] = React.useState<AuditEntry | null>(null);
 
+  // Rows per page are sized to fit the visible area, so the table never scrolls —
+  // you page through instead. Recomputed on resize from the real header/row heights.
+  const bodyRef = React.useRef<HTMLDivElement>(null);
+  const [pageSize, setPageSize] = React.useState(12);
+
   React.useEffect(() => {
     const t = setTimeout(() => setLoading(false), 420);
     return () => clearTimeout(t);
   }, []);
 
   const allow = canViewAudit(role);
+
+  React.useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const measure = () => {
+      const avail = el.clientHeight;
+      if (avail <= 0) return;
+      const headerH = el.querySelector("thead")?.getBoundingClientRect().height ?? 44;
+      const rowH = el.querySelector("tbody tr")?.getBoundingClientRect().height ?? 60;
+      const n = Math.max(5, Math.floor((avail - headerH) / rowH));
+      setPageSize((prev) => (prev === n ? prev : n));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [loading, allow]);
 
   // The live maintenance-stage entries (R10) merge in with the static log.
   const maint = useMaintenance();
@@ -370,10 +455,10 @@ export default function AuditLogPage() {
     setPage(1);
   }, [country, user, dateKey]);
 
-  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const current = Math.min(page, pageCount);
-  const start = (current - 1) * PAGE_SIZE;
-  const visible = filtered.slice(start, start + PAGE_SIZE);
+  const start = (current - 1) * pageSize;
+  const visible = filtered.slice(start, start + pageSize);
   const filtersActive = country !== ALL || user !== ALL || !!date;
 
   function clearFilters() {
@@ -385,7 +470,7 @@ export default function AuditLogPage() {
   const rangeLabel =
     filtered.length === 0
       ? "No entries"
-      : `${start + 1}–${Math.min(start + PAGE_SIZE, filtered.length)} of ${filtered.length}`;
+      : `${start + 1}–${Math.min(start + pageSize, filtered.length)} of ${filtered.length}`;
 
   // ── Access guard (R1) — Tax Experts and Administrators only ──────────────────
   if (!loading && !allow) {
@@ -541,7 +626,10 @@ export default function AuditLogPage() {
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
-            <div className="min-h-0 flex-1 overflow-y-auto [&_[data-slot=table-container]]:overflow-visible">
+            <div
+              ref={bodyRef}
+              className="min-h-0 flex-1 overflow-hidden [&_[data-slot=table-container]]:overflow-visible"
+            >
               <Table className="w-full table-fixed">
                 <TableHeader>
                   <TableRow className="hover:bg-transparent [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-muted [&>th]:px-3 [&>th]:py-3">
@@ -550,8 +638,8 @@ export default function AuditLogPage() {
                     <TableHead className="w-[14%]">Stage</TableHead>
                     <TableHead className="w-[14%]">Action</TableHead>
                     <TableHead className="w-[12%]">Date &amp; time</TableHead>
-                    <TableHead className="w-[16%]">Before</TableHead>
-                    <TableHead className="w-[16%]">After</TableHead>
+                    <TableHead className="w-[16%]">Previous value</TableHead>
+                    <TableHead className="w-[16%]">New value</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -661,14 +749,19 @@ export default function AuditLogPage() {
               <ScrollText className="size-4 text-primary" /> Entry details
             </SheetTitle>
             <SheetDescription>
-              The full record of this action, including the complete before and after values.
+              The full record of this action, including the complete previous and new values.
             </SheetDescription>
           </SheetHeader>
           {selected ? (
-            <div className="flex-1 overflow-y-auto p-5">
+            <div className="flex-1 overflow-y-auto">
               <EntryDetails entry={selected} />
             </div>
           ) : null}
+          <SheetFooter className="flex-row justify-end border-t border-border p-4">
+            <SheetClose asChild>
+              <Button variant="outline">Close</Button>
+            </SheetClose>
+          </SheetFooter>
         </SheetContent>
       </Sheet>
     </Chrome>

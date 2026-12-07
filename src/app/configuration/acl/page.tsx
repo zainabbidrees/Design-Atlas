@@ -55,6 +55,7 @@ import {
   defaultsForRole,
   grantedCount,
   grantedCountFor,
+  isLockedSeat,
   toggleExtra,
   avatarUrl,
   useExtras,
@@ -106,7 +107,7 @@ function TableSkeleton() {
   );
 }
 
-const ROLE_FILTER_ORDER: RoleId[] = ["admin", "consultant", "tax_expert", "developer"];
+const ROLE_FILTER_ORDER: RoleId[] = ["super_admin", "admin", "consultant", "tax_expert", "developer"];
 
 /* The Role column header doubles as a filter — same pattern as the confidence
    filter on the onboarding steps: a label + funnel that opens a checkbox list. */
@@ -195,12 +196,16 @@ export default function ConfigurationAclPage() {
     return () => clearTimeout(t);
   }, []);
 
-  // Everyone except the logged-in admin (their own row is not shown).
-  const roster = useMemo(() => USERS.filter((u) => u.email !== CURRENT_ADMIN_EMAIL), []);
+  // Everyone with access except the logged-in admin (their own row is not shown);
+  // removed seats can't sign in, so they aren't listed here.
+  const roster = useMemo(
+    () => USERS.filter((u) => u.email !== CURRENT_ADMIN_EMAIL && u.access === "active"),
+    [],
+  );
 
   // Count per role across the roster, shown in the role filter dropdown.
   const roleCounts = useMemo(() => {
-    const c = { admin: 0, consultant: 0, tax_expert: 0, developer: 0 } as Record<RoleId, number>;
+    const c = { super_admin: 0, admin: 0, consultant: 0, tax_expert: 0, developer: 0 } as Record<RoleId, number>;
     for (const u of roster) c[u.role]++;
     return c;
   }, [roster]);
@@ -237,8 +242,9 @@ export default function ConfigurationAclPage() {
 
   const stored = selected ? new Set(getUserExtras(extrasMap, selected.id)) : new Set<string>();
   const dirty = selected ? !eq(draft, stored) : false;
-  // Admins are locked — their 23/23 can't be changed by another admin (R3).
-  const canSave = !!selected && selected.role !== "admin" && dirty;
+  // Administrator and Super Admin seats are locked — their fixed sets can't be
+  // changed by another admin (R3).
+  const canSave = !!selected && !isLockedSeat(selected.role) && dirty;
 
   function close() {
     setSelected(null);
@@ -261,7 +267,7 @@ export default function ConfigurationAclPage() {
   }
 
   const defaults = selected ? defaultsForRole(selected.role) : new Set<string>();
-  const isAdminUser = selected?.role === "admin";
+  const isAdminUser = selected ? isLockedSeat(selected.role) : false;
 
   function cbState(id: string) {
     const locked = defaults.has(id);
@@ -341,7 +347,7 @@ export default function ConfigurationAclPage() {
               <TableBody>
                 {visible.map((u, i) => {
                   const count = grantedCountFor(u, extrasMap);
-                  const locked = u.role === "admin";
+                  const locked = isLockedSeat(u.role);
                   return (
                     <TableRow
                       key={u.id}
@@ -406,8 +412,9 @@ export default function ConfigurationAclPage() {
                 </div>
                 {isAdminUser ? (
                   <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Lock className="size-3" /> Full access — all {TOTAL_PERMISSIONS} permissions are
-                    granted by the Administrator role and can&apos;t be changed.
+                    <Lock className="size-3" /> {grantedCountFor(selected, extrasMap)} of{" "}
+                    {TOTAL_PERMISSIONS} permissions are granted by the {ROLE_LABEL[selected.role]} role
+                    and can&apos;t be changed.
                   </p>
                 ) : (
                   <p className="mt-1 text-xs text-muted-foreground">
