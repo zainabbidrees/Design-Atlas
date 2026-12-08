@@ -39,7 +39,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { FREQUENCIES, DEADLINES } from "@/lib/fixed-fields";
+import { FREQUENCIES } from "@/lib/fixed-fields";
 import { returnsForCountry, deadlineReading } from "@/lib/country-returns";
 import { ReturnTypeCombobox } from "@/components/return-type-combobox";
 import {
@@ -164,6 +164,8 @@ type Row = {
   isDefault: 0 | 1;
   deadline: string | null; // null → "Set deadline"
   deadlineNote?: string;
+  weekendRule?: string; // how weekends count when the deadline is a working-day count
+  deadlineShift?: string; // what happens when the deadline lands on a non-working day
   nextDue?: string | null;
   nwd: number | null; // null → "—"
   nwdNote?: string;
@@ -183,6 +185,8 @@ type NewReturn = {
   freq: string; // "" → not set yet
   deadline: string | null;
   deadlineNote?: string;
+  weekendRule?: string;
+  deadlineShift?: string;
   nextDue?: string | null;
   nwd: number | null;
   offsetStages: OffsetStages;
@@ -551,6 +555,8 @@ export function ReturnTypesView({ code }: { code: string }) {
         isDefault: 0,
         deadline: data.deadline,
         deadlineNote: data.deadlineNote,
+        weekendRule: data.weekendRule,
+        deadlineShift: data.deadlineShift,
         nextDue: data.nextDue ?? null,
         nwd: data.nwd,
         sources: [{ label: "Added by hand", kind: "note" }],
@@ -585,6 +591,8 @@ export function ReturnTypesView({ code }: { code: string }) {
       freq: string;
       deadline: string | null;
       deadlineNote?: string;
+      weekendRule?: string;
+      deadlineShift?: string;
       nextDue?: string | null;
       nwd: number | null;
       offsetStages: OffsetStages;
@@ -600,6 +608,8 @@ export function ReturnTypesView({ code }: { code: string }) {
             freq: data.freq || r.freq,
             deadline: data.deadline,
             deadlineNote: data.deadlineNote,
+            weekendRule: data.weekendRule,
+            deadlineShift: data.deadlineShift,
             nextDue: data.nextDue ?? null,
             nwd: data.nwd,
             offsetStages: data.offsetStages,
@@ -1299,6 +1309,119 @@ function StatusTag({ status }: { status: RowStatus }) {
   return null;
 }
 
+/* How weekends count when a deadline is reckoned in working days only — mirrors
+   the backend enum (INCLUDE_WEEK_ENDS = 0, EXCLUDE_WEEK_ENDS = 1,
+   SATURDAY_WORKING_DAY_EXCEPT_DEADLINE = 2). */
+const WEEKEND_RULES = [
+  { value: "include", label: "Include weekends" },
+  { value: "exclude", label: "Exclude weekends" },
+  { value: "saturday", label: "Saturday is a working day (except the deadline)" },
+] as const;
+
+/* What to do when the deadline itself lands on a non-working day — mirrors the
+   backend enum (NEXT_BUSINESS_DAY = 1, PREVIOUS_BUSINESS_DAY = 2,
+   NO_CHANGE = 3). */
+const DEADLINE_SHIFT_RULES = [
+  { value: "next", label: "Move to next business day" },
+  { value: "previous", label: "Move to previous business day" },
+  { value: "none", label: "No change" },
+] as const;
+
+/* Build the EOP offset string from a count of months and days, matching the
+   researched deadline format: "EOP + 10 Days", "EOP + 1 Month + 3 Days". When
+   there are no months, the months term is dropped entirely. */
+function formatEopOffset(months: number, days: number): string {
+  if (months === 0) return `EOP + ${days} Days`;
+  return `EOP + ${months} Month${months === 1 ? "" : "s"} + ${days} Days`;
+}
+
+/* Pull the month/day counts back out of a stored EOP offset string, so editing a
+   row shows the numbers it was built from. Anything that isn't an EOP offset
+   (e.g. an old picked date) comes back as empty boxes. */
+function parseEopOffset(value: string): { months: string; days: string } {
+  const m = value.match(/^EOP\s*\+\s*(?:(\d+)\s*Months?\s*\+\s*)?(\d+)\s*Days?\s*$/i);
+  if (!m) return { months: "", days: "" };
+  return { months: m[1] ?? "", days: m[2] ?? "" };
+}
+
+/* The filing-deadline input: the offset from the end of the reporting period,
+   entered by hand as a count of months and days. The value is stored as the EOP
+   expression (e.g. "EOP + 1 Month + 3 Days"), the same shape a researched
+   deadline carries, and a live preview echoes it back. */
+function DeadlineOffsetInput({
+  idBase,
+  value,
+  onChange,
+}: {
+  idBase: string;
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  const seed = parseEopOffset(value);
+  const [months, setMonths] = useState(seed.months);
+  const [days, setDays] = useState(seed.days);
+
+  // Emit the EOP string whenever either box changes; blank when both are empty.
+  const emit = (m: string, d: string) => {
+    if (m.trim() === "" && d.trim() === "") {
+      onChange("");
+      return;
+    }
+    onChange(formatEopOffset(Number(m || "0"), Number(d || "0")));
+  };
+  const onMonths = (raw: string) => {
+    const s = raw.replace(/[^0-9]/g, "");
+    setMonths(s);
+    emit(s, days);
+  };
+  const onDays = (raw: string) => {
+    const s = raw.replace(/[^0-9]/g, "");
+    setDays(s);
+    emit(months, s);
+  };
+
+  const preview =
+    months.trim() !== "" || days.trim() !== ""
+      ? formatEopOffset(Number(months || "0"), Number(days || "0"))
+      : null;
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-2">
+        <span className="shrink-0 text-sm text-muted-foreground">EOP +</span>
+        <Input
+          id={`${idBase}-months`}
+          inputMode="numeric"
+          value={months}
+          placeholder="0"
+          onChange={(e) => onMonths(e.target.value)}
+          className="h-8 flex-1 text-sm"
+          aria-label="Months"
+        />
+        <span className="shrink-0 text-sm text-muted-foreground">Months</span>
+        <Input
+          id={`${idBase}-days`}
+          inputMode="numeric"
+          value={days}
+          placeholder="0"
+          onChange={(e) => onDays(e.target.value)}
+          className="h-8 flex-1 text-sm"
+          aria-label="Days"
+        />
+        <span className="shrink-0 text-sm text-muted-foreground">Days</span>
+      </div>
+      {preview && (
+        <p className="text-[13px] text-muted-foreground">
+          Deadline:{" "}
+          <span className="font-medium text-foreground" data-numeric>
+            {preview}
+          </span>
+        </p>
+      )}
+    </div>
+  );
+}
+
 /* ── Add row dialog — the whole return type in one pass ───────────────────────
    The hand-add flow collects everything a researched row carries: the return
    type, its schedule and deadline, non-working days, the staged offset, and any
@@ -1318,8 +1441,8 @@ function AddRowDialog({
   const [name, setName] = useState("");
   const [freq, setFreq] = useState("");
   const [deadline, setDeadline] = useState("");
-  const [note, setNote] = useState("");
-  const [nextDue, setNextDue] = useState("");
+  const [weekendRule, setWeekendRule] = useState("");
+  const [deadlineShift, setDeadlineShift] = useState("");
   const [nwd, setNwd] = useState("");
   const [offset, setOffset] = useState<Record<keyof OffsetStages, string>>({
     dataDue: "",
@@ -1348,8 +1471,8 @@ function AddRowDialog({
       name,
       freq,
       deadline: deadline.trim() || null,
-      deadlineNote: note.trim() || undefined,
-      nextDue: nextDue.trim() || null,
+      weekendRule: weekendRule || undefined,
+      deadlineShift: deadlineShift || undefined,
       nwd: nwd.trim() === "" ? null : Number(nwd),
       offsetStages: {
         dataDue: num(offset.dataDue),
@@ -1370,16 +1493,16 @@ function AddRowDialog({
             <Fin state="listening" size={36} className="shrink-0 text-primary" decorative />
             <DialogTitle className="text-xl">Add a row</DialogTitle>
           </div>
-          <DialogDescription className="text-[15px]">
+          <DialogDescription className="text-sm">
             Fill in what you know. It lands as a row to review.
           </DialogDescription>
         </DialogHeader>
 
         <form id="add-row-form" className="py-1" onSubmit={submit}>
-          <FieldGroup className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+          <FieldGroup className="grid grid-cols-1 gap-x-5 gap-y-7 sm:grid-cols-2">
             {/* return type — the one required value */}
             <Field className="sm:col-span-2">
-              <FieldLabel className="text-[15px]">
+              <FieldLabel className="text-sm">
                 Return type <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
               </FieldLabel>
               <ReturnTypeCombobox
@@ -1389,7 +1512,7 @@ function AddRowDialog({
                 trigger={
                   <button
                     type="button"
-                    className="flex h-11 w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 text-[15px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                    className="flex h-8 w-full items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                   >
                     <span className={name ? "text-foreground" : "text-muted-foreground"}>
                       {name || "Select a return type"}
@@ -1402,11 +1525,11 @@ function AddRowDialog({
 
             {/* filing frequency */}
             <Field>
-              <FieldLabel htmlFor="a-freq" className="text-[15px]">
+              <FieldLabel htmlFor="a-freq" className="text-sm">
                 Filing frequency <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
               </FieldLabel>
               <Select value={freq} onValueChange={setFreq}>
-                <SelectTrigger id="a-freq" className="h-11 w-full text-[15px]">
+                <SelectTrigger id="a-freq" className="w-full text-sm">
                   <SelectValue placeholder="Select a frequency" />
                 </SelectTrigger>
                 <SelectContent>
@@ -1419,53 +1542,55 @@ function AddRowDialog({
               </Select>
             </Field>
 
-            {/* filing deadline + detail + next due */}
+            {/* filing deadline — the offset from the end of the reporting period */}
             <Field>
-              <FieldLabel htmlFor="a-deadline" className="text-[15px]">
+              <FieldLabel htmlFor="a-deadline-months" className="text-sm">
                 Filing deadline <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
               </FieldLabel>
-              <Select value={deadline} onValueChange={setDeadline}>
-                <SelectTrigger id="a-deadline" className="h-11 w-full text-[15px]">
-                  <SelectValue placeholder="Select a deadline" />
+              <DeadlineOffsetInput idBase="a-deadline" value={deadline} onChange={setDeadline} />
+            </Field>
+
+            {/* deadline — workdays only: how weekends are counted */}
+            <Field>
+              <FieldLabel htmlFor="a-weekend" className="text-sm">
+                Deadline — workdays only
+              </FieldLabel>
+              <Select value={weekendRule} onValueChange={setWeekendRule}>
+                <SelectTrigger id="a-weekend" className="w-full text-sm">
+                  <SelectValue placeholder="Select a rule" />
                 </SelectTrigger>
                 <SelectContent>
-                  {DEADLINES.map((d) => (
-                    <SelectItem key={d} value={d}>
-                      {d}
+                  {WEEKEND_RULES.map((r) => (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </Field>
-            <Field className="sm:col-span-2">
-              <FieldLabel htmlFor="a-note" className="text-[15px]">
-                Deadline detail <span className="text-muted-foreground">(optional)</span>
-              </FieldLabel>
-              <Textarea
-                id="a-note"
-                rows={2}
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="e.g. moves to the next working day on a weekend or holiday"
-                className="text-[15px]"
-              />
-            </Field>
+
+            {/* deadline on a non-working day: shift to next / previous business day */}
             <Field>
-              <FieldLabel htmlFor="a-next" className="text-[15px]">
-                Next due <span className="text-muted-foreground">(optional)</span>
+              <FieldLabel htmlFor="a-shift" className="text-sm">
+                If deadline is a non-working day
               </FieldLabel>
-              <Input
-                id="a-next"
-                value={nextDue}
-                placeholder="e.g. 20 Dec 2026"
-                onChange={(e) => setNextDue(e.target.value)}
-                className="h-11 text-[15px]"
-              />
+              <Select value={deadlineShift} onValueChange={setDeadlineShift}>
+                <SelectTrigger id="a-shift" className="w-full text-sm">
+                  <SelectValue placeholder="Select a rule" />
+                </SelectTrigger>
+                <SelectContent>
+                  {DEADLINE_SHIFT_RULES.map((r) => (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </Field>
 
             {/* non-working days */}
             <Field>
-              <FieldLabel htmlFor="a-nwd" className="text-[15px]">
+              <FieldLabel htmlFor="a-nwd" className="text-sm">
                 Non-working days <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
               </FieldLabel>
               <Input
@@ -1474,16 +1599,16 @@ function AddRowDialog({
                 value={nwd}
                 placeholder="e.g. 3"
                 onChange={(e) => setNwd(e.target.value.replace(/[^0-9]/g, ""))}
-                className="h-11 w-28 text-[15px]"
+                className="h-8 text-sm"
               />
               <p className="text-[13px] text-muted-foreground">
                 How many non-working days fall inside the filing window. Enter 0 if none.
               </p>
             </Field>
 
-            {/* offset — the staged days before submission is due */}
-            <Field className="sm:col-span-2">
-              <FieldLabel className="text-[15px]">
+            {/* offset — the staged days before submission is due; sits beside non-working days */}
+            <Field>
+              <FieldLabel className="text-sm">
                 Offset <span className="text-muted-foreground">(days per stage)</span>
               </FieldLabel>
               <div className="flex flex-wrap gap-3">
@@ -1500,7 +1625,7 @@ function AddRowDialog({
                       onChange={(e) =>
                         setOffset((p) => ({ ...p, [s.key]: e.target.value.replace(/[^0-9]/g, "") }))
                       }
-                      className="h-11 w-16 text-center text-[15px]"
+                      className="h-8 w-16 text-center text-sm"
                     />
                   </div>
                 ))}
@@ -1509,7 +1634,7 @@ function AddRowDialog({
 
             {/* attachments — real files the user picks, shown as chips */}
             <Field className="sm:col-span-2">
-              <FieldLabel className="text-[15px]">
+              <FieldLabel className="text-sm">
                 Attachments <span className="text-muted-foreground">(optional)</span>
               </FieldLabel>
               <input
@@ -1588,6 +1713,8 @@ function EditRowDialog({
     freq: string;
     deadline: string | null;
     deadlineNote?: string;
+    weekendRule?: string;
+    deadlineShift?: string;
     nextDue?: string | null;
     nwd: number | null;
     offsetStages: OffsetStages;
@@ -1598,8 +1725,8 @@ function EditRowDialog({
   const seed = row?.offsetStages ?? ZERO_OFFSET;
   const [freq, setFreq] = useState(row?.freq && row.freq !== "Not set" ? row.freq : "");
   const [deadline, setDeadline] = useState(row?.deadline ?? "");
-  const [note, setNote] = useState(row?.deadlineNote ?? "");
-  const [nextDue, setNextDue] = useState(row?.nextDue ?? "");
+  const [weekendRule, setWeekendRule] = useState(row?.weekendRule ?? "");
+  const [deadlineShift, setDeadlineShift] = useState(row?.deadlineShift ?? "");
   const [nwd, setNwd] = useState(row?.nwd != null ? String(row.nwd) : "");
   const [offset, setOffset] = useState<Record<keyof OffsetStages, string>>({
     dataDue: seed.dataDue ? String(seed.dataDue) : "",
@@ -1623,8 +1750,10 @@ function EditRowDialog({
     onSave({
       freq,
       deadline: deadline.trim() || null,
-      deadlineNote: note.trim() || undefined,
-      nextDue: nextDue.trim() || null,
+      deadlineNote: row?.deadlineNote,
+      weekendRule: weekendRule || undefined,
+      deadlineShift: deadlineShift || undefined,
+      nextDue: row?.nextDue ?? null,
       nwd: nwd.trim() === "" ? null : Number(nwd),
       offsetStages: {
         dataDue: num(offset.dataDue),
@@ -1646,20 +1775,20 @@ function EditRowDialog({
             <Fin state="listening" size={36} className="shrink-0 text-primary" decorative />
             <DialogTitle className="text-xl">Edit row</DialogTitle>
           </div>
-          <DialogDescription className="text-[15px]">
+          <DialogDescription className="text-sm">
             <span className="font-medium text-foreground">{row.ret}</span> — changes are kept for audit.
           </DialogDescription>
         </DialogHeader>
 
         <form id="edit-row-form" className="py-1" onSubmit={submit}>
-          <FieldGroup className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+          <FieldGroup className="grid grid-cols-1 gap-x-5 gap-y-7 sm:grid-cols-2">
             {/* filing frequency */}
             <Field>
-              <FieldLabel htmlFor="er-freq" className="text-[15px]">
+              <FieldLabel htmlFor="er-freq" className="text-sm">
                 Filing frequency
               </FieldLabel>
               <Select value={freq} onValueChange={setFreq}>
-                <SelectTrigger id="er-freq" className="h-11 w-full text-[15px]">
+                <SelectTrigger id="er-freq" className="w-full text-sm">
                   <SelectValue placeholder="Select a frequency" />
                 </SelectTrigger>
                 <SelectContent>
@@ -1672,53 +1801,55 @@ function EditRowDialog({
               </Select>
             </Field>
 
-            {/* filing deadline + detail + next due */}
+            {/* filing deadline — the offset from the end of the reporting period */}
             <Field>
-              <FieldLabel htmlFor="er-deadline" className="text-[15px]">
+              <FieldLabel htmlFor="er-deadline-months" className="text-sm">
                 Filing deadline
               </FieldLabel>
-              <Select value={deadline} onValueChange={setDeadline}>
-                <SelectTrigger id="er-deadline" className="h-11 w-full text-[15px]">
-                  <SelectValue placeholder="Select a deadline" />
+              <DeadlineOffsetInput idBase="er-deadline" value={deadline} onChange={setDeadline} />
+            </Field>
+
+            {/* deadline — workdays only: how weekends are counted */}
+            <Field>
+              <FieldLabel htmlFor="er-weekend" className="text-sm">
+                Deadline — workdays only
+              </FieldLabel>
+              <Select value={weekendRule} onValueChange={setWeekendRule}>
+                <SelectTrigger id="er-weekend" className="w-full text-sm">
+                  <SelectValue placeholder="Select a rule" />
                 </SelectTrigger>
                 <SelectContent>
-                  {DEADLINES.map((d) => (
-                    <SelectItem key={d} value={d}>
-                      {d}
+                  {WEEKEND_RULES.map((r) => (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </Field>
-            <Field className="sm:col-span-2">
-              <FieldLabel htmlFor="er-note" className="text-[15px]">
-                Deadline detail <span className="text-muted-foreground">(optional)</span>
-              </FieldLabel>
-              <Textarea
-                id="er-note"
-                rows={2}
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="e.g. moves to the next working day on a weekend or holiday"
-                className="text-[15px]"
-              />
-            </Field>
+
+            {/* deadline on a non-working day: shift to next / previous business day */}
             <Field>
-              <FieldLabel htmlFor="er-next" className="text-[15px]">
-                Next due <span className="text-muted-foreground">(optional)</span>
+              <FieldLabel htmlFor="er-shift" className="text-sm">
+                If deadline is a non-working day
               </FieldLabel>
-              <Input
-                id="er-next"
-                value={nextDue}
-                placeholder="e.g. 20 Dec 2026"
-                onChange={(e) => setNextDue(e.target.value)}
-                className="h-11 text-[15px]"
-              />
+              <Select value={deadlineShift} onValueChange={setDeadlineShift}>
+                <SelectTrigger id="er-shift" className="w-full text-sm">
+                  <SelectValue placeholder="Select a rule" />
+                </SelectTrigger>
+                <SelectContent>
+                  {DEADLINE_SHIFT_RULES.map((r) => (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </Field>
 
             {/* non-working days */}
             <Field>
-              <FieldLabel htmlFor="er-nwd" className="text-[15px]">
+              <FieldLabel htmlFor="er-nwd" className="text-sm">
                 Non-working days
               </FieldLabel>
               <Input
@@ -1727,16 +1858,16 @@ function EditRowDialog({
                 value={nwd}
                 placeholder="e.g. 3"
                 onChange={(e) => setNwd(e.target.value.replace(/[^0-9]/g, ""))}
-                className="h-11 w-28 text-[15px]"
+                className="h-8 text-sm"
               />
               <p className="text-[13px] text-muted-foreground">
                 How many non-working days fall inside the filing window. Leave blank for none.
               </p>
             </Field>
 
-            {/* offset — set by hand, so flagged Manual */}
-            <Field className="sm:col-span-2">
-              <FieldLabel className="flex items-center gap-2 text-[15px]">
+            {/* offset — set by hand, so flagged Manual; sits beside non-working days */}
+            <Field>
+              <FieldLabel className="flex items-center gap-2 text-sm">
                 Offset
                 <span className="rounded border border-border px-1 text-[10px] font-normal text-muted-foreground">
                   Manual
@@ -1757,7 +1888,7 @@ function EditRowDialog({
                       onChange={(e) =>
                         setOffset((p) => ({ ...p, [s.key]: e.target.value.replace(/[^0-9]/g, "") }))
                       }
-                      className="h-11 w-16 text-center text-[15px]"
+                      className="h-8 w-16 text-center text-sm"
                     />
                   </div>
                 ))}

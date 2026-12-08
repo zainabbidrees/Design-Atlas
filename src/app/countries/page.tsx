@@ -88,14 +88,17 @@ const STATUS: Record<
   StatusKind,
   { label: string; variant: "attention" | "settled" | "neutral" | "outline" }
 > = {
+  // The row status matches the filter cards: Waiting for approval · In progress ·
+  // Published. Every mid-flow state reads as "In progress", the way the filters
+  // bucket them.
   awaiting: { label: "Waiting for approval", variant: "attention" },
   "in-progress": { label: "In progress", variant: "neutral" },
-  "with-approver": { label: "With approver", variant: "neutral" },
-  ready: { label: "Ready to publish", variant: "neutral" },
-  "in-test": { label: "In test", variant: "neutral" },
+  "with-approver": { label: "In progress", variant: "neutral" },
+  ready: { label: "In progress", variant: "neutral" },
+  "in-test": { label: "In progress", variant: "neutral" },
   published: { label: "Published", variant: "settled" },
-  "maintenance-applied": { label: "Maintenance applied", variant: "settled" },
-  draft: { label: "Draft", variant: "outline" },
+  "maintenance-applied": { label: "Published", variant: "settled" },
+  draft: { label: "In progress", variant: "neutral" },
 };
 
 /* Where a country row opens: the page for its current stage. The five onboarding
