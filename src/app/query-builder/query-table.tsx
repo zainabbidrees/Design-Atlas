@@ -173,8 +173,8 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
     setSaved({ ...sql });
     toast.success("Draft saved", {
       description: isDeveloper
-        ? "Your review counts as verified for these queries."
-        : "Saved. Send for approval when you're ready.",
+        ? "Your review counts as verified."
+        : "Send for approval when you're ready.",
     });
     if (status === "not-started") setStatus("in-progress");
   }
@@ -211,7 +211,7 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Header — country, status, version, back. */}
+      {/* Header — country, status, back. */}
       <div className="flex flex-col gap-3">
         <button
           type="button"
@@ -225,9 +225,6 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
             {country?.name ?? code.toUpperCase()}
           </h1>
           <StatusBadge status={status} />
-          <span className="text-sm text-muted-foreground" data-numeric>
-            {fx.version}
-          </span>
         </div>
       </div>
 
@@ -402,8 +399,8 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
           <AlertDialogHeader className="gap-3">
             <AlertDialogTitle className="text-xl">Replace existing SQL?</AlertDialogTitle>
             <AlertDialogDescription className="text-[15px] leading-relaxed">
-              Some of the selected rows already have SQL. Generating will replace what&rsquo;s
-              there. This can&rsquo;t be undone once you Save.
+              Some selected rows already have SQL. Generating replaces it, and that
+              can&rsquo;t be undone once you Save.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="-mx-6 -mb-6 p-6">
@@ -421,7 +418,7 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
           <AlertDialogHeader className="gap-3">
             <AlertDialogTitle className="text-xl">Leave without saving?</AlertDialogTitle>
             <AlertDialogDescription className="text-[15px] leading-relaxed">
-              You have unsaved queries. If you leave now, those changes are lost.
+              Leave now and your unsaved queries are lost.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="-mx-6 -mb-6 p-6">

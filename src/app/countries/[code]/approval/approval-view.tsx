@@ -634,7 +634,7 @@ export function ApprovalView({
                 variant="outline"
                 onClick={() =>
                   toast.success("Draft saved", {
-                    description: "Your generated queries on this step are kept, and restored if you return.",
+                    description: "Your generated queries are kept, and restored when you return.",
                     icon: finDone,
                   })
                 }
@@ -662,8 +662,8 @@ export function ApprovalView({
                           </AlertDialogTitle>
                         </div>
                         <AlertDialogDescription className="text-[15px] leading-relaxed">
-                          Sends {country.name} — return types, forms, box mapping, rules and all{" "}
-                          {total} queries — to your reviewer for final sign-off.
+                          Sends {country.name} and all{" "}
+                          {total} queries to your reviewer for final sign-off.
                         </AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter className="-mx-6 -mb-6 p-6">
@@ -696,10 +696,8 @@ export function ApprovalView({
                           <span data-numeric className="font-medium text-foreground">
                             {total - readyGlobal}
                           </span>{" "}
-                          of {total} queries are still not generated. Every calculated box across all
-                          return types needs a generated query before {country.name} can be sent for
-                          approval — switch the Form filter to find the ones left, or Select all then
-                          Generate query.
+                          of {total} queries aren&rsquo;t generated yet. Generate every box before{" "}
+                          {country.name} can be sent for approval.
                         </AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter className="-mx-6 -mb-6 p-6">

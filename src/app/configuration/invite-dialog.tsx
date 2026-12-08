@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
-import { CircleAlert, Check } from "lucide-react";
+import { CircleAlert, Check, Eye, EyeOff } from "lucide-react";
 import {
   INVITABLE_ROLES,
   ROLE_LABEL,
@@ -52,6 +52,8 @@ export function InviteDialog({
   onViewInvite: () => void;
 }) {
   const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPw, setShowPw] = useState(false);
   const [role, setRole] = useState<RoleId | "">("");
   const [submitted, setSubmitted] = useState(false);
   const [sending, setSending] = useState(false);
@@ -61,6 +63,8 @@ export function InviteDialog({
   useEffect(() => {
     if (open) {
       setEmail("");
+      setPassword("");
+      setShowPw(false);
       setRole("");
       setSubmitted(false);
       setSending(false);
@@ -91,16 +95,17 @@ export function InviteDialog({
     return { kind: "none" };
   }, [trimmed, invites]);
 
+  const passwordError = submitted && password === "" ? "Enter a password." : null;
   const roleError = submitted && role === "" ? "Choose a role." : null;
 
   const canSend =
-    EMAIL_RE.test(trimmed) && role !== "" && block.kind === "none" && !sending;
+    EMAIL_RE.test(trimmed) && password !== "" && role !== "" && block.kind === "none" && !sending;
 
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSubmitted(true);
     setFailed(false);
-    if (!EMAIL_RE.test(trimmed) || role === "" || block.kind !== "none") return;
+    if (!EMAIL_RE.test(trimmed) || password === "" || role === "" || block.kind !== "none") return;
     setSending(true);
     // Prototype: a short "Sending…" beat, then the invite is created.
     setTimeout(() => {
@@ -118,8 +123,8 @@ export function InviteDialog({
           <DialogHeader>
             <DialogTitle>Invite a user</DialogTitle>
             <DialogDescription>
-              They&apos;ll sign in with their Comply account. Atlas matches this email the
-              first time they sign in. Let them know they&apos;ve been invited.
+              They sign in with their Comply account, matched on this email. Let them
+              know they&apos;ve been invited.
             </DialogDescription>
           </DialogHeader>
 
@@ -190,6 +195,43 @@ export function InviteDialog({
             ) : null}
           </div>
 
+          {/* Password */}
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="invite-password">Password</Label>
+            <div className="relative">
+              <Input
+                id="invite-password"
+                type={showPw ? "text" : "password"}
+                autoComplete="new-password"
+                placeholder="Set a temporary password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                aria-invalid={!!passwordError}
+                aria-describedby={passwordError ? "invite-password-error" : undefined}
+                className="pr-10"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPw((v) => !v)}
+                aria-label={showPw ? "Hide password" : "Show password"}
+                aria-pressed={showPw}
+                className="absolute right-1.5 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                {showPw ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+              </button>
+            </div>
+            {passwordError ? (
+              <p
+                id="invite-password-error"
+                role="alert"
+                className="flex items-center gap-1.5 text-xs text-risk-foreground"
+              >
+                <CircleAlert className="size-3.5 shrink-0" />
+                {passwordError}
+              </p>
+            ) : null}
+          </div>
+
           {/* Role — radio cards */}
           <div className="flex flex-col gap-2">
             <Label>Role</Label>
@@ -248,8 +290,7 @@ export function InviteDialog({
               </p>
             ) : (
               <p id="invite-role-help" className="text-xs text-muted-foreground">
-                The role can&apos;t be changed after the invite. You can give extra access
-                later in Permissions.
+                The role is fixed once invited. Grant extra access later in Permissions.
               </p>
             )}
           </div>

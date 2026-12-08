@@ -82,16 +82,7 @@ function RoleBadge({ role }: { role: RoleId }) {
 
 function InviteStatusBadge({ invite }: { invite: Invite }) {
   const { label, variant } = INVITE_BADGE[invite.status];
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <Badge variant={variant}>{label}</Badge>
-      {invite.resolvedOn ? (
-        <span className="text-xs text-muted-foreground" data-numeric>
-          {invite.resolvedOn}
-        </span>
-      ) : null}
-    </span>
-  );
+  return <Badge variant={variant}>{label}</Badge>;
 }
 
 /* An overview number — label, tally, tone-tinted icon. Matches the StatTile used
@@ -329,8 +320,8 @@ export default function ConfigurationInvitationsPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Cancel invite?</AlertDialogTitle>
             <AlertDialogDescription>
-              {cancelTarget?.email} won&apos;t be able to sign in to Atlas with this invite. You can
-              invite them again later.
+              {cancelTarget?.email} won&apos;t be able to sign in with this invite. You can re-invite
+              them later.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

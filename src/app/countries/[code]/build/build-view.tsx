@@ -473,7 +473,7 @@ export function BuildView({ country }: { country: Country }) {
     /* A new column changes what Comply stores, so the developer hears of it,
        with what it holds — what they need to create it. */
     toast(`${name} added as column ${letter}`, {
-      description: `Developer alerted to add ${name} to the ${sheet} sheet — Comply's database needs the column too before rules can use it.`,
+      description: `Developer alerted to add ${name} to the ${sheet} sheet. Comply's database needs the column before rules can use it.`,
       icon: finDone,
     });
     setAddingColumn(false);
@@ -496,7 +496,7 @@ export function BuildView({ country }: { country: Country }) {
   function saveChanges() {
     edits.save();
     toast.success("Changes saved", {
-      description: "Your edits on this step are kept, and restored if you return.",
+      description: "Your edits are kept, and restored if you return.",
       icon: finDone,
     });
   }
@@ -706,8 +706,8 @@ export function BuildView({ country }: { country: Country }) {
                       <AlertDialogTitle>Discard changes on this step?</AlertDialogTitle>
                     </div>
                     <AlertDialogDescription>
-                      Your rate, sales and purchase edits on this screen return to the generated
-                      state. This cannot be undone.
+                      Your rate, sales and purchase edits return to the generated state. This
+                      cannot be undone.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
@@ -770,8 +770,8 @@ export function BuildView({ country }: { country: Country }) {
                         </AlertDialogTitle>
                       </div>
                       <AlertDialogDescription className="text-[15px] leading-relaxed">
-                        Sends {country.name}&rsquo;s generated tax rules to {APPROVER.name}. Query
-                        Builder unlocks once approved.
+                        Sends {country.name}&rsquo;s tax rules to {APPROVER.name}. Query Builder
+                        unlocks once approved.
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter className="-mx-6 -mb-6 p-6">
@@ -794,8 +794,8 @@ export function BuildView({ country }: { country: Country }) {
                       </AlertDialogTitle>
                     </div>
                     <AlertDialogDescription className="text-[15px] leading-relaxed">
-                      A rule is still open with empty fields. Every field is required — fill in the
-                      remaining cells and save the row before you continue to the next step.
+                      A rule has empty fields. Every field is required — fill them in and save the
+                      row before continuing.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter className="-mx-6 -mb-6 p-6">
@@ -946,9 +946,9 @@ export function BuildView({ country }: { country: Country }) {
           <DialogHeader>
             <DialogTitle>Add a column to the {current.label} sheet</DialogTitle>
             <DialogDescription>
-              It lands as column {columnLetter(edits.columns[current.id].length)}, with the value
-              you give in every row. Adding a column alerts the developer: Comply&rsquo;s database
-              needs the column too before rules can use it.
+              It lands as column {columnLetter(edits.columns[current.id].length)} with the value you
+              give in every row. Adding it alerts the developer — Comply&rsquo;s database needs the
+              column before rules can use it.
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-4 py-1">
@@ -1011,8 +1011,8 @@ export function BuildView({ country }: { country: Country }) {
               <DialogTitle className="text-2xl">Waiting on approval to continue</DialogTitle>
             </div>
             <DialogDescription className="text-base leading-relaxed">
-              {country.name}&rsquo;s tax rules are with {APPROVER.name} for review. The Query Builder
-              unlocks as soon as they&rsquo;re approved.
+              {country.name}&rsquo;s tax rules are with {APPROVER.name} for review. Query Builder
+              unlocks once approved.
             </DialogDescription>
           </DialogHeader>
 
@@ -1080,7 +1080,7 @@ export function BuildView({ country }: { country: Country }) {
                 </div>
                 <DialogDescription className="text-[15px] leading-relaxed">
                   {APPROVER.name} sent {country.name}&rsquo;s tax rules back. Read the note, update the
-                  step, then resubmit it for approval.
+                  step, then resubmit for approval.
                 </DialogDescription>
               </DialogHeader>
 

@@ -749,7 +749,7 @@ export default function AuditLogPage() {
               <ScrollText className="size-4 text-primary" /> Entry details
             </SheetTitle>
             <SheetDescription>
-              The full record of this action, including the complete previous and new values.
+              The full record, with the complete previous and new values.
             </SheetDescription>
           </SheetHeader>
           {selected ? (

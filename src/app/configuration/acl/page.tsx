@@ -413,8 +413,8 @@ export default function ConfigurationAclPage() {
                 {isAdminUser ? (
                   <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
                     <Lock className="size-3" /> {grantedCountFor(selected, extrasMap)} of{" "}
-                    {TOTAL_PERMISSIONS} permissions are granted by the {ROLE_LABEL[selected.role]} role
-                    and can&apos;t be changed.
+                    {TOTAL_PERMISSIONS} permissions come from the {ROLE_LABEL[selected.role]} role
+                    and are locked.
                   </p>
                 ) : (
                   <p className="mt-1 text-xs text-muted-foreground">
@@ -509,7 +509,7 @@ export default function ConfigurationAclPage() {
             <AlertDialogTitle>Discard changes?</AlertDialogTitle>
             <AlertDialogDescription>
               You have unsaved permission changes{selected ? ` for ${selected.name}` : ""}. Closing
-              now throws them away.
+              now discards them.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

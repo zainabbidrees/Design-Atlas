@@ -1055,7 +1055,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                 </DrawerTitle>
                 <p className="text-[13px] text-muted-foreground">
                   For <span className="font-medium text-foreground">{openRow?.ret}</span> — where
-                  each sits in the document, and the exact wording I relied on.
+                  each sits in the document and the exact wording I used.
                 </p>
               </div>
             </div>
@@ -1076,7 +1076,7 @@ export function ReturnTypesView({ code }: { code: string }) {
               ))}
               {openRow && !(EVIDENCE[openRow.ret]?.length) && (
                 <p className="text-sm text-muted-foreground">
-                  No source evidence has been recorded for this return type yet.
+                  No source evidence recorded yet.
                 </p>
               )}
             </div>
@@ -1200,8 +1200,8 @@ function RowDeleteDialog({
             <AlertDialogTitle className="text-xl">Remove {name}?</AlertDialogTitle>
           </div>
           <AlertDialogDescription className="text-[15px] leading-relaxed">
-            Fin records why researched return types were removed, so a reviewer can
-            see the reasoning in the audit trail.
+            Fin records why a return type was removed, so a reviewer can see it in the
+            audit trail.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="flex flex-col gap-2">
@@ -1371,7 +1371,7 @@ function AddRowDialog({
             <DialogTitle className="text-xl">Add a row</DialogTitle>
           </div>
           <DialogDescription className="text-[15px]">
-            Fill in what you know — it lands as a row to review, and flows on to the later steps.
+            Fill in what you know. It lands as a row to review.
           </DialogDescription>
         </DialogHeader>
 
@@ -1647,7 +1647,7 @@ function EditRowDialog({
             <DialogTitle className="text-xl">Edit row</DialogTitle>
           </div>
           <DialogDescription className="text-[15px]">
-            <span className="font-medium text-foreground">{row.ret}</span> — changes are kept in the audit trail.
+            <span className="font-medium text-foreground">{row.ret}</span> — changes are kept for audit.
           </DialogDescription>
         </DialogHeader>
 

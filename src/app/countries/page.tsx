@@ -25,6 +25,9 @@ import { Pager } from "@/components/pager";
 import { StableHeight } from "@/components/stable-height";
 import { PAGE_FRAME } from "@/lib/page-frame";
 import { FlagChip } from "@/components/flag-chip";
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { avatarUrl } from "@/lib/configuration";
+import { ONBOARD_STEPS } from "@/components/onboard-stepper";
 import { PageHeader } from "@/components/page-header";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import {
@@ -113,6 +116,15 @@ function countryHref(c: Country): string {
   if (route === "new") return "/countries/new";
   if (route) return `/countries/${code}/${route}?jump=1`;
   return `/countries/${code}/build?view=1`;
+}
+
+/* Onboarding is five steps. Which one a country sits on, out of five — stages
+   past onboarding (Approved / Published, or the standalone Query Builder) read
+   as the final step. */
+const TOTAL_STEPS = ONBOARD_STEPS.length;
+function stepNumberFor(stage: string): number {
+  const i = ONBOARD_STEPS.findIndex((s) => s.label === stage);
+  return i >= 0 ? i + 1 : TOTAL_STEPS;
 }
 
 export const COUNTRIES: Country[] = [
@@ -228,17 +240,22 @@ function tintFor(name: string) {
   return AVATAR_TINTS[h % AVATAR_TINTS.length];
 }
 
-/* ── Owner avatar (soft tint). The flag chip now lives in @/components/flag-chip. ── */
+/* ── Owner avatar — the person's photo, with tinted initials as the fallback
+   when the image can't load. Photo is resolved from the name the same way the
+   configuration directory does. The flag chip lives in @/components/flag-chip. ── */
 function Initials({ name }: { name: string }) {
   const initials = name.split(" ").map((p) => p[0]).slice(0, 2).join("");
   const t = tintFor(name);
   return (
-    <span
-      className="flex size-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold"
-      style={{ backgroundColor: t.bg, color: t.fg }}
-    >
-      {initials}
-    </span>
+    <Avatar className="size-7">
+      <AvatarImage src={avatarUrl(name)} alt="" />
+      <AvatarFallback
+        className="text-[11px] font-semibold"
+        style={{ backgroundColor: t.bg, color: t.fg }}
+      >
+        {initials}
+      </AvatarFallback>
+    </Avatar>
   );
 }
 
@@ -593,7 +610,7 @@ export default function CountriesPage() {
                         </TableHead>
                         <TableHead className="w-[15%] text-center">Status</TableHead>
                         <TableHead className="w-[13%]" aria-sort={ariaSort("stageDone")}>
-                          <SortHeader label="Stage" k="stageDone" sortKey={sortKey} dir={dir} onSort={onSort} />
+                          <SortHeader label="Step" k="stageDone" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
                         <TableHead className="w-[9%]">Return types</TableHead>
                         <TableHead className="w-[7%]" aria-sort={ariaSort("review")}>
@@ -660,7 +677,7 @@ export default function CountriesPage() {
                                 <span className="flex min-w-0 items-center gap-2 text-sm text-foreground">
                                   <span className="truncate">{c.stage}</span>
                                   <span className="shrink-0 font-mono text-xs text-muted-foreground" data-numeric>
-                                    {c.stageDone}/{c.stageTotal}
+                                    {stepNumberFor(c.stage)}/{TOTAL_STEPS}
                                   </span>
                                 </span>
                               </TableCell>

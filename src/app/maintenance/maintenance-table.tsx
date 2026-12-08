@@ -204,8 +204,8 @@ export function MaintenanceTable({
           <AlertDialogHeader>
             <AlertDialogTitle>Run maintenance for {confirmCountry?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              Checks {confirmCountry?.name} for changes to its return types, forms, box mapping and
-              tax rules. You review anything found before it&apos;s applied.
+              Re-checks {confirmCountry?.name}&rsquo;s return types, forms, box mapping and rules.
+              You review anything found before it&apos;s applied.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

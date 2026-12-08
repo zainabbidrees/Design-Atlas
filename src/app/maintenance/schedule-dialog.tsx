@@ -98,8 +98,8 @@ export function ScheduleDialog({
         <DialogHeader>
           <DialogTitle>Maintenance schedule — {country.name}</DialogTitle>
           <DialogDescription>
-            How often this country is re-checked against the internet. A manual run is always
-            available and doesn&apos;t change the schedule.
+            How often this country is re-checked. A manual run stays available and won&apos;t
+            change the schedule.
           </DialogDescription>
         </DialogHeader>
 
@@ -172,7 +172,7 @@ export function ScheduleDialog({
               <span className="font-medium text-primary">Next maintenance</span>
               <span className="text-muted-foreground">
                 {type === "none"
-                  ? "No automatic runs — this country is maintained by hand."
+                  ? "No automatic runs — maintained by hand."
                   : preview}
               </span>
             </div>

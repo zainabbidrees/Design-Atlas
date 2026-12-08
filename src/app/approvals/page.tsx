@@ -945,7 +945,7 @@ function ScreenReview({
   function onReject() {
     if (!note.trim()) {
       toast.error("Add a comment", {
-        description: "A rejection needs a note so the consultant knows what to fix.",
+        description: "A rejection needs a note on what to fix.",
       });
       return;
     }

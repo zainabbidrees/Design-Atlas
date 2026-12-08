@@ -478,7 +478,7 @@ function OnboardCountryInner() {
     setSelected((p) => ({ ...p, [id]: true }));
     // …and jump to page 1 so it's on screen to review right away.
     setReturnsPage(1);
-    toast.success(`Added “${nm}”`, { description: "It’s carried forward to every step." });
+    toast.success(`Added “${nm}”`, { description: "Carried forward to every step." });
   }
   function addSourceUrl(url: string) {
     // Prepend so a just-added source sits at the top of the list, ready to see.
@@ -486,7 +486,7 @@ function OnboardCountryInner() {
       { label: hostOf(url), url, authority: "Added by you", updated: "today", byHand: true },
       ...p,
     ]);
-    toast.success("Source added", { description: "It’s carried forward with your sources." });
+    toast.success("Source added", { description: "Carried forward with your sources." });
   }
   // Attachments on a return type live in the same supporting-documents store, so
   // they persist and carry forward — tagged to the return type by its NAME.
@@ -677,7 +677,7 @@ function OnboardCountryInner() {
                               name={s.label}
                               iconOnly
                               onDelete={() => removeSource(s.url)}
-                              description="It’s removed from the sources the agent consulted. You can add it back any time with Add URL."
+                              description="Removed from the sources. Add it back any time with Add URL."
                             />
                             <span className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
                               <Globe className="size-4" aria-hidden />
@@ -1018,8 +1018,8 @@ function DeleteButton({
           <AlertDialogDescription>
             {description ?? (
               <>
-                It&rsquo;s removed from the identified set. To keep it out of the
-                onboarding without deleting, just un-check it instead.
+                Removed from the identified set. To keep it without deleting,
+                un-check it instead.
               </>
             )}
           </AlertDialogDescription>
@@ -1063,8 +1063,8 @@ function AddUrlDialog({ onAdd }: { onAdd: (url: string) => void }) {
             <DialogTitle>Add a source URL</DialogTitle>
           </div>
           <DialogDescription>
-            Point the agent at an official page or guidance. It&rsquo;s added to the sources
-            and carried forward with them.
+            Point the agent at an official page. It&rsquo;s added to the sources and
+            carried forward.
           </DialogDescription>
         </DialogHeader>
         <Field data-invalid={touched && bad}>
@@ -1148,8 +1148,7 @@ function AddReturnTypeDialog({
             <DialogTitle className="text-xl">Add a return type</DialogTitle>
           </div>
           <DialogDescription>
-            Add one the agent didn&rsquo;t find. It joins the list below and carries forward to
-            every step.
+            Add one the agent missed. It carries forward to every step.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-5">
@@ -1258,8 +1257,7 @@ function RenameReturnTypeDialog({
             <DialogTitle className="text-xl">Rename return type</DialogTitle>
           </div>
           <DialogDescription>
-            Set a display name for this return type. The original — {original} — stays
-            as a subtitle beneath it.
+            Set a display name. The original — {original} — stays as a subtitle.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-5">

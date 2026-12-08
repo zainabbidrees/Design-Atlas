@@ -252,7 +252,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
       return true;
     } catch {
       toast.error("Couldn’t save", {
-        description: "I couldn’t save — this browser blocked local storage, so nothing was kept.",
+        description: "This browser blocked local storage, so nothing was kept.",
         icon: finError,
       });
       return false;
@@ -261,7 +261,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
   function saveChanges() {
     if (persist())
       toast.success("Changes saved", {
-        description: "Your selections on this step are kept, and restored if you return.",
+        description: "Your selections are kept, and restored if you return.",
         icon: finDone,
       });
   }
@@ -351,7 +351,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
     setUseEdition(null);
     setViewer(null);
     toast.success("Edition set", {
-      description: "I’ve set this edition and kept your reason on the record.",
+      description: "Your reason is kept with the record.",
       icon: finDone,
     });
   }
@@ -391,7 +391,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
     );
     setViewer(null);
     toast.success("Keeping every edition", {
-      description: "Each edition is its own form now — select its pages, and annotate it on the next step.",
+      description: "Each edition is now its own form — select its pages, then annotate it next step.",
       icon: finDone,
     });
   }
@@ -401,7 +401,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
     window.setTimeout(() => {
       setRetrying(null);
       toast.error("Still no form", {
-        description: "I searched again but no published form came back. I’d attach one, or continue without it.",
+        description: "No published form came back. Attach one, or continue without it.",
         icon: finError,
       });
     }, 1400);
@@ -500,7 +500,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
     }));
     setForms((prev) => prev.filter((x) => x.id !== returnId));
     toast("Return type discarded", {
-      description: `${r.name} won’t carry into the next steps. Re-add it on Select Country to bring it back.`,
+      description: `${r.name} won’t carry forward. Re-add it on Select Country to bring it back.`,
       icon: finDone,
     });
   }
@@ -2039,8 +2039,7 @@ function UseEditionDialog({
             <DialogTitle>Use the {editionLabel} edition</DialogTitle>
           </div>
           <DialogDescription>
-            The other edition is set aside, not deleted. Your reason is kept with the record for
-            audit purposes.
+            The other edition is set aside, not deleted. Your reason is kept for audit.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-2">
@@ -2092,9 +2091,8 @@ function DiscardFormDialog({
             <DialogTitle>Discard {state?.name}?</DialogTitle>
           </div>
           <DialogDescription>
-            No form and no information came back for this return, so it won’t carry into the next
-            steps. Record why — your reason is kept with the record, and you can re-add it on Select
-            Country later.
+            No form came back for this return, so it won’t carry forward. Your reason is kept for the
+            record, and you can re-add it on Select Country later.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-2">

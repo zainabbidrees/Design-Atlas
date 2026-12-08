@@ -360,7 +360,7 @@ export function RulesView({ country }: { country: Country }) {
     setAddBox(null);
     if (tab !== "field-map") setTab("field-map");
     toast.success(`${name} added`, {
-      description: "It joins the field map as an unsaved row until you save.",
+      description: "It joins the field map, unsaved until you save.",
       icon: finDone,
     });
   }
@@ -476,7 +476,7 @@ export function RulesView({ country }: { country: Country }) {
                 variant="outline"
                 onClick={() =>
                   toast.success("Changes saved", {
-                    description: "Your box edits on this step are kept, and restored if you return.",
+                    description: "Your box edits are kept, and restored if you return.",
                     icon: finDone,
                   })
                 }
@@ -499,8 +499,8 @@ export function RulesView({ country }: { country: Country }) {
                       </AlertDialogTitle>
                     </div>
                     <AlertDialogDescription className="text-[15px] leading-relaxed">
-                      A box is still open with empty fields. Every field is required — fill in the
-                      remaining cells and save the row before you continue to the next step.
+                      A box has empty fields. Every field is required — fill them in and save the row
+                      before continuing.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter className="-mx-6 -mb-6 p-6">
@@ -521,8 +521,8 @@ export function RulesView({ country }: { country: Country }) {
                       </AlertDialogTitle>
                     </div>
                     <AlertDialogDescription className="text-[15px] leading-relaxed">
-                      Sends this step&rsquo;s form annotations and box mapping to your reviewer,
-                      then continues to Tax Rules Generation.
+                      Sends this step&rsquo;s annotations and box mapping to your reviewer, then
+                      continues to Tax Rules Generation.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter className="-mx-6 -mb-6 p-6">
@@ -1471,7 +1471,7 @@ function BoxMappingCard({
     if (editing === deleteIdx) setEditing(null);
     setDeleteIdx(null);
     setDeleteReason("");
-    toast(`${name} removed`, { description: "It leaves the field map when you save your changes.", icon: finDone });
+    toast(`${name} removed`, { description: "It leaves the field map when you save.", icon: finDone });
   }
   const setDraftCell = (ci: number, v: string) => setDraft((d) => d.map((x, k) => (k === ci ? v : x)));
 
@@ -1693,7 +1693,7 @@ function BoxMappingCard({
                 <p className="text-[13px] text-muted-foreground">
                   The mapping on{" "}
                   <span className="font-medium text-foreground">{viewIdx !== null ? nameOf(viewIdx) : "this box"}</span>{" "}
-                  — the official form it reads from, and the wording it carries.
+                  — the form it reads from and the wording it carries.
                 </p>
               </div>
             </div>
@@ -2173,7 +2173,7 @@ function AddBoxDialog({
           <DialogHeader className="space-y-1 border-b border-border p-4 pr-12 text-left">
             <DialogTitle className="text-primary">Add a box</DialogTitle>
             <DialogDescription>
-              Draw the box on the form, then name it. It joins the field map as an unsaved row until you save.
+              Draw the box and name it. It joins the field map, unsaved until you save.
             </DialogDescription>
           </DialogHeader>
 
@@ -2231,7 +2231,7 @@ function AddBoxDialog({
         <DialogHeader>
           <DialogTitle className="text-primary">Add a box</DialogTitle>
           <DialogDescription>
-            Name the box. It joins the field map as an unsaved row until you save.
+            Name the box. It joins the field map, unsaved until you save.
           </DialogDescription>
         </DialogHeader>
 

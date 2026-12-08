@@ -340,7 +340,7 @@ function ContextDrawer({
             <Sparkles className="size-4 text-primary" /> AI context
           </SheetTitle>
           <SheetDescription>
-            What the AI found for this field, and the source it read it from.
+            What the AI found for this field, and its source.
           </SheetDescription>
         </SheetHeader>
         {change ? (

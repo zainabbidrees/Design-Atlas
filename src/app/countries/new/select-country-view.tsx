@@ -349,8 +349,8 @@ export function SelectCountryView() {
     ]);
     toast.success("Source added", {
       description: hasSearched
-        ? "Hit Search again to re-run the agent with it."
-        : "It’s read into the research when you hit Search.",
+        ? "Hit Search again to re-run with it."
+        : "Read into the research when you hit Search.",
     });
   }
 
@@ -693,8 +693,8 @@ function DeleteButton({ name, onDelete }: { name: string; onDelete: () => void }
             <AlertDialogTitle>Delete “{name}”?</AlertDialogTitle>
           </div>
           <AlertDialogDescription>
-            It&rsquo;s removed from the identified set. To keep it out of the onboarding
-            without deleting, just un-check it instead.
+            Removed from the identified set. To keep it without deleting, un-check it
+            instead.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -736,8 +736,8 @@ function AddUrlDialog({ onAdd }: { onAdd: (url: string) => void }) {
             <DialogTitle>Add a source URL</DialogTitle>
           </div>
           <DialogDescription>
-            Point the agent at an official page or guidance. It&rsquo;s added to the sources
-            and read into the research when you re-run.
+            Point the agent at an official page. It&rsquo;s added to the sources and read
+            in when you re-run.
           </DialogDescription>
         </DialogHeader>
         <Field data-invalid={touched && bad}>
@@ -865,7 +865,7 @@ function CountryPicker({
               <span className="font-medium text-foreground">
                 {pending && JURISDICTIONS.find((j) => j.code === pending)?.name}
               </span>{" "}
-              restarts the research and discards the current return types and selections.
+              restarts the research and discards your return types and selections.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

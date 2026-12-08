@@ -979,7 +979,7 @@ export default function StatesCatalog() {
                     <DialogHeader>
                       <DialogTitle>Reason for removal</DialogTitle>
                       <DialogDescription>
-                        Retained with the country record for audit purposes.
+                        Kept with the country record for audit.
                       </DialogDescription>
                     </DialogHeader>
                     <Textarea
