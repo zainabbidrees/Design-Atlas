@@ -669,7 +669,9 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
 
         {/* Footer */}
         <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
-          <div className={`${PAGE_FRAME} flex items-center justify-between gap-4 py-5`}>
+          {/* py-4 matches Step 1's bottom bar (and the sidebar's user footer),
+              so every step's bottom bar sits on exactly the same line. */}
+          <div className={`${PAGE_FRAME} flex items-center justify-between gap-4 py-4`}>
             <Button variant="ghost" asChild>
               <Link href={`/countries/${country.code}/returns`}>
                 <ChevronLeft /> Back

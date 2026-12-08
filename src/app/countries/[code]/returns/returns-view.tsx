@@ -95,13 +95,13 @@ import { toast } from "sonner";
 import {
   ChevronRight,
   ChevronLeft,
+  ChevronDown,
   Check,
   Plus,
   Paperclip,
   Trash2,
   Pencil,
   ArrowUpRight,
-  MoreHorizontal,
   Search,
   X,
   ArrowRight,
@@ -708,7 +708,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Search return types"
-                    className="h-10 pl-8 pr-8"
+                    className="pl-8 pr-8"
                   />
                   {query && (
                     <button
@@ -723,7 +723,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                 </div>
                 <Button
                   variant="outline"
-                  className="h-10 shrink-0 px-4"
+                  className="shrink-0"
                   onClick={() => setAddOpen(true)}
                 >
                   <Plus /> Add row
@@ -736,12 +736,9 @@ export function ReturnTypesView({ code }: { code: string }) {
               {/* Dashboard-style listing: clean 14px row rhythm, no hard row
                   dividers, white card with alternating gray rows. */}
               <StableHeight>
-              <Table className="w-full min-w-[1280px] table-fixed [&_td]:whitespace-normal [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr:nth-child(even)]:bg-muted/50 [&_tbody_tr:hover]:bg-muted">
+              <Table className="w-full table-fixed [&_td]:whitespace-normal [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr:nth-child(even)]:bg-muted/50 [&_tbody_tr:hover]:bg-muted">
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="w-[8%] !px-2">
-                      <span className="sr-only">Row actions</span>
-                    </TableHead>
                     <TableHead className="w-[17%]">Return type</TableHead>
                     <TableHead className="w-[13%] !px-2">Filing frequency</TableHead>
                     <TableHead className="w-[15%]">Filing deadline</TableHead>
@@ -761,6 +758,9 @@ export function ReturnTypesView({ code }: { code: string }) {
                         onChange={setConfLevels}
                         counts={confCounts}
                       />
+                    </TableHead>
+                    <TableHead className="w-[8%] !px-2 text-right">
+                      <span className="sr-only">Row actions</span>
                     </TableHead>
                   </TableRow>
                 </TableHeader>
@@ -793,26 +793,6 @@ export function ReturnTypesView({ code }: { code: string }) {
                         className={`rise${r.concern ? " !bg-attention-quiet/50 hover:!bg-attention-quiet/50" : ""}`}
                         style={{ "--index": i } as React.CSSProperties}
                       >
-                        {/* per-row actions — edit opens the combined editor,
-                            delete asks for a reason before removing this row */}
-                        <TableCell className="!px-2">
-                          <div className="flex items-center gap-2">
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              className="text-muted-foreground hover:text-foreground"
-                              onClick={() => setEditRowId(r.id)}
-                              aria-label={`Edit ${r.ret} ${r.freq}`}
-                            >
-                              <Pencil className="size-3.5" />
-                            </Button>
-                            <RowDeleteDialog
-                              name={r.ret}
-                              onConfirm={(reason) => remove(r.id, reason)}
-                            />
-                          </div>
-                        </TableCell>
-
                         {/* return type — carries the status tag now that the
                             Status column is gone */}
                         <TableCell>
@@ -916,6 +896,27 @@ export function ReturnTypesView({ code }: { code: string }) {
                           })()}
                         </TableCell>
 
+                        {/* per-row actions — moved to the right (matches Step 1):
+                            edit opens the combined editor, delete asks for a
+                            reason before removing this row */}
+                        <TableCell className="!px-2">
+                          <div className="flex items-center justify-end gap-2">
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className="text-muted-foreground hover:text-foreground"
+                              onClick={() => setEditRowId(r.id)}
+                              aria-label={`Edit ${r.ret} ${r.freq}`}
+                            >
+                              <Pencil className="size-3.5" />
+                            </Button>
+                            <RowDeleteDialog
+                              name={r.ret}
+                              onConfirm={(reason) => remove(r.id, reason)}
+                            />
+                          </div>
+                        </TableCell>
+
                       </TableRow>
                       {r.concern && (
                         <TableRow className="!bg-attention-quiet/50 hover:!bg-attention-quiet/50">
@@ -960,7 +961,9 @@ export function ReturnTypesView({ code }: { code: string }) {
 
         {/* Footer */}
         <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
-          <div className={`${PAGE_FRAME} flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between`}>
+          {/* py-4 matches Step 1's bottom bar (and the sidebar's user footer),
+              so every step's bottom bar sits on exactly the same line. */}
+          <div className={`${PAGE_FRAME} flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between`}>
             <Button variant="ghost" asChild>
               {/* Back to Step 1 — carry the country so it opens as the read-only
                   snapshot (the expert has moved past Select Country). */}
@@ -1116,7 +1119,7 @@ function highlightQuote(text: string, phrases?: string[]) {
 
 /* ── Evidence section — one field's source, exact wording, and context ───────── */
 function EvidenceSection({ ev }: { ev: Evidence }) {
-  const [showContext, setShowContext] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   return (
     <section className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-6">
       <h3 className="text-sm font-semibold text-primary">{ev.field}</h3>
@@ -1143,36 +1146,43 @@ function EvidenceSection({ ev }: { ev: Evidence }) {
         {ev.source.cite ? ` · ${ev.source.cite}` : ""}
       </p>
 
-      {ev.source.locator && (
-        <p className="inline-flex w-fit items-center gap-1.5 rounded-md bg-muted/70 px-2 py-1 text-[12px] font-medium text-muted-foreground">
-          <FileText className="size-3.5 shrink-0" aria-hidden />
-          {ev.source.locator}
-        </p>
-      )}
-
+      {/* Source passage — one block. Collapsed shows the key quote (~2 lines)
+          with its phrases highlighted; the chevron expands it in place to the
+          full surrounding paragraph, highlights kept throughout. The exact
+          location it was pulled from (page · paragraph · lines) sits inside this
+          same card as a citation reference. */}
       <div className="mt-1 rounded-lg bg-muted/50 p-4 ring-1 ring-inset ring-border/60">
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-          Quoted from the source
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Source quote
+          </p>
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            aria-label={expanded ? "Show less" : "Show full passage"}
+            className="-mr-1 shrink-0 rounded-sm p-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            <ChevronDown
+              className={`size-4 transition-transform ${expanded ? "rotate-180" : ""}`}
+              aria-hidden
+            />
+          </button>
+        </div>
+        <p
+          className={`mt-2 text-[15px] font-medium leading-relaxed text-foreground ${
+            expanded ? "" : "line-clamp-2"
+          }`}
+        >
+          {highlightQuote(expanded ? ev.context : ev.quote, ev.highlights)}
         </p>
-        <p className="mt-2 text-[15px] font-medium leading-relaxed text-foreground">
-          {highlightQuote(ev.quote, ev.highlights)}
-        </p>
+        {ev.source.locator && (
+          <p className="mt-3 inline-flex w-fit items-center gap-1.5 rounded-md bg-background px-2 py-1 text-[12px] font-medium text-muted-foreground ring-1 ring-inset ring-border/60">
+            <FileText className="size-3.5 shrink-0" aria-hidden />
+            {ev.source.locator}
+          </p>
+        )}
       </div>
-
-      <button
-        type="button"
-        onClick={() => setShowContext((v) => !v)}
-        aria-expanded={showContext}
-        className="inline-flex w-fit items-center gap-2 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-      >
-        <MoreHorizontal className="size-4" aria-hidden />
-        {showContext ? "Hide context" : "Show in context"}
-      </button>
-      {showContext && (
-        <p className="rounded-lg bg-muted/40 p-3 text-[13px] leading-relaxed text-muted-foreground">
-          {ev.context}
-        </p>
-      )}
     </section>
   );
 }
@@ -1197,7 +1207,7 @@ function RowDeleteDialog({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="text-muted-foreground hover:text-foreground"
+          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
           aria-label={`Delete ${name}`}
         >
           <Trash2 className="size-3.5" />
@@ -1369,13 +1379,19 @@ function DeadlineOffsetInput({
     }
     onChange(formatEopOffset(Number(m || "0"), Number(d || "0")));
   };
-  const onMonths = (raw: string) => {
+  // Clamp to a sensible range: at most 12 months, at most 30 days.
+  const clamp = (raw: string, max: number) => {
     const s = raw.replace(/[^0-9]/g, "");
+    if (s === "") return "";
+    return String(Math.min(parseInt(s, 10), max));
+  };
+  const onMonths = (raw: string) => {
+    const s = clamp(raw, 12);
     setMonths(s);
     emit(s, days);
   };
   const onDays = (raw: string) => {
-    const s = raw.replace(/[^0-9]/g, "");
+    const s = clamp(raw, 30);
     setDays(s);
     emit(months, s);
   };
@@ -1443,7 +1459,6 @@ function AddRowDialog({
   const [deadline, setDeadline] = useState("");
   const [weekendRule, setWeekendRule] = useState("");
   const [deadlineShift, setDeadlineShift] = useState("");
-  const [nwd, setNwd] = useState("");
   const [offset, setOffset] = useState<Record<keyof OffsetStages, string>>({
     dataDue: "",
     prepare: "",
@@ -1459,10 +1474,9 @@ function AddRowDialog({
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
 
-  // Return type, frequency, deadline and non-working days are all required —
-  // a hand-added row must carry the same core schedule a researched one does.
-  const nwdFilled = nwd.trim() !== "";
-  const canAdd = Boolean(name && freq && deadline && nwdFilled);
+  // Return type, frequency and deadline are required — a hand-added row must
+  // carry the same core schedule a researched one does.
+  const canAdd = Boolean(name && freq && deadline);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -1473,7 +1487,7 @@ function AddRowDialog({
       deadline: deadline.trim() || null,
       weekendRule: weekendRule || undefined,
       deadlineShift: deadlineShift || undefined,
-      nwd: nwd.trim() === "" ? null : Number(nwd),
+      nwd: null,
       offsetStages: {
         dataDue: num(offset.dataDue),
         prepare: num(offset.prepare),
@@ -1588,25 +1602,7 @@ function AddRowDialog({
               </Select>
             </Field>
 
-            {/* non-working days */}
-            <Field>
-              <FieldLabel htmlFor="a-nwd" className="text-sm">
-                Non-working days <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-              </FieldLabel>
-              <Input
-                id="a-nwd"
-                inputMode="numeric"
-                value={nwd}
-                placeholder="e.g. 3"
-                onChange={(e) => setNwd(e.target.value.replace(/[^0-9]/g, ""))}
-                className="h-8 text-sm"
-              />
-              <p className="text-[13px] text-muted-foreground">
-                How many non-working days fall inside the filing window. Enter 0 if none.
-              </p>
-            </Field>
-
-            {/* offset — the staged days before submission is due; sits beside non-working days */}
+            {/* offset — the staged days before submission is due */}
             <Field>
               <FieldLabel className="text-sm">
                 Offset <span className="text-muted-foreground">(days per stage)</span>
@@ -1727,7 +1723,6 @@ function EditRowDialog({
   const [deadline, setDeadline] = useState(row?.deadline ?? "");
   const [weekendRule, setWeekendRule] = useState(row?.weekendRule ?? "");
   const [deadlineShift, setDeadlineShift] = useState(row?.deadlineShift ?? "");
-  const [nwd, setNwd] = useState(row?.nwd != null ? String(row.nwd) : "");
   const [offset, setOffset] = useState<Record<keyof OffsetStages, string>>({
     dataDue: seed.dataDue ? String(seed.dataDue) : "",
     prepare: seed.prepare ? String(seed.prepare) : "",
@@ -1754,7 +1749,7 @@ function EditRowDialog({
       weekendRule: weekendRule || undefined,
       deadlineShift: deadlineShift || undefined,
       nextDue: row?.nextDue ?? null,
-      nwd: nwd.trim() === "" ? null : Number(nwd),
+      nwd: row?.nwd ?? null,
       offsetStages: {
         dataDue: num(offset.dataDue),
         prepare: num(offset.prepare),
@@ -1847,25 +1842,7 @@ function EditRowDialog({
               </Select>
             </Field>
 
-            {/* non-working days */}
-            <Field>
-              <FieldLabel htmlFor="er-nwd" className="text-sm">
-                Non-working days
-              </FieldLabel>
-              <Input
-                id="er-nwd"
-                inputMode="numeric"
-                value={nwd}
-                placeholder="e.g. 3"
-                onChange={(e) => setNwd(e.target.value.replace(/[^0-9]/g, ""))}
-                className="h-8 text-sm"
-              />
-              <p className="text-[13px] text-muted-foreground">
-                How many non-working days fall inside the filing window. Leave blank for none.
-              </p>
-            </Field>
-
-            {/* offset — set by hand, so flagged Manual; sits beside non-working days */}
+            {/* offset — set by hand, so flagged Manual */}
             <Field>
               <FieldLabel className="flex items-center gap-2 text-sm">
                 Offset

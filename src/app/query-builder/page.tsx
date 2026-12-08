@@ -26,13 +26,15 @@ function QueryBuilderInner() {
       <AppSidebar active="query-builder" />
       <SidebarInset className="bg-background">
         <Toaster />
-        <main className={`${PAGE_FRAME} flex-1 py-6`}>
-          {code ? (
-            <QueryTable key={code} code={code} onBack={() => setCode(null)} />
-          ) : (
+        {code ? (
+          // The table owns its own layout — a PAGE_FRAME main plus the full-bleed
+          // sticky footer bar that matches the onboarding steps (Step 1's bottom bar).
+          <QueryTable key={code} code={code} onBack={() => setCode(null)} />
+        ) : (
+          <main className={`${PAGE_FRAME} flex-1 py-6`}>
             <CountryList onOpen={setCode} />
-          )}
-        </main>
+          </main>
+        )}
       </SidebarInset>
     </SidebarProvider>
   );

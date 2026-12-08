@@ -32,7 +32,9 @@ import {
   AlertDialogCancel,
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
+import { Fin } from "@/components/brand/fin";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
+import { PAGE_FRAME } from "@/lib/page-frame";
 import { toast } from "sonner";
 import { useRole } from "@/lib/approvals";
 import { calcFlaggedBoxIds } from "@/app/maintenance/maint-store";
@@ -88,11 +90,28 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
   const [generating, setGenerating] = React.useState<ReadonlySet<string>>(new Set());
   const [status, setStatus] = React.useState<QBStatus>(fx.status);
   const [filter, setFilter] = React.useState<string>(ALL);
+  // Second filter — surface the boxes whose SQL is still empty, so they can be
+  // selected and generated on their own without touching the ones already written.
+  const [sqlFilter, setSqlFilter] = React.useState<"all" | "empty" | "written">("all");
   const [confirmOverwrite, setConfirmOverwrite] = React.useState<string[] | null>(null);
   const [confirmLeave, setConfirmLeave] = React.useState(false);
   const [page, setPage] = React.useState(1);
+  // Rows whose "Calculation changed" flag the user has reviewed and cleared, so
+  // they no longer block sending or publishing (R8).
+  const [reviewed, setReviewed] = React.useState<ReadonlySet<string>>(new Set());
 
-  const visible = filter === ALL ? rows : rows.filter((r) => r.returnType === filter);
+  // Return-type filter first, then the SQL (empty / written) filter on top. Counts
+  // are over the return-type scope, so the "Show" options can say how many of each.
+  const scope = filter === ALL ? rows : rows.filter((r) => r.returnType === filter);
+  const isEmpty = (r: QBRow) => (sql[r.id] ?? "").trim() === "";
+  const emptyCount = scope.filter(isEmpty).length;
+  const writtenCount = scope.length - emptyCount;
+  const visible =
+    sqlFilter === "empty"
+      ? scope.filter(isEmpty)
+      : sqlFilter === "written"
+        ? scope.filter((r) => !isEmpty(r))
+        : scope;
   const selectedVisible = visible.filter((r) => selected.has(r.id));
   const allVisibleSelected = visible.length > 0 && selectedVisible.length === visible.length;
 
@@ -101,11 +120,12 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
   const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   const pageNow = Math.min(page, pageCount);
   const paged = visible.slice((pageNow - 1) * PAGE_SIZE, pageNow * PAGE_SIZE);
-  React.useEffect(() => setPage(1), [filter]);
+  React.useEffect(() => setPage(1), [filter, sqlFilter]);
 
   const dirty = rows.some((r) => (sql[r.id] ?? "") !== (saved[r.id] ?? ""));
   const allHaveSql = rows.every((r) => (sql[r.id] ?? "").trim() !== "");
-  const changedCount = rows.filter((r) => r.calcChanged).length;
+  // A flagged row stops blocking once its changed calculation has been reviewed.
+  const changedCount = rows.filter((r) => r.calcChanged && !reviewed.has(r.id)).length;
   const readOnly = status === "waiting-approval";
 
   /* Warn before leaving with unsaved work (R5). */
@@ -137,6 +157,17 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
   }
   function clearAll() {
     setSelected(new Set());
+  }
+
+  /* R8 — clear a row's "Calculation changed" flag once the user has looked at the
+     new calculation and the SQL. With no flags left, Send / Publish unblocks. */
+  function markReviewed(id: string) {
+    setReviewed((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+    toast.success("Marked reviewed", { description: "The changed-calculation flag is cleared." });
   }
 
   /* R4 — Generate. Fills the SQL for each selected row from its calculation. If a
@@ -210,7 +241,8 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
   const canSend = !isDeveloper && allHaveSql && !dirty && changedCount === 0;
 
   return (
-    <div className="flex flex-col gap-5">
+    <>
+      <main className={`${PAGE_FRAME} flex flex-1 flex-col gap-5 py-6`}>
       {/* Header — country, status, back. */}
       <div className="flex flex-col gap-3">
         <button
@@ -247,6 +279,25 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
                     {t}
                   </SelectItem>
                 ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label htmlFor="qb-show" className="text-sm text-muted-foreground">
+              Show
+            </label>
+            <Select
+              value={sqlFilter}
+              onValueChange={(v) => setSqlFilter(v as "all" | "empty" | "written")}
+            >
+              <SelectTrigger id="qb-show" className="h-9 w-[15rem]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All rows ({scope.length})</SelectItem>
+                <SelectItem value="empty">Needs SQL ({emptyCount})</SelectItem>
+                <SelectItem value="written">Already written ({writtenCount})</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -330,10 +381,21 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
                     <TableCell className="px-6 py-4 text-muted-foreground">{r.returnType}</TableCell>
                     <TableCell className="px-6 py-4">
                       <span className="font-mono text-[13px] text-foreground">{r.boxName}</span>
-                      {r.calcChanged && (
-                        <span className="mt-1.5 flex w-fit items-center gap-1 rounded-full bg-risk-quiet px-2 py-0.5 text-[11px] font-medium text-risk-foreground">
-                          <CircleAlert className="size-3" aria-hidden /> Calculation changed
-                        </span>
+                      {r.calcChanged && !reviewed.has(r.id) && (
+                        <div className="mt-1.5 flex w-fit flex-col items-start gap-1">
+                          <span className="flex items-center gap-1 rounded-full bg-risk-quiet px-2 py-0.5 text-[11px] font-medium text-risk-foreground">
+                            <CircleAlert className="size-3" aria-hidden /> Calculation changed
+                          </span>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => markReviewed(r.id)}
+                              className="inline-flex items-center gap-1 rounded-sm text-[11px] font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50"
+                            >
+                              <CheckCheck className="size-3" aria-hidden /> Mark reviewed
+                            </button>
+                          )}
+                        </div>
                       )}
                     </TableCell>
                     <TableCell className="px-6 py-4 text-[14px] text-muted-foreground">
@@ -361,6 +423,18 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
                   </TableRow>
                 );
               })}
+              {paged.length === 0 && (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell
+                    colSpan={readOnly ? 4 : 5}
+                    className="px-6 py-14 text-center text-sm text-muted-foreground"
+                  >
+                    {sqlFilter === "empty"
+                      ? "Every box here already has SQL — nothing left to write."
+                      : "No boxes match this filter."}
+                  </TableCell>
+                </TableRow>
+              )}
             </TableBody>
           </Table>
         </div>
@@ -372,32 +446,46 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
         )}
       </div>
 
-      {/* Footer — Save plus Publish (developer) or Send for approval (others). */}
-      {!readOnly && (
-        <div className="sticky bottom-0 flex items-center justify-end gap-3 rounded-xl border border-border bg-card/85 p-4 backdrop-blur">
-          <Button variant="outline" onClick={onSave} disabled={!dirty}>
-            Save changes
-          </Button>
-          {isDeveloper ? (
-            <PublishButton canPublish={canPublish} reason={blockReason} onPublish={onPublish} />
-          ) : (
-            <SendButton canSend={canSend} reason={blockReason} onSend={onSendForApproval} />
-          )}
-        </div>
-      )}
-
       {readOnly && (
         <div className="flex items-center gap-2 rounded-xl border border-brand-edge bg-brand-quiet px-4 py-3 text-sm text-primary">
           <CircleAlert className="size-4 shrink-0" aria-hidden />
           Waiting for a developer to review and approve. The table is read-only until then.
         </div>
       )}
+      </main>
+
+      {/* Footer — Save plus Publish (developer) or Send for approval (others).
+          Same full-bleed sticky bar as the onboarding steps (Step 1's bottom bar):
+          border-t, translucent backdrop, PAGE_FRAME inner, py-4. */}
+      {!readOnly && (
+        <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
+          <div className={`${PAGE_FRAME} flex items-center justify-end gap-3 py-4`}>
+            {blockReason && (
+              <span className="mr-auto flex items-center gap-1.5 text-[13px] text-muted-foreground">
+                <CircleAlert className="size-3.5 shrink-0 text-risk-foreground" aria-hidden />
+                {blockReason}
+              </span>
+            )}
+            <Button variant="outline" onClick={onSave} disabled={!dirty}>
+              Save changes
+            </Button>
+            {isDeveloper ? (
+              <PublishButton canPublish={canPublish} reason={blockReason} onPublish={onPublish} />
+            ) : (
+              <SendButton canSend={canSend} reason={blockReason} onSend={onSendForApproval} />
+            )}
+          </div>
+        </footer>
+      )}
 
       {/* R4 — replace-existing-SQL confirm */}
       <AlertDialog open={confirmOverwrite !== null} onOpenChange={(o) => !o && setConfirmOverwrite(null)}>
-        <AlertDialogContent className="gap-6 p-6">
+        <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
           <AlertDialogHeader className="gap-3">
-            <AlertDialogTitle className="text-xl">Replace existing SQL?</AlertDialogTitle>
+            <div className="flex items-center gap-3">
+              <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+              <AlertDialogTitle className="text-xl">Replace existing SQL?</AlertDialogTitle>
+            </div>
             <AlertDialogDescription className="text-[15px] leading-relaxed">
               Some selected rows already have SQL. Generating replaces it, and that
               can&rsquo;t be undone once you Save.
@@ -414,9 +502,12 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
 
       {/* R5 — unsaved-changes on leave */}
       <AlertDialog open={confirmLeave} onOpenChange={setConfirmLeave}>
-        <AlertDialogContent className="gap-6 p-6">
+        <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
           <AlertDialogHeader className="gap-3">
-            <AlertDialogTitle className="text-xl">Leave without saving?</AlertDialogTitle>
+            <div className="flex items-center gap-3">
+              <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+              <AlertDialogTitle className="text-xl">Leave without saving?</AlertDialogTitle>
+            </div>
             <AlertDialogDescription className="text-[15px] leading-relaxed">
               Leave now and your unsaved queries are lost.
             </AlertDialogDescription>
@@ -427,7 +518,7 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
   );
 }
 

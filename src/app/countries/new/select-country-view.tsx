@@ -686,18 +686,17 @@ function DeleteButton({ name, onDelete }: { name: string; onDelete: () => void }
           <Trash2 /> Delete
         </Button>
       </AlertDialogTrigger>
-      <AlertDialogContent>
+      <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
         <AlertDialogHeader>
-          <div className="flex items-center gap-2.5">
-            <Fin state="needs-input" size={30} className="shrink-0 text-primary" decorative />
-            <AlertDialogTitle>Delete “{name}”?</AlertDialogTitle>
+          <div className="flex items-center gap-3">
+            <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+            <AlertDialogTitle className="text-xl">Delete “{name}”?</AlertDialogTitle>
           </div>
-          <AlertDialogDescription>
-            Removed from the identified set. To keep it without deleting, un-check it
-            instead.
+          <AlertDialogDescription className="text-[15px] leading-relaxed">
+            Are you sure you want to delete this?
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter>
+        <AlertDialogFooter className="-mx-6 -mb-6 p-6">
           <AlertDialogCancel>Keep</AlertDialogCancel>
           <AlertDialogAction onClick={onDelete}>Delete</AlertDialogAction>
         </AlertDialogFooter>
@@ -854,13 +853,13 @@ function CountryPicker({
       </Popover>
 
       <AlertDialog open={!!pending} onOpenChange={(o) => !o && setPending(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
           <AlertDialogHeader>
-            <div className="flex items-center gap-2.5">
-              <Fin state="needs-input" size={30} className="shrink-0 text-primary" decorative />
-              <AlertDialogTitle>Change country?</AlertDialogTitle>
+            <div className="flex items-center gap-3">
+              <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+              <AlertDialogTitle className="text-xl">Change country?</AlertDialogTitle>
             </div>
-            <AlertDialogDescription>
+            <AlertDialogDescription className="text-[15px] leading-relaxed">
               Switching to{" "}
               <span className="font-medium text-foreground">
                 {pending && JURISDICTIONS.find((j) => j.code === pending)?.name}
@@ -868,7 +867,7 @@ function CountryPicker({
               restarts the research and discards your return types and selections.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="-mx-6 -mb-6 p-6">
             <AlertDialogCancel>Keep current</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {

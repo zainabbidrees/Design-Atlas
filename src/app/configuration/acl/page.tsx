@@ -35,6 +35,7 @@ import {
   AlertDialogCancel,
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
+import { Fin } from "@/components/brand/fin";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -504,15 +505,18 @@ export default function ConfigurationAclPage() {
 
       {/* Discard unsaved changes */}
       <AlertDialog open={showDiscard} onOpenChange={setShowDiscard}>
-        <AlertDialogContent>
+        <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
           <AlertDialogHeader>
-            <AlertDialogTitle>Discard changes?</AlertDialogTitle>
-            <AlertDialogDescription>
+            <div className="flex items-center gap-3">
+              <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+              <AlertDialogTitle className="text-xl">Discard changes?</AlertDialogTitle>
+            </div>
+            <AlertDialogDescription className="text-[15px] leading-relaxed">
               You have unsaved permission changes{selected ? ` for ${selected.name}` : ""}. Closing
               now discards them.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="-mx-6 -mb-6 p-6">
             <AlertDialogCancel>Keep editing</AlertDialogCancel>
             <AlertDialogAction onClick={close}>Discard</AlertDialogAction>
           </AlertDialogFooter>

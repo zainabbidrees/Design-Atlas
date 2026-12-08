@@ -54,6 +54,8 @@ import { Fin } from "@/components/brand/fin";
 import { useRole, ROLE_LABEL, type Role } from "@/lib/approvals";
 import { useMaintenance, maintenanceAuditEntries } from "../maintenance/maint-store";
 import { USERS } from "@/lib/team";
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { avatarUrl } from "@/lib/configuration";
 import {
   AUDIT_ENTRIES,
   type AuditEntry,
@@ -97,6 +99,10 @@ function canViewAudit(role: Role): boolean {
    them (R4), and their rows still show their name (R3). */
 const INACTIVE_NAMES = new Set(USERS.filter((u) => !u.active).map((u) => u.name));
 
+/* Name → email, so the actor avatar can resolve the same profile picture the rest
+   of the product uses (Configuration, Approvals). */
+const USER_EMAIL = new Map(USERS.map((u) => [u.name, u.email]));
+
 /* Local calendar-day key for a picked Date, to match an entry's dayKey. */
 function dayKeyOfDate(d: Date): string {
   const y = d.getFullYear();
@@ -107,12 +113,18 @@ function dayKeyOfDate(d: Date): string {
 
 /* ── Cell primitives ────────────────────────────────────────────────────────── */
 
-/* Actor avatar — initials, never a stock photo. */
-function Avatar({ name }: { name: string }) {
+/* Actor avatar — the person's profile picture (same source as the rest of the
+   product), falling back to their initials while it loads or when unknown. Dimmed
+   for people whose seat is now inactive. */
+function UserAvatar({ name, active = true }: { name: string; active?: boolean }) {
+  const email = USER_EMAIL.get(name);
   return (
-    <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-medium text-foreground">
-      {initialsOf(name)}
-    </span>
+    <Avatar className={`size-7 shrink-0 ${active ? "" : "opacity-60"}`}>
+      {email ? <AvatarImage src={avatarUrl(email)} alt="" /> : null}
+      <AvatarFallback className="bg-muted text-[11px] font-medium text-foreground">
+        {initialsOf(name)}
+      </AvatarFallback>
+    </Avatar>
   );
 }
 
@@ -135,20 +147,17 @@ function shortLabel(v: string): string {
   return t;
 }
 
+/* True when a value was shortened (or is long) — i.e. the table shows less than
+   the full text, so the row needs its "view details" affordance. */
+function valueNeedsDetail(v?: string): boolean {
+  if (!v) return false;
+  return shortLabel(v) !== v.trim() || v.length > 16;
+}
+
 /* A Before/After value in the table: muted em dash when absent, otherwise a
-   short, clean label (never a cut-off "…"). When the value is long or was
-   shortened, an info button sits beside it that opens the full record in the
-   details drawer — so the table stays readable and the full text is one click
-   away. */
-function ValueCell({
-  value,
-  tone,
-  onInfo,
-}: {
-  value?: string;
-  tone: "before" | "after";
-  onInfo: () => void;
-}) {
+   short, clean label (never a cut-off "…"). The full text is reached from the
+   row's own "view details" column (not inline), so this cell is just the value. */
+function ValueCell({ value, tone }: { value?: string; tone: "before" | "after" }) {
   if (!value) {
     return (
       <span className="text-muted-foreground/60" aria-label="none">
@@ -156,33 +165,15 @@ function ValueCell({
       </span>
     );
   }
-  // Show the short label; a long or shortened value also gets the info button.
-  const label = shortLabel(value);
-  const showInfo = label !== value.trim() || value.length > 16;
   return (
-    <span className="flex min-w-0 items-center gap-1.5">
-      <span
-        title={value}
-        className={`min-w-0 truncate ${
-          tone === "after" ? "text-foreground" : "text-muted-foreground"
-        }`}
-        data-numeric
-      >
-        {label}
-      </span>
-      {showInfo ? (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onInfo();
-          }}
-          aria-label="View full value"
-          className="shrink-0 rounded-sm text-muted-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <Eye className="size-[1.15rem]" />
-        </button>
-      ) : null}
+    <span
+      title={value}
+      className={`block truncate ${
+        tone === "after" ? "text-foreground" : "text-muted-foreground"
+      }`}
+      data-numeric
+    >
+      {shortLabel(value)}
     </span>
   );
 }
@@ -303,7 +294,7 @@ function EntryDetails({ entry }: { entry: AuditEntry }) {
       <div className="grid grid-cols-2 gap-x-6 gap-y-5 px-5 py-5">
         <Meta label="User">
           <span className="flex flex-wrap items-center gap-2">
-            <Avatar name={entry.user} />
+            <UserAvatar name={entry.user} active={!inactive} />
             <span>{entry.user}</span>
             {inactive ? <Badge variant="neutral">Inactive</Badge> : null}
           </span>
@@ -633,19 +624,30 @@ export default function AuditLogPage() {
               <Table className="w-full table-fixed">
                 <TableHeader>
                   <TableRow className="hover:bg-transparent [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-muted [&>th]:px-3 [&>th]:py-3">
-                    <TableHead className="w-[12%]">Country</TableHead>
-                    <TableHead className="w-[16%]">User</TableHead>
-                    <TableHead className="w-[14%]">Stage</TableHead>
-                    <TableHead className="w-[14%]">Action</TableHead>
-                    <TableHead className="w-[12%]">Date &amp; time</TableHead>
-                    <TableHead className="w-[16%]">Previous value</TableHead>
-                    <TableHead className="w-[16%]">New value</TableHead>
+                    {/* The seven data columns share the width equally (table-fixed,
+                        no widths), so they're evenly spaced and fill the table. The
+                        Details column is just wide enough for the eye, so there's no
+                        empty gap at the right end. */}
+                    <TableHead>Country</TableHead>
+                    <TableHead>User</TableHead>
+                    <TableHead>Stage</TableHead>
+                    <TableHead>Action</TableHead>
+                    <TableHead>Date &amp; time</TableHead>
+                    <TableHead>Previous value</TableHead>
+                    <TableHead>New value</TableHead>
+                    <TableHead className="w-14 text-left">
+                      <span className="sr-only">Details</span>
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {visible.map((entry, i) => {
                     const when = formatWhen(entry.at);
                     const inactive = INACTIVE_NAMES.has(entry.user);
+                    // The row needs its view-details affordance only when a value
+                    // is shown shortened; otherwise the details column shows a dash.
+                    const needsDetail =
+                      valueNeedsDetail(entry.before) || valueNeedsDetail(entry.after);
                     return (
                       <TableRow
                         key={entry.id}
@@ -674,7 +676,7 @@ export default function AuditLogPage() {
                         {/* User (name shown even when inactive) */}
                         <TableCell>
                           <span className="flex min-w-0 items-center gap-2">
-                            <Avatar name={entry.user} />
+                            <UserAvatar name={entry.user} active={!inactive} />
                             <span className="truncate text-sm text-foreground">{entry.user}</span>
                             {inactive ? (
                               <Badge variant="neutral" className="shrink-0">
@@ -705,22 +707,35 @@ export default function AuditLogPage() {
                           </div>
                         </TableCell>
 
-                        {/* Before */}
+                        {/* Previous value */}
                         <TableCell className="text-sm">
-                          <ValueCell
-                            value={entry.before}
-                            tone="before"
-                            onInfo={() => setSelected(entry)}
-                          />
+                          <ValueCell value={entry.before} tone="before" />
                         </TableCell>
 
-                        {/* After */}
+                        {/* New value */}
                         <TableCell className="text-sm">
-                          <ValueCell
-                            value={entry.after}
-                            tone="after"
-                            onInfo={() => setSelected(entry)}
-                          />
+                          <ValueCell value={entry.after} tone="after" />
+                        </TableCell>
+
+                        {/* Details — the eye where a value is shortened, else a dash */}
+                        <TableCell className="text-left">
+                          {needsDetail ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelected(entry);
+                              }}
+                              aria-label="View details"
+                              className="inline-flex rounded-sm text-muted-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              <Eye className="size-[1.15rem]" />
+                            </button>
+                          ) : (
+                            <span className="text-muted-foreground/50" aria-hidden>
+                              —
+                            </span>
+                          )}
                         </TableCell>
                       </TableRow>
                     );

@@ -34,10 +34,6 @@ const CELL = "h-12 border-b border-border px-6 align-middle";
 /* A row action: the pen, duplicate and delete share one square. */
 const ACTION = "inline-flex size-8 shrink-0 items-center justify-center rounded-md transition-colors";
 
-/* The first column sits on the card's 16px inset, level with the line of
-   text above the table. */
-const FIRST = "pl-4";
-
 /**
  * One generated sheet, as the workbook holds it: a row number and its pen,
  * then the sheet's own headers under its column letters.
@@ -111,10 +107,11 @@ export function RuleSheet({
   onCellChange: (row: number, col: number, value: string) => void;
 }) {
   const headRef = React.useRef<HTMLTableRowElement>(null);
-  /* Left offsets of the leading column (the actions) and each pinned column. */
+  /* Left offsets of each pinned-left column. */
   const [left, setLeft] = React.useState<number[]>([]);
-  /* The actions, then the confidence column when shown, lead the pinned region. */
-  const leading = confidenceOf ? 2 : 1;
+  /* The confidence column, when shown, leads the pinned-left region; the actions
+     sit in a column pinned to the right edge (as on Step 4), not here. */
+  const leading = confidenceOf ? 1 : 0;
   const lastPinned = leading + pinned - 1;
 
   React.useLayoutEffect(() => {
@@ -152,13 +149,8 @@ export function RuleSheet({
       <table className="w-max min-w-full border-separate border-spacing-0 whitespace-nowrap text-[13px]">
         <thead className="bg-card">
           <tr ref={headRef}>
-            {/* `w-px` keeps the actions at their content's width when the
-                table stretches to fill the card. */}
-            <th style={pin(0).style} className={cn(HEAD, "w-px pl-4 pr-1", pin(0).className)}>
-              <span className="sr-only">Edit</span>
-            </th>
             {confidenceOf && (
-              <th style={pin(1).style} className={cn(HEAD, "w-px pl-2 pr-5", pin(1).className)}>
+              <th style={pin(0).style} className={cn(HEAD, "w-px pl-4 pr-5", pin(0).className)}>
                 <span className="block text-[11px] leading-4 text-muted-foreground/70">Fin</span>
                 {confidenceFilter ? (
                   <ConfidenceFilterHeader
@@ -211,6 +203,16 @@ export function RuleSheet({
                 })()}
               </th>
             ))}
+            {/* Actions pinned to the right edge (as on Step 4), so they stay in
+                view as the rest of the row scrolls sideways. */}
+            <th
+              className={cn(
+                HEAD,
+                "sticky right-0 z-[1] w-px bg-card pl-5 pr-4 text-muted-foreground shadow-[inset_1px_0_0_var(--border)]",
+              )}
+            >
+              Actions
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -221,17 +223,72 @@ export function RuleSheet({
             const label = editing ? `Done editing ${name}` : `Edit ${name}`;
             return (
               <tr key={r} className={background}>
+                {confidenceOf && (() => {
+                  const sc = confidenceOf(row);
+                  return (
+                    <td
+                      style={pin(0, background).style}
+                      className={cn(CELL, "w-px pl-4 pr-5", pin(0, background).className)}
+                    >
+                      {sc ? (
+                        <ConfidenceBadge level={sc.level} reason={sc.reason} />
+                      ) : (
+                        <span className="text-muted-foreground/70">—</span>
+                      )}
+                    </td>
+                  );
+                })()}
+                {columns.map((col, i) => {
+                  const raw = row[i] ?? "";
+                  const value = raw.replace(/\s*\n\s*/g, " ");
+                  const numeric = NUMERIC.test(col) ? "" : undefined;
+                  return (
+                    <td
+                      key={col + i}
+                      style={pin(i + leading, background).style}
+                      className={cn(
+                        CELL,
+                        value ? "text-foreground" : "text-muted-foreground/70",
+                        pin(i + leading, background).className,
+                      )}
+                      data-numeric={numeric}
+                    >
+                      {editing ? (
+                        /* The field grows with its text and sits on the same
+                           edge as the read-only value, so opening a row does
+                           not shift its columns. */
+                        <input
+                          type="text"
+                          value={raw}
+                          onChange={(e) => onCellChange(r, i, e.target.value)}
+                          aria-label={`${col} ${name}`}
+                          placeholder="—"
+                          data-numeric={numeric}
+                          className="-mx-2 h-8 min-w-12 max-w-[360px] rounded-md border border-brand-edge bg-card px-2 text-[13px] text-foreground [field-sizing:content] placeholder:text-muted-foreground/70 focus:border-brand focus:outline-none"
+                        />
+                      ) : (
+                        <span className="block max-w-[360px] truncate" title={value || undefined}>
+                          {value || "—"}
+                        </span>
+                      )}
+                    </td>
+                  );
+                })}
+                {/* Actions pinned to the right edge (as on Step 4). The pair
+                    holds the same width, so the columns never shift. */}
                 <td
-                  style={pin(0, background).style}
-                  className={cn(CELL, "w-px pl-4 pr-1", pin(0, background).className)}
+                  className={cn(
+                    CELL,
+                    "sticky right-0 z-[1] w-px bg-card pl-5 pr-4 shadow-[inset_1px_0_0_var(--border)]",
+                    background,
+                  )}
                 >
                   {/* Edit, Duplicate, Delete — as on the spec sheets. While the
                       row is open they give way to its tick and a cross: finish
                       the edit, or back out of it and leave the row as it was
                       (for a pen opened by mistake). Delete and cancel take the
                       risk colour on hover only; at rest the actions are equal
-                      and quiet. The pair holds the same width, so the columns
-                      never shift. */}
+                      and quiet. */}
                   <span
                     className={cn(
                       "relative flex items-center gap-0.5",
@@ -313,57 +370,6 @@ export function RuleSheet({
                     )}
                   </span>
                 </td>
-                {confidenceOf && (() => {
-                  const sc = confidenceOf(row);
-                  return (
-                    <td
-                      style={pin(1, background).style}
-                      className={cn(CELL, "w-px pl-2 pr-5", pin(1, background).className)}
-                    >
-                      {sc ? (
-                        <ConfidenceBadge level={sc.level} reason={sc.reason} />
-                      ) : (
-                        <span className="text-muted-foreground/70">—</span>
-                      )}
-                    </td>
-                  );
-                })()}
-                {columns.map((col, i) => {
-                  const raw = row[i] ?? "";
-                  const value = raw.replace(/\s*\n\s*/g, " ");
-                  const numeric = NUMERIC.test(col) ? "" : undefined;
-                  return (
-                    <td
-                      key={col + i}
-                      style={pin(i + leading, background).style}
-                      className={cn(
-                        CELL,
-                        value ? "text-foreground" : "text-muted-foreground/70",
-                        pin(i + leading, background).className,
-                      )}
-                      data-numeric={numeric}
-                    >
-                      {editing ? (
-                        /* The field grows with its text and sits on the same
-                           edge as the read-only value, so opening a row does
-                           not shift its columns. */
-                        <input
-                          type="text"
-                          value={raw}
-                          onChange={(e) => onCellChange(r, i, e.target.value)}
-                          aria-label={`${col} ${name}`}
-                          placeholder="—"
-                          data-numeric={numeric}
-                          className="-mx-2 h-8 min-w-12 max-w-[360px] rounded-md border border-brand-edge bg-card px-2 text-[13px] text-foreground [field-sizing:content] placeholder:text-muted-foreground/70 focus:border-brand focus:outline-none"
-                        />
-                      ) : (
-                        <span className="block max-w-[360px] truncate" title={value || undefined}>
-                          {value || "—"}
-                        </span>
-                      )}
-                    </td>
-                  );
-                })}
               </tr>
             );
           })}

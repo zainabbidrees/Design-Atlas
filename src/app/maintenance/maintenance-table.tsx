@@ -29,6 +29,7 @@ import {
   AlertDialogCancel,
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
+import { Fin } from "@/components/brand/fin";
 import { useRole } from "@/lib/approvals";
 import { useMaintenance, startRun, finishRun } from "./maint-store";
 import { AlertSection } from "./alert-section";
@@ -200,15 +201,18 @@ export function MaintenanceTable({
 
       {/* Run confirmation (R4) */}
       <AlertDialog open={confirmCode !== null} onOpenChange={(open) => !open && setConfirmCode(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
           <AlertDialogHeader>
-            <AlertDialogTitle>Run maintenance for {confirmCountry?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>
+            <div className="flex items-center gap-3">
+              <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+              <AlertDialogTitle className="text-xl">Run maintenance for {confirmCountry?.name}?</AlertDialogTitle>
+            </div>
+            <AlertDialogDescription className="text-[15px] leading-relaxed">
               Re-checks {confirmCountry?.name}&rsquo;s return types, forms, box mapping and rules.
               You review anything found before it&apos;s applied.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="-mx-6 -mb-6 p-6">
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {

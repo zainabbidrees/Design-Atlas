@@ -403,6 +403,17 @@ function OnboardCountryInner() {
       return next;
     });
   }
+  // Header checkbox for the sources list: check or clear every source at once.
+  function toggleAllSources(on: boolean) {
+    setSourceOff((p) => {
+      const next = new Set(p);
+      for (const s of sources) {
+        if (on) next.delete(s.url);
+        else next.add(s.url);
+      }
+      return next;
+    });
+  }
 
   function toggle(id: string, on: boolean) {
     setSelected((p) => ({ ...p, [id]: on }));
@@ -458,10 +469,19 @@ function OnboardCountryInner() {
     if (nm) setRemoved((p) => new Set(p).add(nm));
     toast.success("Return type removed");
   }
+  // Changing the sources makes any return types Fin drew from them stale, so drop
+  // back to the sources pass — the return types clear, and the expert re-runs
+  // Continue to identify them fresh from the new set of sources.
+  function invalidateReturns() {
+    if (phase === "done" || phase === "returns") setPhase("sources");
+  }
   function removeSource(url: string) {
     setExtraSources((p) => p.filter((s) => s.url !== url));
     setRemovedSources((p) => new Set(p).add(url));
-    toast.success("Source removed");
+    invalidateReturns();
+    toast.success("Source removed", {
+      description: "Press Continue to re-identify the return types.",
+    });
   }
   // Add a return type by hand from the modal: name is required, rationale and a
   // source URL are optional. It lands selected (so it carries forward), and its
@@ -486,7 +506,10 @@ function OnboardCountryInner() {
       { label: hostOf(url), url, authority: "Added by you", updated: "today", byHand: true },
       ...p,
     ]);
-    toast.success("Source added", { description: "Carried forward with your sources." });
+    invalidateReturns();
+    toast.success("Source added", {
+      description: "Press Continue to re-identify the return types.",
+    });
   }
   // Attachments on a return type live in the same supporting-documents store, so
   // they persist and carry forward — tagged to the return type by its NAME.
@@ -520,12 +543,7 @@ function OnboardCountryInner() {
             {/* Header */}
             <div className="flex items-start gap-2">
               <div className="flex flex-col gap-2">
-                <Link
-                  href="/countries"
-                  className="inline-flex w-fit items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-                >
-                  <ChevronLeft className="size-3.5" /> Countries
-                </Link>
+                {/* Back to Countries lives in the bottom bar now. */}
                 <h1 className="text-2xl">Onboard a country</h1>
               </div>
             </div>
@@ -559,32 +577,25 @@ function OnboardCountryInner() {
                       <h2 className="text-base font-medium text-foreground">
                         Which jurisdiction are you onboarding?
                       </h2>
-                      <p className="mt-1 max-w-[56ch] text-sm text-muted-foreground">
-                        Pick a country and the agent will gather its sources and
-                        return types — then hand them to you to confirm.
-                      </p>
                     </div>
                   </div>
 
                   <div className="flex flex-col gap-2">
                     <Label htmlFor="jur">Jurisdiction</Label>
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                      <Select value={code} onValueChange={setCode}>
-                        <SelectTrigger id="jur" className="w-full sm:w-80">
-                          <SelectValue placeholder="Select a country…" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {available.map((j) => (
-                            <SelectItem key={j.code} value={j.code}>
-                              {j.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <Button disabled={!code} onClick={startResearch} className="shrink-0">
-                        Start research <ArrowRight />
-                      </Button>
-                    </div>
+                    {/* Start research lives in the sticky bottom bar, consistent
+                        with every other phase and step. */}
+                    <Select value={code} onValueChange={setCode}>
+                      <SelectTrigger id="jur" className="w-full sm:w-80">
+                        <SelectValue placeholder="Select a country…" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {available.map((j) => (
+                          <SelectItem key={j.code} value={j.code}>
+                            {j.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                 </div>
               </div>
@@ -664,22 +675,37 @@ function OnboardCountryInner() {
                     {openSources && (
                     <div id="sources-panel" className="flex flex-col gap-3 px-6 pb-6 sm:px-8 sm:pb-8">
                       <ul className="divide-y divide-border border-y border-border">
+                        {/* Select-all header, matching the Return types table. */}
+                        {(() => {
+                          const allOn =
+                            sources.length > 0 && sources.every((s) => !sourceOff.has(s.url));
+                          const someOn = sources.some((s) => !sourceOff.has(s.url));
+                          return (
+                            <li className="flex items-center gap-3 py-2 text-xs font-medium text-muted-foreground">
+                              <Checkbox
+                                checked={allOn ? true : someOn ? "indeterminate" : false}
+                                onCheckedChange={() => toggleAllSources(!allOn)}
+                                disabled={sources.length === 0}
+                                aria-label={allOn ? "Clear all sources" : "Include all sources"}
+                                className="shrink-0"
+                              />
+                              <span className="ml-1 w-9 shrink-0" aria-hidden />
+                              <span className="min-w-0 flex-1">Source</span>
+                              <span className="hidden w-40 shrink-0 text-right sm:block">Authority</span>
+                              <span className="w-7 shrink-0" aria-hidden />
+                            </li>
+                          );
+                        })()}
                         {sources.map((s) => (
                           <li key={s.url} className="flex items-center gap-3 py-3.5">
-                            {/* Leading controls: select, then delete */}
+                            {/* Select at the start, globe right beside it; delete at the end. */}
                             <Checkbox
                               checked={!sourceOff.has(s.url)}
                               onCheckedChange={(v) => toggleSource(s.url, v === true)}
                               aria-label={`Include ${s.label}`}
                               className="shrink-0"
                             />
-                            <DeleteButton
-                              name={s.label}
-                              iconOnly
-                              onDelete={() => removeSource(s.url)}
-                              description="Removed from the sources. Add it back any time with Add URL."
-                            />
-                            <span className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
+                            <span className="ml-1 flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
                               <Globe className="size-4" aria-hidden />
                             </span>
                             <div className="flex min-w-0 flex-1 flex-col">
@@ -695,24 +721,20 @@ function OnboardCountryInner() {
                               </a>
                               <span className="truncate text-xs text-muted-foreground">{hostOf(s.url)}</span>
                             </div>
-                            <div className="hidden shrink-0 flex-col items-end text-right sm:flex">
+                            <div className="hidden w-40 shrink-0 flex-col items-end text-right sm:flex">
                               <span className="text-sm text-foreground">{s.authority}</span>
                               <span className="text-xs text-muted-foreground">Last updated {s.updated}</span>
                             </div>
+                            <DeleteButton
+                              name={s.label}
+                              iconOnly
+                              onDelete={() => removeSource(s.url)}
+                            />
                           </li>
                         ))}
                       </ul>
-                      {/* Add URL and Continue stay available through the result
-                          phases — add a source any time, and Continue (re-)runs the
-                          pass that identifies the return types below. */}
-                      {(phase === "sources" || phase === "done") && (
-                        <div className="flex flex-wrap items-center justify-end gap-3">
-                          <AddUrlDialog onAdd={addSourceUrl} />
-                          <Button onClick={continueToReturns}>
-                            Continue <ArrowRight />
-                          </Button>
-                        </div>
-                      )}
+                      {/* Add URL and Continue now live in the sticky bottom bar,
+                          alongside every other step's CTAs. */}
                     </div>
                     )}
                   </section>
@@ -736,42 +758,41 @@ function OnboardCountryInner() {
                   <>
                   {/* Return types — collapsible, open by default */}
                   <section className="border-t border-border" aria-labelledby="returns-heading">
-                    <div className="flex items-start gap-3 px-6 py-4 sm:px-8 sm:py-5">
-                      <button
-                        type="button"
-                        onClick={() => setOpenReturns((v) => !v)}
-                        aria-expanded={openReturns}
-                        aria-controls="returns-panel"
-                        aria-label={openReturns ? "Collapse return types" : "Expand return types"}
-                        className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-                      >
-                        <ChevronDown
-                          className={`size-5 transition-transform ${openReturns ? "" : "-rotate-90"}`}
-                          aria-hidden
-                        />
-                      </button>
-                      <div className="flex flex-col gap-1.5">
-                      <h3 id="returns-heading" className="flex items-center gap-2 text-lg font-semibold tracking-tight text-foreground">
-                        Return types
-                        <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 font-mono text-xs text-muted-foreground" data-numeric>
-                          {identified.length}
-                        </span>
-                      </h3>
-                      <p className="text-sm text-muted-foreground">
-                        The returns Fin identified. Select the ones to carry forward.
-                      </p>
+                    <div className="flex items-start justify-between gap-4 p-6 sm:p-8">
+                      <div className="flex items-start gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setOpenReturns((v) => !v)}
+                          aria-expanded={openReturns}
+                          aria-controls="returns-panel"
+                          aria-label={openReturns ? "Collapse return types" : "Expand return types"}
+                          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                        >
+                          <ChevronDown
+                            className={`size-5 transition-transform ${openReturns ? "" : "-rotate-90"}`}
+                            aria-hidden
+                          />
+                        </button>
+                        <div className="flex flex-col gap-1.5">
+                          <h3 id="returns-heading" className="flex items-center gap-2 text-lg font-semibold tracking-tight text-foreground">
+                            Return types
+                            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 font-mono text-xs text-muted-foreground" data-numeric>
+                              {identified.length}
+                            </span>
+                          </h3>
+                          <p className="text-sm text-muted-foreground">
+                            The returns Fin identified. Select the ones to carry forward.
+                          </p>
+                        </div>
                       </div>
+                      {/* Aligned with the heading row, not in a separate strip below. */}
+                      <AddReturnTypeDialog
+                        existing={identified.map((r) => r.name)}
+                        onAdd={addReturnType}
+                      />
                     </div>
                     {openReturns && (
                     <div id="returns-panel" className="flex flex-col gap-3 px-6 pb-6 sm:px-8 sm:pb-8">
-                      {/* Controls on top: add a return type. Select/clear-all now
-                          lives as the header checkbox over the row checkboxes. */}
-                      <div className="flex flex-wrap items-center justify-end gap-3">
-                        <AddReturnTypeDialog
-                          existing={identified.map((r) => r.name)}
-                          onAdd={addReturnType}
-                        />
-                      </div>
                       {/* Scroll container, like the shadcn tables on the other steps:
                           on a tight viewport the columns keep their layout and scroll
                           within the card, rather than inflating the page and cutting
@@ -780,52 +801,32 @@ function OnboardCountryInner() {
                       <StableHeight>
                       <ul className="min-w-[820px] divide-y divide-border border-y border-border">
                         <li className="flex items-center gap-6 py-2 text-xs font-medium text-muted-foreground">
-                          {/* Leading controls — the header checkbox selects or
-                              clears every row; its width matches the
-                              checkbox-pencil-trash group on each row. */}
-                          <span className="flex w-[88px] shrink-0 items-center">
-                            <Checkbox
-                              checked={
-                                allSelected ? true : selectedCount > 0 ? "indeterminate" : false
-                              }
-                              onCheckedChange={() => (allSelected ? clearAll() : selectAll())}
-                              disabled={identified.length === 0}
-                              aria-label={allSelected ? "Clear all" : "Select all"}
-                              className="shrink-0"
-                            />
-                          </span>
+                          {/* The header checkbox selects or clears every row. */}
+                          <Checkbox
+                            checked={
+                              allSelected ? true : selectedCount > 0 ? "indeterminate" : false
+                            }
+                            onCheckedChange={() => (allSelected ? clearAll() : selectAll())}
+                            disabled={identified.length === 0}
+                            aria-label={allSelected ? "Clear all" : "Select all"}
+                            className="shrink-0"
+                          />
                           <span className="w-60 shrink-0">Return type</span>
                           <span className="min-w-0 flex-1 max-w-lg">Rationale</span>
                           <span className="w-44 shrink-0">Sources</span>
+                          {/* Spacer over the rename + delete actions, pushed flush
+                              right so they line up with the Sources-table delete. */}
+                          <span className="ml-auto w-[62px] shrink-0" aria-hidden />
                         </li>
                         {pageRows.map((r) => (
                           <li key={r.id} className="flex items-start gap-6 py-3.5">
-                            {/* Leading controls: select, rename, then delete */}
-                            <div className="flex shrink-0 items-start gap-2.5">
-                              <Checkbox
-                                checked={!!selected[r.id]}
-                                onCheckedChange={(v) => toggle(r.id, v === true)}
-                                aria-label={`Carry ${renames[r.id] ?? r.name} forward`}
-                                className="mt-0.5 shrink-0"
-                              />
-                              <RenameReturnTypeDialog
-                                original={r.name}
-                                current={renames[r.id] ?? r.name}
-                                renamed={!!renames[r.id]}
-                                suggestion={renameHintFor(r)}
-                                onSave={(nm) => setRename(r.id, nm)}
-                                attachments={materials.filter((m) => m.tag === r.name)}
-                                onAddFiles={(files) =>
-                                  addAttachments(r.name, renames[r.id] ?? r.name, files)
-                                }
-                                onRemoveAttachment={removeAttachment}
-                              />
-                              <DeleteButton
-                                name={renames[r.id] ?? r.name}
-                                iconOnly
-                                onDelete={() => remove(r.id)}
-                              />
-                            </div>
+                            {/* Select leads the row; rename + delete sit at the end. */}
+                            <Checkbox
+                              checked={!!selected[r.id]}
+                              onCheckedChange={(v) => toggle(r.id, v === true)}
+                              aria-label={`Carry ${renames[r.id] ?? r.name} forward`}
+                              className="mt-0.5 shrink-0"
+                            />
                             <div className="w-60 shrink-0">
                               <span className="text-foreground">{renames[r.id] ?? r.name}</span>
                               {renames[r.id] ? (
@@ -891,6 +892,26 @@ function OnboardCountryInner() {
                                 })()
                               )}
                             </div>
+                            {/* Rename + delete flush right, aligned with the Sources table. */}
+                            <div className="ml-auto flex shrink-0 items-start gap-2.5">
+                              <RenameReturnTypeDialog
+                                original={r.name}
+                                current={renames[r.id] ?? r.name}
+                                renamed={!!renames[r.id]}
+                                suggestion={renameHintFor(r)}
+                                onSave={(nm) => setRename(r.id, nm)}
+                                attachments={materials.filter((m) => m.tag === r.name)}
+                                onAddFiles={(files) =>
+                                  addAttachments(r.name, renames[r.id] ?? r.name, files)
+                                }
+                                onRemoveAttachment={removeAttachment}
+                              />
+                              <DeleteButton
+                                name={renames[r.id] ?? r.name}
+                                iconOnly
+                                onDelete={() => remove(r.id)}
+                              />
+                            </div>
                           </li>
                         ))}
                         {identified.length === 0 && (
@@ -928,44 +949,72 @@ function OnboardCountryInner() {
         </div>
 
         {/* Footer — sticky, consistent with every other onboarding step so the
-            action bar stays pinned at the bottom through scroll and paging. */}
-        {phase === "done" && (
-          <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
-            <div className={`${PAGE_FRAME} flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between`}>
+            action bar stays pinned at the bottom through scroll and paging. Every
+            CTA lives here: Add URL and Continue on the sources pass, and Continue
+            to Return Types once the returns are in. */}
+        {/* The action bar is on every phase, so it never appears or disappears as
+            the step moves — only its CTAs change for what you can do right now. */}
+        <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
+            {/* py-4 matches the sidebar's user footer height, so the two bottom
+                bars sit on exactly the same line. */}
+            <div className={`${PAGE_FRAME} flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between`}>
               <Button variant="ghost" asChild>
                 <Link href="/countries">
                   <ChevronLeft /> Back to Countries
                 </Link>
               </Button>
-              {locked ? (
-                // Locked = the expert already moved on to Step 2. Keep Continue
-                // enabled so they can go forward from here, and carry `jump` so
-                // Step 2 opens straight to its table — no research run again.
-                <Button asChild>
-                  <Link href={`/countries/${code}/returns?jump=1`}>
-                    Continue to Return Types <ArrowRight />
-                  </Link>
-                </Button>
-              ) : (
-                // Review (approver) stays read-only; the normal first pass needs a
-                // selection and runs Step 2's research on genuine first arrival.
-                <ReadOnlyFieldset active={review} className="flex">
-                  {selectedCount > 0 ? (
-                    <Button asChild>
-                      <Link href={`/countries/${code}/returns`}>
-                        Continue to Return Types <ArrowRight />
-                      </Link>
+              <div className="flex flex-wrap items-center gap-3">
+                {phase === "pick" || phase === "working" ? (
+                  // Entry: pick a jurisdiction, then kick off the research (disabled
+                  // until a country is chosen, and while the first pass runs).
+                  <Button
+                    onClick={startResearch}
+                    disabled={!code || phase === "working"}
+                  >
+                    Start research <ArrowRight />
+                  </Button>
+                ) : phase === "sources" || phase === "returns" ? (
+                  // First-pass review: add a source, or continue to identify returns.
+                  // The bar stays put while the second pass runs; Continue just
+                  // waits (disabled) until the return types are in.
+                  <>
+                    <AddUrlDialog onAdd={addSourceUrl} />
+                    <Button onClick={continueToReturns} disabled={phase === "returns"}>
+                      Continue <ArrowRight />
                     </Button>
-                  ) : (
-                    <Button disabled>
+                  </>
+                ) : locked ? (
+                  // Locked = already moved on to Step 2. Keep Continue enabled and
+                  // carry `jump` so Step 2 opens straight to its table.
+                  <Button asChild>
+                    <Link href={`/countries/${code}/returns?jump=1`}>
                       Continue to Return Types <ArrowRight />
-                    </Button>
-                  )}
-                </ReadOnlyFieldset>
-              )}
+                    </Link>
+                  </Button>
+                ) : (
+                  // Editable done: add a source, then continue (a selection is
+                  // required, and the genuine first arrival runs Step 2's research).
+                  // Review (approver) stays read-only.
+                  <>
+                    {!review && <AddUrlDialog onAdd={addSourceUrl} />}
+                    <ReadOnlyFieldset active={review} className="flex">
+                      {selectedCount > 0 ? (
+                        <Button asChild>
+                          <Link href={`/countries/${code}/returns`}>
+                            Continue to Return Types <ArrowRight />
+                          </Link>
+                        </Button>
+                      ) : (
+                        <Button disabled>
+                          Continue to Return Types <ArrowRight />
+                        </Button>
+                      )}
+                    </ReadOnlyFieldset>
+                  </>
+                )}
+              </div>
             </div>
           </footer>
-        )}
       </SidebarInset>
     </SidebarProvider>
   );
@@ -1009,22 +1058,18 @@ function DeleteButton({
           </Button>
         )}
       </AlertDialogTrigger>
-      <AlertDialogContent>
+      {/* Matches the delete confirmation used on the other steps. */}
+      <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
         <AlertDialogHeader>
-          <div className="flex items-center gap-2.5">
-            <Fin state="needs-input" size={30} className="shrink-0 text-primary" decorative />
-            <AlertDialogTitle>Delete “{name}”?</AlertDialogTitle>
+          <div className="flex items-center gap-3">
+            <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+            <AlertDialogTitle className="text-xl">Delete “{name}”?</AlertDialogTitle>
           </div>
-          <AlertDialogDescription>
-            {description ?? (
-              <>
-                Removed from the identified set. To keep it without deleting,
-                un-check it instead.
-              </>
-            )}
+          <AlertDialogDescription className="text-[15px] leading-relaxed">
+            {description ?? "Are you sure you want to delete this?"}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter>
+        <AlertDialogFooter className="-mx-6 -mb-6 p-6">
           <AlertDialogCancel>Keep</AlertDialogCancel>
           <AlertDialogAction onClick={onDelete}>Delete</AlertDialogAction>
         </AlertDialogFooter>

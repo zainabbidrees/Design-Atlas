@@ -465,7 +465,9 @@ export function RulesView({ country }: { country: Country }) {
 
         {/* Footer */}
         <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
-          <div className={`${PAGE_FRAME} flex items-center justify-between gap-4 py-5`}>
+          {/* py-4 matches Step 1's bottom bar (and the sidebar's user footer),
+              so every step's bottom bar sits on exactly the same line. */}
+          <div className={`${PAGE_FRAME} flex items-center justify-between gap-4 py-4`}>
             <Button variant="ghost" asChild>
               <Link href={`/countries/${country.code}/forms`}>
                 <ChevronLeft /> Back
@@ -1556,11 +1558,8 @@ function BoxMappingCard({
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead scope="col" className="sticky left-0 z-10 h-auto bg-card py-2.5 align-bottom text-xs text-muted-foreground">
-              Actions
-            </TableHead>
             {tab === "field-map" && (
-              <TableHead scope="col" className="h-auto py-2.5 align-bottom">
+              <TableHead scope="col" className="h-auto py-2.5 pl-5 align-bottom">
                 <span className="block text-xs font-medium text-foreground">
                   <ConfidenceFilterHeader
                     active={confLevels}
@@ -1574,7 +1573,7 @@ function BoxMappingCard({
               </TableHead>
             )}
             {active.columns.map((c, i) => (
-              <TableHead key={c + i} scope="col" className="h-auto py-2.5 align-bottom">
+              <TableHead key={c + i} scope="col" className={cn("h-auto py-2.5 align-bottom", i === 0 && tab !== "field-map" && "pl-5")}>
                 {active.letters && active.letters[i] ? (
                   <span className="block text-[11px] font-normal text-muted-foreground/80" data-numeric>
                     {active.letters[i]}
@@ -1583,6 +1582,11 @@ function BoxMappingCard({
                 <span className="block text-xs font-medium text-foreground">{c}</span>
               </TableHead>
             ))}
+            {/* Actions pinned to the right edge, so they stay in view as the
+                wide box table scrolls sideways. */}
+            <TableHead scope="col" className="sticky right-0 z-10 h-auto bg-card py-2.5 align-bottom text-xs text-muted-foreground shadow-[inset_1px_0_0_var(--border)]">
+              Actions
+            </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -1602,32 +1606,10 @@ function BoxMappingCard({
               const cells = isEdit ? draft : r;
               return (
                 <TableRow key={i} data-state={isEdit ? "selected" : undefined}>
-                  <TableCell className="sticky left-0 z-10 bg-card">
-                    <div className="flex items-center gap-0.5">
-                      {tab === "mandatory" && (
-                        <Checkbox
-                          className="mr-1.5"
-                          checked={selected.has(i)}
-                          onCheckedChange={(v) => toggleSelected(i, v === true)}
-                          aria-label={`Select ${nameOf(i)}`}
-                        />
-                      )}
-                      {tab !== "mandatory" && (
-                        <RowAction icon={FileText} label={`View ${nameOf(i)}`} onClick={() => setViewIdx(i)} />
-                      )}
-                      {isEdit ? (
-                        <RowAction icon={Check} label="Save row" highlight onClick={saveEdit} />
-                      ) : (
-                        <RowAction icon={Pencil} label={`Edit ${nameOf(i)}`} onClick={() => startEdit(i)} />
-                      )}
-                      <RowAction icon={Copy} label={`Duplicate ${nameOf(i)}`} onClick={() => duplicate(i)} />
-                      <RowAction icon={Trash2} label={`Delete ${nameOf(i)}`} onClick={() => setDeleteIdx(i)} />
-                    </div>
-                  </TableCell>
                   {tab === "field-map" && (() => {
                     const sc = fieldMapConfidence(r);
                     return (
-                      <TableCell>
+                      <TableCell className="pl-5">
                         {sc ? (
                           <ConfidenceBadge level={sc.level} reason={sc.reason} />
                         ) : (
@@ -1637,7 +1619,7 @@ function BoxMappingCard({
                     );
                   })()}
                   {cells.map((cell, ci) => (
-                    <TableCell key={ci}>
+                    <TableCell key={ci} className={cn(ci === 0 && tab !== "field-map" && "pl-5")}>
                       {ci === isActiveIdx ? (
                         <Checkbox
                           checked={cell === "1"}
@@ -1661,6 +1643,28 @@ function BoxMappingCard({
                       )}
                     </TableCell>
                   ))}
+                  <TableCell className="sticky right-0 z-10 bg-card shadow-[inset_1px_0_0_var(--border)]">
+                    <div className="flex items-center gap-0.5">
+                      {tab === "mandatory" && (
+                        <Checkbox
+                          className="mr-1.5"
+                          checked={selected.has(i)}
+                          onCheckedChange={(v) => toggleSelected(i, v === true)}
+                          aria-label={`Select ${nameOf(i)}`}
+                        />
+                      )}
+                      {tab !== "mandatory" && (
+                        <RowAction icon={FileText} label={`View ${nameOf(i)}`} onClick={() => setViewIdx(i)} />
+                      )}
+                      {isEdit ? (
+                        <RowAction icon={Check} label="Save row" highlight onClick={saveEdit} />
+                      ) : (
+                        <RowAction icon={Pencil} label={`Edit ${nameOf(i)}`} onClick={() => startEdit(i)} />
+                      )}
+                      <RowAction icon={Copy} label={`Duplicate ${nameOf(i)}`} onClick={() => duplicate(i)} />
+                      <RowAction icon={Trash2} label={`Delete ${nameOf(i)}`} onClick={() => setDeleteIdx(i)} />
+                    </div>
+                  </TableCell>
                 </TableRow>
               );
             })
@@ -1731,10 +1735,13 @@ function BoxMappingCard({
           }
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete {deleteIdx !== null ? nameOf(deleteIdx) : "this box"}?</AlertDialogTitle>
-            <AlertDialogDescription>
+            <div className="flex items-center gap-3">
+              <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+              <AlertDialogTitle className="text-xl">Delete {deleteIdx !== null ? nameOf(deleteIdx) : "this box"}?</AlertDialogTitle>
+            </div>
+            <AlertDialogDescription className="text-[15px] leading-relaxed">
               It leaves the field map when you save. Say why — the reason is kept with the record.
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -1744,7 +1751,7 @@ function BoxMappingCard({
             placeholder="e.g. not on the 2025 edition of the form"
             aria-label="Reason for deleting"
           />
-          <AlertDialogFooter>
+          <AlertDialogFooter className="-mx-6 -mb-6 p-6">
             <AlertDialogCancel>Keep it</AlertDialogCancel>
             <AlertDialogAction onClick={confirmDelete}>Delete</AlertDialogAction>
           </AlertDialogFooter>

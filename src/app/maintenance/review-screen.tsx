@@ -13,10 +13,8 @@ import {
   Upload,
   Sparkles,
   ArrowRight,
-  Maximize2,
 } from "lucide-react";
 import { toast } from "sonner";
-import { cn } from "cn";
 import {
   Table,
   TableHeader,
@@ -35,7 +33,7 @@ import {
   SheetTitle,
   SheetDescription,
 } from "@/components/ui/sheet";
-import { useRole, type Role } from "@/lib/approvals";
+import { useRole } from "@/lib/approvals";
 import {
   useMaintenance,
   decideChange,
@@ -76,6 +74,8 @@ export function ReviewScreen({
   const [depthId, setDepthId] = React.useState<string | null>(null);
   // The change whose full AI context is shown in the right-side drawer.
   const [contextOf, setContextOf] = React.useState<MaintChange | null>(null);
+  // Approver's comment for Send back / Approve.
+  const [note, setNote] = React.useState("");
 
   const country = store.countries.find((c) => c.code === code);
   const run = country?.runs.find((r) => r.id === runId);
@@ -85,13 +85,7 @@ export function ReviewScreen({
   if (!store.hydrated) {
     return (
       <div className="flex flex-col gap-4">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex w-fit items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-        >
-          <ChevronLeft className="size-3.5" /> All countries
-        </button>
+        <BackLink onBack={onBack} />
         <div className="h-64 animate-pulse rounded-xl border border-border bg-muted/30" />
       </div>
     );
@@ -100,13 +94,7 @@ export function ReviewScreen({
   if (!country || !run) {
     return (
       <div className="flex flex-col gap-4">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex w-fit items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-        >
-          <ChevronLeft className="size-3.5" /> All countries
-        </button>
+        <BackLink onBack={onBack} />
         <p className="text-sm text-muted-foreground">This maintenance run is no longer available.</p>
       </div>
     );
@@ -123,6 +111,18 @@ export function ReviewScreen({
 
   const everyDecided = allDecided(run);
   const accepted = acceptedCount(run);
+
+  // R8 state: a consultant's run needs a Tax Expert's approval
+  // before it can be published; everyone else publishes directly.
+  const needsApproval = role === "consultant";
+  const canPublish = everyDecided && accepted > 0 && (!needsApproval || run.approval === "approved");
+  const allKept = everyDecided && accepted === 0;
+  const canSend = needsApproval && everyDecided && accepted > 0 && run.approval !== "approved";
+  const statusMsg = !everyDecided
+    ? "Decide every change to continue."
+    : needsApproval && run.approval !== "approved"
+      ? "All changes decided — send to a Tax Expert for approval."
+      : "All changes decided — ready to publish.";
 
   // View in depth (R7) replaces the list.
   if (depthId) {
@@ -145,56 +145,132 @@ export function ReviewScreen({
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Header */}
-      <div className="flex flex-col gap-3">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex w-fit items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-        >
-          <ChevronLeft className="size-3.5" /> All countries
-        </button>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">
-                {country.name}
-              </h1>
-              {readOnly && (
-                <Badge variant="neutral" className="gap-1">
-                  <Lock className="size-3" /> Read-only
-                </Badge>
-              )}
-              {approveMode && (
-                <Badge variant="attention" className="gap-1">
-                  <Eye className="size-3" /> For your approval
-                </Badge>
-              )}
-            </div>
-            <p className="text-sm text-muted-foreground">
-              Maintenance run · {fmtDateTime(new Date(run.runAt))}
-            </p>
-          </div>
+      <BackLink onBack={onBack} />
 
-          {/* Accept all / Keep all (R6) — only over the still-pending rows. */}
-          {canDecide && !everyDecided && (
-            <div className="flex items-center gap-2">
+      {/* Header — title + run date on the left, the run's decisions / publish
+          actions on the right. */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">
+              {country.name}
+            </h1>
+            {readOnly && (
+              <Badge variant="neutral" className="gap-1">
+                <Lock className="size-3" /> Read-only
+              </Badge>
+            )}
+            {approveMode && (
+              <Badge variant="attention" className="gap-1">
+                <Eye className="size-3" /> For your approval
+              </Badge>
+            )}
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Maintenance run · {fmtDateTime(new Date(run.runAt))}
+          </p>
+        </div>
+
+        {/* Decisions / publish — the status line and the actions for this state. */}
+        <div className="flex flex-col items-start gap-2 sm:items-end">
+          <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+            {approveMode ? (
+              <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:flex-row sm:items-center">
+                <Textarea
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Add a comment (required to send back)…"
+                  className="min-h-9 w-full py-2 sm:w-64"
+                />
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5"
+                    onClick={() => {
+                      if (!note.trim()) {
+                        toast.error("Add a comment to send the run back.");
+                        return;
+                      }
+                      decideApproval(code, runId, "sent-back", role, note.trim());
+                      toast.success("Run sent back to the consultant.");
+                      onBack();
+                    }}
+                  >
+                    <Undo2 className="size-4" /> Send back
+                  </Button>
+                  <Button
+                    size="sm"
+                    className="gap-1.5"
+                    onClick={() => {
+                      decideApproval(code, runId, "approved", role, note.trim());
+                      toast.success("Run approved — ready to publish.");
+                      onBack();
+                    }}
+                  >
+                    <Check className="size-4" /> Approve
+                  </Button>
+                </div>
+              </div>
+            ) : canDecide && !everyDecided ? (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5"
+                  onClick={() => decideAll(code, runId, "kept", role)}
+                >
+                  <Undo2 className="size-4" /> Keep all
+                </Button>
+                <Button
+                  size="sm"
+                  className="gap-1.5"
+                  onClick={() => decideAll(code, runId, "accepted", role)}
+                >
+                  <Check className="size-4" /> Accept all
+                </Button>
+              </>
+            ) : canDecide && canSend ? (
               <Button
-                variant="outline"
                 size="sm"
                 className="gap-1.5"
-                onClick={() => decideAll(code, runId, "kept", role)}
+                onClick={() => {
+                  sendForApproval(code, runId, role, note.trim());
+                  toast.success("Sent to a Tax Expert for approval.");
+                  onBack();
+                }}
               >
-                <Undo2 className="size-4" /> Keep all
+                <Send className="size-4" /> Send for approval
               </Button>
+            ) : canDecide && canPublish ? (
               <Button
                 size="sm"
                 className="gap-1.5"
-                onClick={() => decideAll(code, runId, "accepted", role)}
+                onClick={() => {
+                  publishRun(code, runId, role);
+                  toast.success("Maintenance changes published.");
+                  onBack();
+                }}
               >
-                <Check className="size-4" /> Accept all
+                <Upload className="size-4" /> Publish
               </Button>
-            </div>
+            ) : null}
+          </div>
+          {published ? (
+            <span className="flex items-center gap-2 text-sm text-settled-foreground">
+              <CircleCheck className="size-4" /> Changes applied — {code.toUpperCase()} is now{" "}
+              {run.publishedVersion}.
+            </span>
+          ) : approveMode ? null : readOnly && waiting ? (
+            <span className="flex items-center gap-2 text-sm text-primary">
+              <Lock className="size-4" /> Waiting for Tax Expert approval.
+            </span>
+          ) : allKept ? (
+            <span className="text-sm text-muted-foreground">
+              Every change kept as original — nothing to publish.
+            </span>
+          ) : (
+            <span className="text-sm text-muted-foreground">{statusMsg}</span>
           )}
         </div>
       </div>
@@ -205,9 +281,9 @@ export function ReviewScreen({
         <div className="overflow-x-auto">
           <Table className="w-full min-w-[1120px] table-fixed [&_tbody_tr:nth-child(even)]:bg-muted/40">
             <colgroup>
-              <col className="w-[10%]" />
+              <col className="w-[11%]" />
               <col className="w-[9%]" />
-              <col className="w-[25%]" />
+              <col className="w-[24%]" />
               <col className="w-[16%]" />
               <col className="w-[16%]" />
               <col className="w-[10%]" />
@@ -215,7 +291,7 @@ export function ReviewScreen({
             </colgroup>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="pl-4 pr-1">Area</TableHead>
+                <TableHead className="pl-6 pr-2">Area</TableHead>
                 <TableHead className="px-6 text-center">Status</TableHead>
                 <TableHead className="px-6">AI context</TableHead>
                 <TableHead className="px-6">Original value</TableHead>
@@ -226,8 +302,21 @@ export function ReviewScreen({
             </TableHeader>
             <TableBody>
               {run.changes.map((ch) => (
-                <TableRow key={ch.id} className="align-top hover:bg-transparent">
-                  <TableCell className="pl-4 pr-1 py-4 align-top font-medium whitespace-normal text-foreground">
+                <TableRow
+                  key={ch.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Preview ${ch.target.label}`}
+                  onClick={() => setDepthId(ch.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setDepthId(ch.id);
+                    }
+                  }}
+                  className="cursor-pointer align-top hover:bg-muted/40"
+                >
+                  <TableCell className="pl-6 pr-2 py-4 align-top font-medium whitespace-normal text-foreground">
                     <span className="break-words">{AREA_LABEL[ch.area]}</span>
                   </TableCell>
                   <TableCell className="px-6 py-4 text-center align-top">
@@ -240,7 +329,10 @@ export function ReviewScreen({
                       </p>
                       <button
                         type="button"
-                        onClick={() => setContextOf(ch)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setContextOf(ch);
+                        }}
                         className="inline-flex items-center gap-1.5 rounded-md bg-brand-quiet px-2.5 py-1 text-sm font-medium text-primary transition-colors hover:bg-brand-quiet/70"
                       >
                         <Eye className="size-4 shrink-0" /> View context
@@ -267,7 +359,10 @@ export function ReviewScreen({
                           <Button
                             size="sm"
                             className="w-full"
-                            onClick={() => decideChange(code, runId, ch.id, "accepted", role)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              decideChange(code, runId, ch.id, "accepted", role);
+                            }}
                           >
                             Accept
                           </Button>
@@ -275,20 +370,17 @@ export function ReviewScreen({
                             variant="outline"
                             size="sm"
                             className="w-full"
-                            onClick={() => decideChange(code, runId, ch.id, "kept", role)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              decideChange(code, runId, ch.id, "kept", role);
+                            }}
                           >
                             Keep original
                           </Button>
                         </>
-                      ) : null}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="w-full gap-1.5"
-                        onClick={() => setDepthId(ch.id)}
-                      >
-                        <Maximize2 className="size-4" /> Preview
-                      </Button>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">Click row to preview</span>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>
@@ -298,25 +390,22 @@ export function ReviewScreen({
         </div>
       </div>
 
-      {/* Footer (R8) */}
-      <Footer
-        code={code}
-        runId={runId}
-        role={role}
-        approveMode={approveMode}
-        readOnly={readOnly}
-        published={published}
-        waiting={waiting}
-        everyDecided={everyDecided}
-        accepted={accepted}
-        approval={run.approval}
-        publishedVersion={run.publishedVersion}
-        onDone={onBack}
-      />
-
       {/* AI context drawer — the full detail behind a row's "View context" eye. */}
       <ContextDrawer change={contextOf} onClose={() => setContextOf(null)} />
     </div>
+  );
+}
+
+/* The back link above the review — a little larger than the default breadcrumb. */
+function BackLink({ onBack }: { onBack: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onBack}
+      className="inline-flex w-fit items-center gap-1.5 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+    >
+      <ChevronLeft className="size-4" /> All countries
+    </button>
   );
 }
 
@@ -415,196 +504,4 @@ function DecisionCell({ decision }: { decision: Decision }) {
       </Badge>
     );
   return <Badge variant="outline">Pending</Badge>;
-}
-
-/* ── The action footer — the R8 unlock/approve/publish logic ──────────────────── */
-
-function Footer({
-  code,
-  runId,
-  role,
-  approveMode,
-  readOnly,
-  published,
-  waiting,
-  everyDecided,
-  accepted,
-  approval,
-  publishedVersion,
-  onDone,
-}: {
-  code: string;
-  runId: string;
-  role: Role;
-  approveMode: boolean;
-  readOnly: boolean;
-  published: boolean;
-  waiting: boolean;
-  everyDecided: boolean;
-  accepted: number;
-  approval?: "pending" | "approved" | "sent-back";
-  publishedVersion?: string;
-  onDone: () => void;
-}) {
-  const [note, setNote] = React.useState("");
-
-  // Published — nothing left to do.
-  if (published) {
-    return (
-      <FooterBar tone="settled">
-        <span className="flex items-center gap-2 text-sm text-settled-foreground">
-          <CircleCheck className="size-4" /> Changes applied — {code.toUpperCase()} is now{" "}
-          {publishedVersion}.
-        </span>
-        <Button variant="outline" onClick={onDone}>
-          Back to Maintenance
-        </Button>
-      </FooterBar>
-    );
-  }
-
-  // Approver (Tax Expert) deciding a consultant's run.
-  if (approveMode) {
-    return (
-      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
-        <Textarea
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          placeholder="Add a comment (required to send back)…"
-          className="min-h-20"
-        />
-        <div className="flex items-center justify-end gap-2">
-          <Button
-            variant="outline"
-            className="gap-1.5"
-            onClick={() => {
-              if (!note.trim()) {
-                toast.error("Add a comment to send the run back.");
-                return;
-              }
-              decideApproval(code, runId, "sent-back", role, note.trim());
-              toast.success("Run sent back to the consultant.");
-              onDone();
-            }}
-          >
-            <Undo2 className="size-4" /> Send back
-          </Button>
-          <Button
-            className="gap-1.5"
-            onClick={() => {
-              decideApproval(code, runId, "approved", role, note.trim());
-              toast.success("Run approved — ready to publish.");
-              onDone();
-            }}
-          >
-            <Check className="size-4" /> Approve
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  // Consultant's own run, waiting on a Tax Expert.
-  if (readOnly && waiting) {
-    return (
-      <FooterBar tone="brand">
-        <span className="flex items-center gap-2 text-sm text-primary">
-          <Lock className="size-4" /> Waiting for Tax Expert approval — read-only until they
-          respond.
-        </span>
-        <Button variant="outline" onClick={onDone}>
-          Back to Maintenance
-        </Button>
-      </FooterBar>
-    );
-  }
-
-  // Editable: decide → (send for approval if consultant) → publish.
-  const needsApproval = role === "consultant";
-  const canPublish = everyDecided && accepted > 0 && (!needsApproval || approval === "approved");
-  const allKept = everyDecided && accepted === 0;
-
-  if (allKept) {
-    return (
-      <FooterBar tone="neutral">
-        <span className="text-sm text-muted-foreground">
-          Every change kept as original — nothing to publish. This run is closed.
-        </span>
-        <Button variant="outline" onClick={onDone}>
-          Back to Maintenance
-        </Button>
-      </FooterBar>
-    );
-  }
-
-  // Consultant who's decided everything (with ≥1 accepted) but not yet sent.
-  const canSend = needsApproval && everyDecided && accepted > 0 && approval !== "approved";
-
-  return (
-    <FooterBar tone="card">
-      <span className="text-sm text-muted-foreground">
-        {!everyDecided
-          ? "Decide every change to continue."
-          : accepted === 0
-            ? "No changes accepted."
-            : needsApproval && approval !== "approved"
-              ? "All changes decided — send to a Tax Expert for approval."
-              : "All changes decided and approved — ready to publish."}
-      </span>
-      <div className="flex items-center gap-2">
-        {canSend && (
-          <Button
-            className="gap-1.5"
-            onClick={() => {
-              sendForApproval(code, runId, role, note.trim());
-              toast.success("Sent to a Tax Expert for approval.");
-              onDone();
-            }}
-          >
-            <Send className="size-4" /> Send for approval
-          </Button>
-        )}
-        {!needsApproval || approval === "approved" ? (
-          <Button
-            className="gap-1.5"
-            disabled={!canPublish}
-            onClick={() => {
-              publishRun(code, runId, role);
-              toast.success("Maintenance changes published.");
-              onDone();
-            }}
-          >
-            <Upload className="size-4" /> Publish
-          </Button>
-        ) : null}
-      </div>
-    </FooterBar>
-  );
-}
-
-function FooterBar({
-  tone,
-  children,
-}: {
-  tone: "settled" | "brand" | "neutral" | "card";
-  children: React.ReactNode;
-}) {
-  const toneClass =
-    tone === "settled"
-      ? "border-settled-edge bg-settled-quiet"
-      : tone === "brand"
-        ? "border-brand-edge bg-brand-quiet"
-        : tone === "neutral"
-          ? "border-border bg-muted/40"
-          : "border-border bg-card";
-  return (
-    <div
-      className={cn(
-        "flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3.5",
-        toneClass,
-      )}
-    >
-      {children}
-    </div>
-  );
 }

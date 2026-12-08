@@ -4,6 +4,14 @@ import { useState } from "react";
 import { CheckCircle2, CircleAlert, TriangleAlert, RotateCw, Clock, FileCheck2 } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { Button } from "@/components/ui/button";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from "@/components/ui/table";
 import type { Role } from "@/lib/approvals";
 import { acknowledgeAlert } from "./maint-store";
 import {
@@ -91,21 +99,38 @@ export function AlertSection({
   if (alerts.length === 0) return null;
 
   return (
-    <section className="flex flex-col gap-3" aria-label="Maintenance alerts">
-      {alerts.map((a) => (
-        <AlertCard
-          key={a.country.code}
-          alert={a}
-          role={role}
-          onReview={onReview}
-          onRunMaintenance={onRunMaintenance}
-        />
-      ))}
+    <section
+      className="overflow-hidden rounded-xl border border-border bg-card"
+      aria-label="Maintenance alerts"
+    >
+      <div className="overflow-x-auto">
+        <Table className="w-full min-w-[720px]">
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="px-6">Country</TableHead>
+              <TableHead className="px-6">Last run</TableHead>
+              <TableHead className="px-6">Status</TableHead>
+              <TableHead className="px-6 text-right">Action</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {alerts.map((a) => (
+              <AlertRow
+                key={a.country.code}
+                alert={a}
+                role={role}
+                onReview={onReview}
+                onRunMaintenance={onRunMaintenance}
+              />
+            ))}
+          </TableBody>
+        </Table>
+      </div>
     </section>
   );
 }
 
-function AlertCard({
+function AlertRow({
   alert,
   role,
   onReview,
@@ -121,58 +146,56 @@ function AlertCard({
   const changeCount = run.changes.length;
   const applied = acceptedCount(run);
 
-  const TONE: Record<AlertKind, string> = {
-    "in-progress": "border-attention-edge bg-attention-quiet",
-    "updates-found": "border-attention-edge bg-attention-quiet",
-    "waiting-approval": "border-brand-edge bg-brand-quiet",
-    "no-updates": "border-border bg-card",
-    failed: "border-risk-edge bg-risk-quiet",
-    applied: "border-settled-edge bg-settled-quiet",
-    "kept-closed": "border-border bg-card",
-  };
-
   return (
-    <div
-      className={`flex flex-col gap-3 rounded-xl border px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between ${TONE[kind]}`}
-    >
-      <div className="flex items-start gap-3">
-        <AlertIcon kind={kind} />
-        <div className="flex flex-col gap-0.5">
-          <div className="flex items-baseline gap-2">
-            <span className="font-medium text-foreground">{country.name}</span>
-            <span className="text-xs text-muted-foreground">{when}</span>
-          </div>
-          <span className="text-sm text-muted-foreground">{line(kind, changeCount, applied, country.version)}</span>
+    <TableRow className="hover:bg-muted/40">
+      <TableCell className="px-6 py-3.5">
+        <span className="flex items-center gap-2.5">
+          <AlertIcon kind={kind} />
+          <span className="font-medium text-foreground">{country.name}</span>
+        </span>
+      </TableCell>
+      <TableCell className="px-6 py-3.5 whitespace-nowrap text-muted-foreground">{when}</TableCell>
+      <TableCell className="px-6 py-3.5 text-muted-foreground">
+        {line(kind, changeCount, applied, country.version)}
+      </TableCell>
+      <TableCell className="px-6 py-3.5 text-right">
+        <div className="flex items-center justify-end gap-2">
+          {(kind === "updates-found" || kind === "waiting-approval" || kind === "applied") && (
+            <Button
+              size="sm"
+              variant={kind === "applied" ? "outline" : "default"}
+              onClick={() => onReview(country.code, run.id)}
+            >
+              View Updates
+            </Button>
+          )}
+          {kind === "failed" && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="gap-1.5"
+              onClick={() => onRunMaintenance(country.code)}
+            >
+              <RotateCw className="size-4" /> Run again
+            </Button>
+          )}
+          {acknowledgeable && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => acknowledgeAlert(country.code, run.id, role)}
+            >
+              Acknowledge
+            </Button>
+          )}
         </div>
-      </div>
-
-      <div className="flex shrink-0 items-center gap-2 pl-8 sm:pl-0">
-        {(kind === "updates-found" || kind === "waiting-approval" || kind === "applied") && (
-          <Button size="sm" variant={kind === "applied" ? "outline" : "default"} onClick={() => onReview(country.code, run.id)}>
-            View Updates
-          </Button>
-        )}
-        {kind === "failed" && (
-          <Button size="sm" variant="outline" className="gap-1.5" onClick={() => onRunMaintenance(country.code)}>
-            <RotateCw className="size-4" /> Run again
-          </Button>
-        )}
-        {acknowledgeable && (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => acknowledgeAlert(country.code, run.id, role)}
-          >
-            Acknowledge
-          </Button>
-        )}
-      </div>
-    </div>
+      </TableCell>
+    </TableRow>
   );
 }
 
 function AlertIcon({ kind }: { kind: AlertKind }) {
-  if (kind === "in-progress") return <Spinner className="mt-0.5 size-5 text-attention-foreground" />;
+  if (kind === "in-progress") return <Spinner className="size-4 text-attention-foreground" />;
   const Icon =
     kind === "failed"
       ? TriangleAlert
@@ -193,7 +216,7 @@ function AlertIcon({ kind }: { kind: AlertKind }) {
           : kind === "no-updates" || kind === "kept-closed"
             ? "text-muted-foreground"
             : "text-attention-foreground";
-  return <Icon className={`mt-0.5 size-5 ${tone}`} aria-hidden />;
+  return <Icon className={`size-4 shrink-0 ${tone}`} aria-hidden />;
 }
 
 function line(kind: AlertKind, changeCount: number, applied: number, version: string): string {

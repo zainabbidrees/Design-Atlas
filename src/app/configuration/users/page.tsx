@@ -48,6 +48,7 @@ import {
   AlertDialogCancel,
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
+import { Fin } from "@/components/brand/fin";
 import { Pager } from "@/components/pager";
 import { InviteDialog } from "../invite-dialog";
 import {
@@ -557,10 +558,13 @@ export default function ConfigurationUsersPage() {
 
       {/* Remove access */}
       <AlertDialog open={removeTarget !== null} onOpenChange={(o) => !o && setRemoveTarget(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
           <AlertDialogHeader>
-            <AlertDialogTitle>Remove access for {removeTarget?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>
+            <div className="flex items-center gap-3">
+              <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+              <AlertDialogTitle className="text-xl">Remove access for {removeTarget?.name}?</AlertDialogTitle>
+            </div>
+            <AlertDialogDescription className="text-[15px] leading-relaxed">
               {removeTarget?.name} is signed out and loses access to Atlas. Their past work
               stays under their name.
             </AlertDialogDescription>
@@ -582,7 +586,7 @@ export default function ConfigurationUsersPage() {
               {removeReason.length} / 400
             </span>
           </div>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="-mx-6 -mb-6 p-6">
             <AlertDialogCancel>Keep access</AlertDialogCancel>
             <AlertDialogAction
               onClick={confirmRemove}

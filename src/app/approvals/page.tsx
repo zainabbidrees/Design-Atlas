@@ -39,7 +39,6 @@ import {
   Inbox,
   CornerUpLeft,
   MessageSquare,
-  Globe,
   Minus,
   Wrench,
   ArrowLeft,
@@ -476,8 +475,7 @@ function ConsultantApprovals({ role, requests }: { role: Role; requests: Approva
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <StatTile label="Countries" value={countries.length} tone="neutral" icon={<Globe />} />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatTile label="Awaiting review" value={awaiting} tone="attention" icon={<Clock />} />
             <StatTile label="Sent back" value={sentBack} tone="risk" icon={<RotateCcw />} />
             <StatTile label="Approved" value={approved} tone="settled" icon={<Check />} />
@@ -540,8 +538,7 @@ function AdminApprovals({ requests }: { requests: ApprovalRequest[] }) {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <StatTile label="Countries" value={countries.length} tone="neutral" icon={<Globe />} />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatTile label="Awaiting review" value={awaiting} tone="attention" icon={<Clock />} />
             <StatTile label="Sent back" value={sentBack} tone="risk" icon={<RotateCcw />} />
             <StatTile label="Approved" value={approved} tone="settled" icon={<Check />} />

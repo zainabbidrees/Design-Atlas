@@ -11,6 +11,7 @@ import {
   AlertDialogAction,
   AlertDialogCancel,
 } from "@/components/ui/alert-dialog";
+import { Fin } from "@/components/brand/fin";
 import { globalState } from "@/lib/ui-strings";
 
 /* Guard against leaving a screen with unsaved edits. Browser close / refresh is
@@ -43,12 +44,15 @@ export function UnsavedChangesDialog({
   const s = globalState.unsavedLeave;
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
+      <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
         <AlertDialogHeader>
-          <AlertDialogTitle>{s.title}</AlertDialogTitle>
-          <AlertDialogDescription>{s.body}</AlertDialogDescription>
+          <div className="flex items-center gap-3">
+            <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+            <AlertDialogTitle className="text-xl">{s.title}</AlertDialogTitle>
+          </div>
+          <AlertDialogDescription className="text-[15px] leading-relaxed">{s.body}</AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter>
+        <AlertDialogFooter className="-mx-6 -mb-6 p-6">
           <AlertDialogCancel>{s.stay}</AlertDialogCancel>
           <AlertDialogAction onClick={onLeave}>{s.leave}</AlertDialogAction>
         </AlertDialogFooter>

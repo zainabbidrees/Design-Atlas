@@ -681,7 +681,9 @@ export function BuildView({ country }: { country: Country }) {
 
         {/* Footer */}
         <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
-          <div className={`${PAGE_FRAME} flex items-center justify-between gap-4 py-5`}>
+          {/* py-4 matches Step 1's bottom bar (and the sidebar's user footer),
+              so every step's bottom bar sits on exactly the same line. */}
+          <div className={`${PAGE_FRAME} flex items-center justify-between gap-4 py-4`}>
             <Button variant="ghost" asChild>
               <Link href={`/countries/${country.code}/rules`}>
                 <ChevronLeft /> Back
@@ -699,18 +701,18 @@ export function BuildView({ country }: { country: Country }) {
                     <Undo2 /> Discard
                   </Button>
                 </AlertDialogTrigger>
-                <AlertDialogContent>
+                <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
                   <AlertDialogHeader>
-                    <div className="flex items-center gap-2.5">
-                      <Fin state="needs-input" size={30} decorative className="shrink-0 text-primary" />
-                      <AlertDialogTitle>Discard changes on this step?</AlertDialogTitle>
+                    <div className="flex items-center gap-3">
+                      <Fin state="needs-input" size={40} decorative className="shrink-0 text-primary" />
+                      <AlertDialogTitle className="text-xl">Discard changes on this step?</AlertDialogTitle>
                     </div>
-                    <AlertDialogDescription>
+                    <AlertDialogDescription className="text-[15px] leading-relaxed">
                       Your rate, sales and purchase edits return to the generated state. This
                       cannot be undone.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
-                  <AlertDialogFooter>
+                  <AlertDialogFooter className="-mx-6 -mb-6 p-6">
                     <AlertDialogCancel>Keep working</AlertDialogCancel>
                     <AlertDialogAction
                       onClick={() =>
@@ -905,12 +907,15 @@ export function BuildView({ country }: { country: Country }) {
           }
         }}
       >
-        <AlertDialogContent className="gap-5 p-6 data-[size=default]:sm:max-w-xl">
+        <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              Delete {deleting === null ? "" : rowLabel(deleting)}?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
+            <div className="flex items-center gap-3">
+              <Fin state="needs-input" size={40} decorative className="shrink-0 text-primary" />
+              <AlertDialogTitle className="text-xl">
+                Delete {deleting === null ? "" : rowLabel(deleting)}?
+              </AlertDialogTitle>
+            </div>
+            <AlertDialogDescription className="text-[15px] leading-relaxed">
               It leaves the sheet when you save. Say why — the reason is kept with the record.
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -921,7 +926,7 @@ export function BuildView({ country }: { country: Country }) {
             rows={3}
             aria-label="Reason for deleting"
           />
-          <AlertDialogFooter>
+          <AlertDialogFooter className="-mx-6 -mb-6 p-6">
             <AlertDialogCancel>Keep it</AlertDialogCancel>
             <AlertDialogAction disabled={!deleteReason.trim()} onClick={confirmDelete}>
               Delete

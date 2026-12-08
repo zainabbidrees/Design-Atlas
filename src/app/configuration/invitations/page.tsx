@@ -30,6 +30,7 @@ import {
   AlertDialogCancel,
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
+import { Fin } from "@/components/brand/fin";
 import { Pager } from "@/components/pager";
 import { InviteDialog } from "../invite-dialog";
 import {
@@ -316,15 +317,18 @@ export default function ConfigurationInvitationsPage() {
 
       {/* Cancel invite */}
       <AlertDialog open={cancelTarget !== null} onOpenChange={(o) => !o && setCancelTarget(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
           <AlertDialogHeader>
-            <AlertDialogTitle>Cancel invite?</AlertDialogTitle>
-            <AlertDialogDescription>
+            <div className="flex items-center gap-3">
+              <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+              <AlertDialogTitle className="text-xl">Cancel invite?</AlertDialogTitle>
+            </div>
+            <AlertDialogDescription className="text-[15px] leading-relaxed">
               {cancelTarget?.email} won&apos;t be able to sign in with this invite. You can re-invite
               them later.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="-mx-6 -mb-6 p-6">
             <AlertDialogCancel>Keep invite</AlertDialogCancel>
             <AlertDialogAction
               onClick={confirmCancel}
