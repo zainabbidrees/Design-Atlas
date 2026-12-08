@@ -27,7 +27,6 @@ import { PAGE_FRAME } from "@/lib/page-frame";
 import { FlagChip } from "@/components/flag-chip";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { avatarUrl } from "@/lib/configuration";
-import { ONBOARD_STEPS } from "@/components/onboard-stepper";
 import { PageHeader } from "@/components/page-header";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import {
@@ -116,15 +115,6 @@ function countryHref(c: Country): string {
   if (route === "new") return "/countries/new";
   if (route) return `/countries/${code}/${route}?jump=1`;
   return `/countries/${code}/build?view=1`;
-}
-
-/* Onboarding is five steps. Which one a country sits on, out of five — stages
-   past onboarding (Approved / Published, or the standalone Query Builder) read
-   as the final step. */
-const TOTAL_STEPS = ONBOARD_STEPS.length;
-function stepNumberFor(stage: string): number {
-  const i = ONBOARD_STEPS.findIndex((s) => s.label === stage);
-  return i >= 0 ? i + 1 : TOTAL_STEPS;
 }
 
 export const COUNTRIES: Country[] = [
@@ -256,6 +246,18 @@ function Initials({ name }: { name: string }) {
         {initials}
       </AvatarFallback>
     </Avatar>
+  );
+}
+
+/* ── Last-activity cell — a brief two-word label with the time beneath it; the
+   full note isn't shown here, the name/action is enough at a glance. ──────────── */
+function ActivityCell({ activity, ago }: { activity: string; ago: string }) {
+  const brief = activity.split(/\s+/).slice(0, 2).join(" ");
+  return (
+    <span className="flex min-w-0 flex-col">
+      <span className="truncate text-sm text-foreground">{brief}</span>
+      <span className="mt-0.5 text-xs text-muted-foreground">{ago}</span>
+    </span>
   );
 }
 
@@ -605,19 +607,19 @@ export default function CountriesPage() {
                   <Table className="w-full table-fixed [&_td]:overflow-hidden [&_td]:px-5 [&_td]:py-5 [&_th]:px-5 [&_th]:py-4 [&_tbody_tr:last-child]:border-0">
                     <TableHeader>
                       <TableRow className="border-b border-border hover:bg-transparent">
-                        <TableHead className="w-[13%]" aria-sort={ariaSort("name")}>
+                        <TableHead className="w-[12%]" aria-sort={ariaSort("name")}>
                           <SortHeader label="Country" k="name" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
                         <TableHead className="w-[15%] text-center">Status</TableHead>
-                        <TableHead className="w-[13%]" aria-sort={ariaSort("stageDone")}>
+                        <TableHead className="w-[15%]" aria-sort={ariaSort("stageDone")}>
                           <SortHeader label="Step" k="stageDone" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
-                        <TableHead className="w-[9%]">Return types</TableHead>
-                        <TableHead className="w-[7%]" aria-sort={ariaSort("review")}>
+                        <TableHead className="w-[11%] text-center">Return types</TableHead>
+                        <TableHead className="w-[11%] text-center" aria-sort={ariaSort("review")}>
                           <SortHeader label="Review" k="review" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
-                        <TableHead className="w-[14%]">Owner</TableHead>
-                        <TableHead className="w-[16%]" aria-sort={ariaSort("recency")}>
+                        <TableHead className="w-[12%]">Owner</TableHead>
+                        <TableHead className="w-[11%]" aria-sort={ariaSort("recency")}>
                           <SortHeader label="Last activity" k="recency" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
                         <TableHead className="w-[13%] text-right">Publish</TableHead>
@@ -674,14 +676,13 @@ export default function CountriesPage() {
                                 </Badge>
                               </TableCell>
                               <TableCell>
-                                <span className="flex min-w-0 items-center gap-2 text-sm text-foreground">
-                                  <span className="truncate">{c.stage}</span>
-                                  <span className="shrink-0 font-mono text-xs text-muted-foreground" data-numeric>
-                                    {stepNumberFor(c.stage)}/{TOTAL_STEPS}
-                                  </span>
+                                {/* Keep the last two words together (e.g. "Box Mapping")
+                                    so a long step name never orphans a single word. */}
+                                <span className="whitespace-normal text-sm leading-tight text-foreground">
+                                  {c.stage.replace(/ (\S+)$/, " $1")}
                                 </span>
                               </TableCell>
-                              <TableCell className="text-muted-foreground" data-numeric>
+                              <TableCell className="text-center text-muted-foreground" data-numeric>
                                 {c.found === 0 ? (
                                   "—"
                                 ) : (
@@ -692,7 +693,7 @@ export default function CountriesPage() {
                                   </>
                                 )}
                               </TableCell>
-                              <TableCell>
+                              <TableCell className="text-center">
                                 {c.review > 0 ? (
                                   <span
                                     className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-attention-quiet px-1.5 font-mono text-xs font-medium text-attention-foreground"
@@ -708,18 +709,11 @@ export default function CountriesPage() {
                               <TableCell>
                                 <span className="flex min-w-0 items-center gap-2 text-sm text-foreground">
                                   <Initials name={c.owner} />
-                                  <span className="truncate">{c.owner}</span>
+                                  <span className="truncate">{c.owner.split(" ")[0]}</span>
                                 </span>
                               </TableCell>
                               <TableCell>
-                                <span className="flex min-w-0 flex-col">
-                                  <span className="truncate text-sm text-foreground">
-                                    {c.activity}
-                                  </span>
-                                  <span className="text-xs text-muted-foreground">
-                                    {c.activityAgo}
-                                  </span>
-                                </span>
+                                <ActivityCell activity={c.activity} ago={c.activityAgo} />
                               </TableCell>
                               <TableCell>
                                 <div className="flex items-center justify-end">
