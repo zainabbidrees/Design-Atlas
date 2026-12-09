@@ -24,7 +24,7 @@ export const ONBOARD_STEPS: { label: string }[] = [
   { label: "Select Country" },
   { label: "Return Types" },
   { label: "Tax Form Retrieval" },
-  { label: "Form Annotations & Box Mapping" },
+  { label: "Form Annotations & Return Boxes" },
   { label: "Tax Rules Generation" },
 ];
 

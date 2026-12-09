@@ -16,6 +16,7 @@ import {
   TriangleAlert,
   Maximize2,
   FileText,
+  FileCode,
   Layers,
   X,
 } from "lucide-react";
@@ -130,30 +131,65 @@ function mergeFormsOverlay(forms: ReturnForm[], o: WizardOverlay): ReturnForm[] 
    stops once a return reaches this many. */
 const MAX_FORMS_PER_RETURN = 5;
 
-/* A blank page for a manually-added form. The uploaded PDF isn't parsed in the
-   prototype, so each page is a placeholder the expert can still select, carry
-   forward, and annotate in Step 4. */
-function placeholderPages(count: number): FormPage[] {
+// The reason recorded when a no-form return type is cleared in bulk (per-return
+// discards still ask for a written reason; the bulk "discard all" uses this).
+const NO_FORM_REASON = "No official form retrieved.";
+
+/* Returns a form from any published source, not just a PDF: many returns are filed
+   as a machine file (the Intrastat INSTAT XML, a VIES CSV/TXT), so the attach and
+   add-form pickers accept all of these. */
+type SourceType = "PDF" | "XML" | "TXT" | "CSV";
+const ATTACH_ACCEPT =
+  ".pdf,.xml,.xsd,.txt,.csv,application/pdf,application/xml,text/xml,text/plain,text/csv";
+const ATTACH_HINT = "PDF, XML, TXT or CSV · up to 20 MB.";
+
+function sourceTypeFromName(fileName: string): SourceType {
+  const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+  if (ext === "xml" || ext === "xsd") return "XML";
+  if (ext === "txt") return "TXT";
+  if (ext === "csv") return "CSV";
+  return "PDF";
+}
+
+/* A source's file format. Set explicitly on uploads; for a retrieved form it's
+   derived — a Schema (XSD) page means the source is an XML submission file. */
+function sourceTypeOf(f: RetrievedForm): SourceType {
+  if (f.sourceType) return f.sourceType;
+  return (f.card?.pages ?? []).some((p) => p.kind === "Schema") ? "XML" : "PDF";
+}
+
+/* PDFs are the human-readable output; XML/TXT/CSV are the machine file filed with
+   the authority. */
+function isSubmission(f: RetrievedForm): boolean {
+  return sourceTypeOf(f) !== "PDF";
+}
+
+/* A blank page for a manually-added source. The upload isn't parsed in the
+   prototype, so each page is a placeholder the expert can still select, keep, and
+   annotate in Step 4. A PDF reads as a few form pages; a submission file as one. */
+function placeholderPages(type: SourceType): FormPage[] {
+  const count = type === "PDF" ? 3 : 1;
+  const note =
+    type === "PDF"
+      ? "Uploaded PDF — page content isn’t parsed in this prototype."
+      : `Uploaded ${type} submission file — its contents aren’t parsed in this prototype.`;
   return Array.from({ length: count }, (_, i): FormPage => ({
     n: i + 1,
     kind: "Form",
-    label: `Page ${i + 1}`,
+    label: count > 1 ? `Page ${i + 1}` : "Submission file",
     selected: true,
     agentNote: "",
-    doc: {
-      notes: {
-        heading: "Added manually",
-        paragraphs: ["Uploaded PDF — page content isn’t parsed in this prototype."],
-      },
-    },
+    doc: { notes: { heading: "Added manually", paragraphs: [note] } },
   }));
 }
 
-/* A ready form built from a file the expert uploaded via "Add form": three blank
-   pages and an "added manually" identity, so it reads as a real form and carries
-   into Step 4. */
+/* A ready form built from a file the expert uploaded via "Add form": placeholder
+   pages and an "added manually" identity, tagged with its source type so Step 3
+   and Step 4 show whether it's the PDF output or a submission file. */
 function makeAddedForm(fileName: string): RetrievedForm {
-  const title = fileName.replace(/\.pdf$/i, "").trim() || "Uploaded form";
+  const type = sourceTypeFromName(fileName);
+  const title = fileName.replace(/\.[^.]+$/, "").trim() || "Uploaded file";
+  const kindLabel = type === "PDF" ? "PDF output" : `Submission file · ${type}`;
   return {
     id: `added-form-${Date.now()}`,
     // No role — the "Added manually" badge identifies it, so the title (file name)
@@ -161,10 +197,11 @@ function makeAddedForm(fileName: string): RetrievedForm {
     status: "ready",
     included: true,
     addedManually: true,
+    sourceType: type,
     card: {
       code: "Manual upload",
       title,
-      edition: "Added manually",
+      edition: kindLabel,
       publisher: "Uploaded by you",
       sourceUrl: "",
       meta: {
@@ -172,11 +209,25 @@ function makeAddedForm(fileName: string): RetrievedForm {
         formNo: "—",
         docTitle: title,
         coverPublisher: "Uploaded by you",
-        footerEdition: "Added manually",
+        footerEdition: kindLabel,
       },
-      pages: placeholderPages(3),
+      pages: placeholderPages(type),
     },
   };
+}
+
+/* The Output / Submission tag shown on each form block. */
+function ArtifactBadge({ f }: { f: RetrievedForm }) {
+  const type = sourceTypeOf(f);
+  return isSubmission(f) ? (
+    <Badge variant="neutral" className="gap-1">
+      <FileCode className="size-3" aria-hidden /> Submission · {type}
+    </Badge>
+  ) : (
+    <Badge variant="neutral" className="gap-1">
+      <FileText className="size-3" aria-hidden /> PDF output
+    </Badge>
+  );
 }
 
 /* Step 3 — Tax Form Retrieval. For each confirmed return type the official form
@@ -212,6 +263,9 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
   const [discardForm, setDiscardForm] = React.useState<
     { returnId: string; formId: string; name: string } | null
   >(null);
+  // Return-ids ticked for bulk discard (only no-form returns can be ticked). Held
+  // as a plain Set; stale ids left by a discard/add are ignored via noFormIdSet.
+  const [picked, setPicked] = React.useState<Set<string>>(() => new Set());
 
   // Real (session-scoped) persistence so the Save control tells the truth and
   // returning to this step restores the work rather than re-deriving fixtures
@@ -290,6 +344,12 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
   const reviewCount = allForms.filter(
     ({ f }) => f.status === "editions" || f.status === "not-found",
   ).length;
+  // Return types that came back with nothing but a not-found placeholder — the
+  // only ones that can be ticked for bulk discard. `pickedIds` drops any stale
+  // tick left behind when a return gained a form or was already discarded.
+  const noFormReturns = forms.filter((r) => r.forms.every((f) => f.status === "not-found"));
+  const pickedCount = noFormReturns.filter((r) => picked.has(r.id)).length;
+  const allNoFormPicked = noFormReturns.length > 0 && pickedCount === noFormReturns.length;
   // Continue needs at least one page selected somewhere: a return type can carry
   // a partial selection (notes unticked is expected), but continuing with nothing
   // selected at all would hand the next step an empty spec.
@@ -505,6 +565,56 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
     });
   }
 
+  // Tick / untick one no-form return for bulk discard.
+  function togglePick(returnId: string) {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(returnId)) next.delete(returnId);
+      else next.add(returnId);
+      return next;
+    });
+  }
+
+  // Discard the ticked no-form returns in one pass — each recorded and kept out of
+  // every later step exactly as a single discard would be, with a default reason;
+  // the toast's Undo restores them all (forms + overlay). Ticking, then this, means
+  // the expert never clears a dozen empty placeholders one at a time.
+  function discardPicked() {
+    const targets = noFormReturns.filter((r) => picked.has(r.id));
+    if (targets.length === 0) return;
+    const names = targets.map((r) => r.name);
+    const ids = new Set(targets.map((r) => r.id));
+    const formsSnapshot = forms;
+    const overlaySnapshot = overlay;
+
+    update((o) => ({
+      ...o,
+      addedReturnTypes: o.addedReturnTypes.filter((a) => !names.includes(a.name)),
+      removedReturnTypes: [
+        ...o.removedReturnTypes,
+        ...names.filter((n) => !o.removedReturnTypes.includes(n)),
+      ],
+      removalReasons: names.reduce(
+        (acc, n) => ({ ...acc, [n]: NO_FORM_REASON }),
+        o.removalReasons,
+      ),
+    }));
+    setForms((prev) => prev.filter((r) => !ids.has(r.id)));
+    setPicked(new Set());
+
+    toast("Return types without a form discarded", {
+      description: `${names.length} return ${names.length === 1 ? "type" : "types"} with no form won’t carry forward. Re-add any on Select Country.`,
+      icon: finDone,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          update(() => overlaySnapshot);
+          setForms(formsSnapshot);
+        },
+      },
+    });
+  }
+
   // Reverse a skip: back to the not-found panel, where retry/attach live again.
   function resumeRetrieval(returnId: string, formId: string) {
     updateForm(returnId, formId, (f) => ({
@@ -660,6 +770,8 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
                   onAdd={(fileName) => addForm(r.id, fileName)}
                   onResume={(formId) => resumeRetrieval(r.id, formId)}
                   onReopenEditions={(formId) => reopenEditions(r.id, formId)}
+                  picked={picked.has(r.id)}
+                  onPick={() => togglePick(r.id)}
                 />
               ))}
             </div>
@@ -672,6 +784,31 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
           {/* py-4 matches Step 1's bottom bar (and the sidebar's user footer),
               so every step's bottom bar sits on exactly the same line. */}
           <div className={`${PAGE_FRAME} flex items-center justify-between gap-4 py-4`}>
+            {pickedCount > 0 ? (
+              /* Selection mode: ticking any no-form return swaps the bar for its
+                 bulk actions, so the discard lives in the same fixed bottom bar. */
+              <>
+                <span
+                  className="text-sm font-medium text-foreground"
+                  data-numeric
+                  aria-live="polite"
+                >
+                  {pickedCount} selected
+                </span>
+                <div className="flex items-center gap-3">
+                  <Button
+                    variant="outline"
+                    onClick={() => setPicked(allNoFormPicked ? new Set() : new Set(noFormReturns.map((r) => r.id)))}
+                  >
+                    {allNoFormPicked ? "Deselect all" : "Select all"}
+                  </Button>
+                  <Button variant="destructive" onClick={discardPicked}>
+                    <Trash2 /> Discard {pickedCount}
+                  </Button>
+                </div>
+              </>
+            ) : (
+            <>
             <Button variant="ghost" asChild>
               <Link href={`/countries/${country.code}/returns`}>
                 <ChevronLeft /> Back
@@ -700,6 +837,8 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
                 </Tooltip>
               )}
             </ReadOnlyFieldset>
+            </>
+            )}
           </div>
         </footer>
       </SidebarInset>
@@ -762,6 +901,8 @@ function ReturnCard({
   onAdd,
   onResume,
   onReopenEditions,
+  picked,
+  onPick,
 }: {
   r: ReturnForm;
   index: number;
@@ -777,8 +918,13 @@ function ReturnCard({
   onAdd: (fileName: string) => void;
   onResume: (formId: string) => void;
   onReopenEditions: (formId: string) => void;
+  picked: boolean;
+  onPick: () => void;
 }) {
   const multi = r.forms.length > 1;
+  // A whole return with no form at all can be ticked for bulk discard; its one
+  // not-found block carries the checkbox.
+  const selectable = r.forms.every((f) => f.status === "not-found");
   // Count only real forms toward the cap — a lone not-found placeholder doesn't.
   const canAdd = r.forms.filter((f) => f.status !== "not-found").length < MAX_FORMS_PER_RETURN;
   const cards = r.forms.filter((f) => f.card && f.included !== false);
@@ -878,6 +1024,9 @@ function ReturnCard({
             canAdd={canAdd}
             onResume={() => onResume(f.id)}
             onReopenEditions={() => onReopenEditions(f.id)}
+            selectable={selectable}
+            picked={picked}
+            onPick={onPick}
           />
         ))}
       </div>
@@ -924,6 +1073,9 @@ function FormBlock({
   canAdd,
   onResume,
   onReopenEditions,
+  selectable,
+  picked,
+  onPick,
 }: {
   returnId: string;
   name: string;
@@ -943,6 +1095,9 @@ function FormBlock({
   canAdd: boolean;
   onResume: () => void;
   onReopenEditions: () => void;
+  selectable: boolean;
+  picked: boolean;
+  onPick: () => void;
 }) {
   const id = `form-${returnId}-${f.id}`;
 
@@ -999,6 +1154,9 @@ function FormBlock({
         retrying={retrying}
         onRetry={onRetry}
         onDiscard={onDiscard}
+        selectable={selectable}
+        picked={picked}
+        onPick={onPick}
       />
     );
   }
@@ -1081,6 +1239,7 @@ function ReadyFormBlock({
                 {f.role && <FormKicker role={f.role} />}
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                   <span className="truncate font-medium text-foreground">{card.title}</span>
+                  <ArtifactBadge f={f} />
                   {f.addedManually && <Badge variant="neutral">Added manually</Badge>}
                   <FormDetails card={card} />
                 </div>
@@ -1089,6 +1248,7 @@ function ReadyFormBlock({
               <>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <h3 className="text-base font-semibold text-foreground">{name}</h3>
+                  <ArtifactBadge f={f} />
                   {f.addedManually && <Badge variant="neutral">Added manually</Badge>}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
@@ -1287,6 +1447,9 @@ function NotFoundFormBlock({
   retrying,
   onRetry,
   onDiscard,
+  selectable,
+  picked,
+  onPick,
 }: {
   id: string;
   name: string;
@@ -1296,15 +1459,27 @@ function NotFoundFormBlock({
   retrying: boolean;
   onRetry: () => void;
   onDiscard: () => void;
+  selectable: boolean;
+  picked: boolean;
+  onPick: () => void;
 }) {
   const label = multi ? f.role ?? name : name;
   return (
     <div
       id={id}
       tabIndex={-1}
-      className="scroll-mt-24 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      data-picked={selectable && picked ? "" : undefined}
+      className="scroll-mt-24 outline-none focus-visible:ring-2 focus-visible:ring-ring data-[picked]:bg-risk-quiet/40"
     >
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 p-5 pb-0">
+        {selectable && (
+          <Checkbox
+            checked={picked}
+            onCheckedChange={onPick}
+            aria-label={`Select ${label} for discard`}
+            className="mr-0.5"
+          />
+        )}
         <h3 className="text-base font-semibold text-foreground">{label}</h3>
         <Badge variant="risk">
           <TriangleAlert /> No form found
@@ -1328,7 +1503,7 @@ function NotFoundFormBlock({
             Discard
           </Button>
         </div>
-        <span className="text-xs text-muted-foreground">PDF only, up to 20 MB.</span>
+        <span className="text-xs text-muted-foreground">{ATTACH_HINT}</span>
       </div>
     </div>
   );
@@ -1421,7 +1596,7 @@ function PageTile({
             <Checkbox
               checked={selected}
               onCheckedChange={(v) => onToggle(v === true)}
-              aria-label={`Carry page ${page.n} of ${name} forward`}
+              aria-label={`Keep page ${page.n} of ${name}`}
               className="size-5"
             />
           </span>
@@ -1443,7 +1618,7 @@ function PageTile({
           <span className="text-muted-foreground">· {page.kind}</span>
         </span>
         <span className="text-[11px] leading-snug text-muted-foreground">
-          {carryable && !selected ? "Not carried forward" : page.label}
+          {carryable && !selected ? "Not kept" : page.label}
         </span>
       </div>
     </div>
@@ -1637,9 +1812,9 @@ function PageViewer({
                 <Checkbox
                   checked={page.selected}
                   onCheckedChange={(v) => onToggleCarry(page.n, v === true)}
-                  aria-label="Carry this page forward"
+                  aria-label="Keep this page"
                 />
-                <span className="text-sm font-medium text-foreground">Carry this page forward</span>
+                <span className="text-sm font-medium text-foreground">Keep this page</span>
               </label>
             ) : (
               <div className="rounded-lg border border-dashed border-border bg-muted/40 p-3 text-sm text-muted-foreground">
@@ -2153,7 +2328,7 @@ function FormControls({
       <input
         ref={ref}
         type="file"
-        accept="application/pdf"
+        accept={ATTACH_ACCEPT}
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];
@@ -2194,7 +2369,7 @@ function AttachButton({ name }: { name: string }) {
       <input
         ref={ref}
         type="file"
-        accept="application/pdf"
+        accept={ATTACH_ACCEPT}
         className="hidden"
         onChange={(e) => {
           if (e.target.files?.length)

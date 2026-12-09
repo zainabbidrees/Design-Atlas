@@ -65,7 +65,7 @@ type StatusKind =
   | "maintenance-applied"
   | "draft";
 
-type Country = {
+export type Country = {
   code: string; // ISO-3166 alpha-2 — the flag chip, no emoji
   name: string;
   status: StatusKind;
@@ -109,10 +109,10 @@ const STAGE_ROUTE: Record<string, string> = {
   "Select Country": "new",
   "Return Types": "returns",
   "Tax Form Retrieval": "forms",
-  "Form Annotations & Box Mapping": "rules",
+  "Form Annotations & Return Boxes": "rules",
   "Tax Rules Generation": "build",
 };
-function countryHref(c: Country): string {
+export function countryHref(c: Country): string {
   const code = c.code.toLowerCase();
   const route = STAGE_ROUTE[c.stage];
   if (route === "new") return "/countries/new";
@@ -122,7 +122,7 @@ function countryHref(c: Country): string {
 
 export const COUNTRIES: Country[] = [
   { code: "DE", name: "Germany", status: "in-progress", stage: "Return Types", stageDone: 1, stageTotal: 6, confirmed: 1, found: 5, review: 2, owner: "Annelies Vermeulen", activity: "Marco Rossi confirmed the VAT Return", activityAgo: "2 hours ago", recency: 16 },
-  { code: "FR", name: "France", status: "in-progress", stage: "Form Annotations & Box Mapping", stageDone: 3, stageTotal: 6, confirmed: 3, found: 8, review: 1, owner: "Lucas Moreau", activity: "Agent drafted 12 box mappings", activityAgo: "3 hours ago", recency: 15 },
+  { code: "FR", name: "France", status: "in-progress", stage: "Form Annotations & Return Boxes", stageDone: 3, stageTotal: 6, confirmed: 3, found: 8, review: 1, owner: "Lucas Moreau", activity: "Agent drafted 12 box mappings", activityAgo: "3 hours ago", recency: 15 },
   { code: "IT", name: "Italy", status: "awaiting", stage: "Query Builder", stageDone: 5, stageTotal: 6, confirmed: 4, found: 4, review: 1, owner: "Marco Rossi", activity: "Priya Shah applied SQL to test", activityAgo: "Yesterday", recency: 14 },
   { code: "ES", name: "Spain", status: "awaiting", stage: "Return Types", stageDone: 1, stageTotal: 6, confirmed: 2, found: 6, review: 2, owner: "Marco Rossi", activity: "Two reduced rates need your review", activityAgo: "Yesterday", recency: 13 },
   { code: "HU", name: "Hungary", status: "ready", stage: "Approved", stageDone: 6, stageTotal: 6, confirmed: 4, found: 4, review: 0, owner: "Teodora Ilić", activity: "Tax expert approved every step", activityAgo: "4 days ago", recency: 12, approved: true },
@@ -131,7 +131,7 @@ export const COUNTRIES: Country[] = [
   { code: "PL", name: "Poland", status: "in-test", stage: "Tax Rules Generation", stageDone: 4, stageTotal: 6, confirmed: 6, found: 6, review: 0, owner: "Marta Kowalczyk", activity: "Priya Shah applied SQL to test", activityAgo: "11 Oct 2026", recency: 9 },
   { code: "NL", name: "Netherlands", status: "in-test", stage: "Tax Rules Generation", stageDone: 4, stageTotal: 6, confirmed: 5, found: 5, review: 0, owner: "Priya Shah", activity: "Priya Shah applied SQL to test", activityAgo: "9 Oct 2026", recency: 8 },
   { code: "IE", name: "Ireland", status: "ready", stage: "Approved", stageDone: 6, stageTotal: 6, confirmed: 4, found: 4, review: 0, owner: "Niamh Brennan", activity: "Tax expert approved every step", activityAgo: "8 Oct 2026", recency: 7, approved: true },
-  { code: "RO", name: "Romania", status: "in-progress", stage: "Form Annotations & Box Mapping", stageDone: 3, stageTotal: 6, confirmed: 3, found: 7, review: 3, owner: "Søren Dahlgaard", activity: "Agent flagged 3 unmapped transaction types", activityAgo: "6 Oct 2026", recency: 6 },
+  { code: "RO", name: "Romania", status: "in-progress", stage: "Form Annotations & Return Boxes", stageDone: 3, stageTotal: 6, confirmed: 3, found: 7, review: 3, owner: "Søren Dahlgaard", activity: "Agent flagged 3 unmapped transaction types", activityAgo: "6 Oct 2026", recency: 6 },
   { code: "DK", name: "Denmark", status: "in-test", stage: "Tax Rules Generation", stageDone: 4, stageTotal: 6, confirmed: 6, found: 6, review: 0, owner: "Priya Shah", activity: "SQL applied to test", activityAgo: "5 Oct 2026", recency: 5 },
   { code: "AT", name: "Austria", status: "published", stage: "Published", stageDone: 6, stageTotal: 6, confirmed: 4, found: 4, review: 0, owner: "Niamh Brennan", activity: "Niamh Brennan published v1.2", activityAgo: "12 Jun 2026", recency: 4 },
   { code: "AU", name: "Australia", status: "published", stage: "Published", stageDone: 6, stageTotal: 6, confirmed: 5, found: 5, review: 0, owner: "Niamh Brennan", activity: "Niamh Brennan published v1.2", activityAgo: "2 Apr 2026", recency: 3 },
@@ -663,7 +663,7 @@ export default function CountriesPage() {
                             >
                               <TableCell>
                                 <Link
-                                  href={countryHref(c)}
+                                  href={`/countries/${c.code.toLowerCase()}`}
                                   className="flex min-w-0 items-center gap-2.5 rounded-sm font-medium text-foreground outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring/50"
                                 >
                                   <FlagChip code={c.code} />
@@ -679,7 +679,7 @@ export default function CountriesPage() {
                                 </Badge>
                               </TableCell>
                               <TableCell>
-                                {/* Keep the last two words together (e.g. "Box Mapping")
+                                {/* Keep the last two words together (e.g. "Return Boxes")
                                     so a long step name never orphans a single word. */}
                                 <span className="whitespace-normal text-sm leading-tight text-foreground">
                                   {c.stage.replace(/ (\S+)$/, " $1")}

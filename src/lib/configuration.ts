@@ -14,8 +14,8 @@ import * as React from "react";
 export type RoleId = "consultant" | "tax_expert" | "developer" | "admin" | "super_admin";
 
 export const ROLE_LABEL: Record<RoleId, string> = {
-  consultant: "Tax Consultant",
-  tax_expert: "Tax Expert",
+  consultant: "Editor",
+  tax_expert: "Approver",
   developer: "Developer",
   admin: "Administrator",
   super_admin: "Super Admin",
@@ -78,7 +78,7 @@ export const PERMISSION_GROUPS: PermGroup[] = [
       pair("step.select-country", "Select Country"),
       pair("step.return-types", "Return Types"),
       pair("step.form-retrieval", "Tax Form Retrieval"),
-      pair("step.box-mapping", "Form Annotations & Box Mapping"),
+      pair("step.box-mapping", "Form Annotations & Return Boxes"),
       pair("step.rules-generation", "Tax Rules Generation"),
       pair("step.query-builder", "Query Builder"),
     ],

@@ -62,6 +62,12 @@ export function useRuleEdits() {
   const [addedColumns, setAddedColumns] = React.useState<
     Record<SheetId, { name: string; type?: ColumnType }[]>
   >({ rates: [], sales: [], purchases: [] });
+  /* A file the expert uploaded against a sheet, if any: its name and whether it
+     replaced the sheet or was added to it. The prototype does not parse the
+     file — the note is kept so the screen can say what came in, and where. */
+  const [uploads, setUploads] = React.useState<
+    Record<SheetId, { name: string; mode: "replace" | "add" } | undefined>
+  >({ rates: undefined, sales: undefined, purchases: undefined });
   const [editing, setEditing] = React.useState<ReadonlySet<string>>(new Set());
   /* What each open row looked like when its pen opened it — a snapshot to put
      back if the edit is cancelled, or "new" for a row added or duplicated this
@@ -78,6 +84,16 @@ export function useRuleEdits() {
       [sheet]: d[sheet].map((r, i) =>
         i === row ? { ...r, cells: r.cells.map((cell, c) => (c === col ? value : cell)) } : r,
       ),
+    }));
+  }
+
+  /** Replaces each row's cells from a positional 2D array (row index → cells) in
+   *  one draft update — for a bulk edit like "apply to all filtered", and its undo.
+   *  Rows the array doesn't cover keep their current cells. */
+  function setAllCells(sheet: SheetId, cellsByIndex: string[][]) {
+    setDraft((d) => ({
+      ...d,
+      [sheet]: d[sheet].map((r, i) => (cellsByIndex[i] ? { ...r, cells: cellsByIndex[i] } : r)),
     }));
   }
 
@@ -188,6 +204,37 @@ export function useRuleEdits() {
     setSaved((v) => ({ ...v, [sheet]: put(v[sheet], savedCells) }));
   }
 
+  /** Records a file added to a sheet's existing rules. The prototype does not
+   *  parse it, so no rows change — the note is kept against the sheet. */
+  function noteUpload(sheet: SheetId, fileName: string) {
+    setUploads((u) => ({ ...u, [sheet]: { name: fileName, mode: "add" } }));
+  }
+
+  /** Replaces a sheet with an uploaded file of totally new rules: every current
+   *  rule of that sheet goes, and the file is noted in their place. Only this
+   *  sheet is touched. Returns what `restoreSheet` needs to undo it. */
+  function replaceSheet(sheet: SheetId, fileName: string) {
+    const rules = draft[sheet];
+    const prevUpload = uploads[sheet];
+    /* Close any open pens on the sheet's rows, and drop their edit origins. */
+    setEditing((prev) => {
+      const next = new Set(prev);
+      for (const r of rules) next.delete(keyOf(sheet, r.id));
+      return next;
+    });
+    for (const r of rules) origins.current.delete(keyOf(sheet, r.id));
+    setDraft((d) => ({ ...d, [sheet]: [] }));
+    setUploads((u) => ({ ...u, [sheet]: { name: fileName, mode: "replace" } }));
+    return { sheet, rules, prevUpload };
+  }
+
+  /** Undoes `replaceSheet`: the sheet's rules back as they were, and its note. */
+  function restoreSheet(taken: ReturnType<typeof replaceSheet>) {
+    const { sheet, rules, prevUpload } = taken;
+    setDraft((d) => ({ ...d, [sheet]: rules }));
+    setUploads((u) => ({ ...u, [sheet]: prevUpload }));
+  }
+
   /** Opens a row's pen, snapshotting its cells so the edit can be cancelled. */
   function openEdit(sheet: SheetId, index: number) {
     const row = draft[sheet][index];
@@ -282,11 +329,16 @@ export function useRuleEdits() {
   return {
     rows,
     columns,
+    uploads,
     editing,
     changed,
     openIncomplete,
     ruleKey,
+    noteUpload,
+    replaceSheet,
+    restoreSheet,
     setCell,
+    setAllCells,
     addRow,
     duplicateRow,
     deleteRow,

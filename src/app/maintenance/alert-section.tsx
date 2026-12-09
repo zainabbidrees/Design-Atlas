@@ -226,7 +226,7 @@ function line(kind: AlertKind, changeCount: number, applied: number, version: st
     case "updates-found":
       return `${changeCount} change${changeCount === 1 ? "" : "s"} found — ready to review.`;
     case "waiting-approval":
-      return "Waiting for Tax Expert approval.";
+      return "Waiting for Approver sign-off.";
     case "no-updates":
       return "No updates found.";
     case "failed":

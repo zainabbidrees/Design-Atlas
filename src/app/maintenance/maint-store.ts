@@ -111,6 +111,9 @@ function seedCountries(): MaintCountry[] {
       updated: "Annual client listing (yearly)",
       decision: "pending",
       target: { label: "Annual client listing" },
+      // A new return → a new rule-set version effective from the 2027 period, not
+      // an edit to the current set (which stays valid for earlier periods).
+      validFrom: "2027-01-01",
     },
     {
       id: "be-c3",
@@ -125,6 +128,9 @@ function seedCountries(): MaintCountry[] {
       updated: "box_47_net",
       decision: "pending",
       target: { returnType: "VAT Return", label: "Box 47 — reverse-charge services (net)" },
+      // A new box → a new mapping-rule set effective from 2027, so returns for
+      // earlier periods keep filing on the current box structure.
+      validFrom: "2027-01-01",
     },
     {
       id: "be-c4",

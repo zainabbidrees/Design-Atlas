@@ -9,6 +9,9 @@ import {
   Undo2,
   Plus,
   Columns3,
+  Rows3,
+  Upload,
+  TriangleAlert,
   Search,
   Clock,
   Mail,
@@ -80,6 +83,7 @@ import {
 import { Fin } from "@/components/brand/fin";
 import { AgentWorking, type WorkPhase } from "@/components/agent-working";
 import { matchesConfidence, tallyConfidence, type Scored, type Confidence } from "@/components/confidence";
+import { columnFacets, isFilterable, matchesColumnFilters } from "@/components/column-filter";
 import { RuleSheet, columnLetter } from "./rule-sheet";
 import { useRuleEdits, type SheetId, type ColumnType } from "./use-rule-edits";
 import { RATE_NOTES, RATES } from "./tax-rules-data";
@@ -109,6 +113,10 @@ const TYPE_LABELS: Record<ColumnType, string> = {
   boolean: "True / false",
   date: "Date",
 };
+
+/* A stable empty selection, so an unfiltered column header doesn't get a new Set
+   on every render. */
+const EMPTY_SET: Set<string> = new Set();
 
 /* The workbook every generated rule traces back to — the documented source in
    tax-rules-data.ts. Named in the evidence drawer so a row points at where it
@@ -159,7 +167,7 @@ function ruleEvidence(sheet: SheetId, columns: readonly string[], row: string[])
   if (sheet === "rates") {
     const name = val("Rate");
     const code = val("Code");
-    const value = val("Hungary");
+    const value = val("Percentage");
     return [
       {
         field: "What this rate is",
@@ -280,7 +288,7 @@ function matches(term: string, row: string[]) {
 function ruleConfidence(sheet: SheetId, columns: readonly string[], row: string[]): Scored {
   const val = (name: string) => row[columns.indexOf(name)] ?? "";
   if (sheet === "rates") {
-    return val("Hungary").trim()
+    return val("Percentage").trim()
       ? { level: "high", reason: "the rate value comes straight from the source rate sheet." }
       : { level: "medium", reason: "the source sheet carries no value for this rate yet — set it before publishing." };
   }
@@ -402,16 +410,39 @@ export function BuildView({ country }: { country: Country }) {
     sales: new Set(),
     purchases: new Set(),
   });
+  /* And its own per-column value filters, keyed by column index. */
+  const [colFiltersBySheet, setColFiltersBySheet] = React.useState<
+    Record<SheetId, Record<number, Set<string>>>
+  >({ rates: {}, sales: {}, purchases: {} });
+  const [applyOpen, setApplyOpen] = React.useState(false);
   const confLevels = confBySheet[current.id];
   const term = terms[current.id];
   const scoreOf = (row: string[]) => ruleConfidence(current.id, edits.columns[current.id], row);
   const confCounts = tallyConfidence(edits.rows[current.id].map(scoreOf));
+  // Each column's distinct values, so a short-listed column earns a header funnel.
+  const sheetCols = edits.columns[current.id];
+  const facets = columnFacets(sheetCols.length, edits.rows[current.id]);
+  const colFilters = colFiltersBySheet[current.id];
   const entries = edits.rows[current.id]
     .map((row, index) => ({ row, index }))
     .filter(({ row }) => matches(term, row))
-    .filter(({ row }) => matchesConfidence(scoreOf(row), confLevels));
+    .filter(({ row }) => matchesConfidence(scoreOf(row), confLevels))
+    .filter(({ row }) => matchesColumnFilters(row, colFilters));
   const paged = paginate(entries, pages[current.id]);
   const unsaved = edits.changed.size;
+  /* A file uploaded against this sheet, if any — noted above the table, and the
+     reason an emptied sheet shows the upload empty state. */
+  const upload = edits.uploads[current.id];
+  const sheetEmpty = edits.rows[current.id].length === 0;
+
+  // Apply-to-all-filtered: enabled only while exactly one row in this sheet is
+  // open for editing — that row is the source copied into the others.
+  const editingIndices = edits.rows[current.id]
+    .map((_, i) => i)
+    .filter((i) => edits.editing.has(edits.ruleKey(current.id, i)));
+  const sourceIndex = editingIndices.length === 1 ? editingIndices[0] : null;
+  const applyTargets =
+    sourceIndex === null ? [] : entries.filter(({ index }) => index !== sourceIndex);
 
   const setTerm = (value: string) => {
     setTerms((t) => ({ ...t, [current.id]: value }));
@@ -422,6 +453,39 @@ export function BuildView({ country }: { country: Country }) {
     setConfBySheet((c) => ({ ...c, [current.id]: next }));
     setPages((p) => ({ ...p, [current.id]: 1 }));
   };
+
+  const setColFilter = (ci: number, next: Set<string>) => {
+    setColFiltersBySheet((f) => {
+      const forSheet = { ...f[current.id] };
+      if (next.size === 0) delete forSheet[ci];
+      else forSheet[ci] = next;
+      return { ...f, [current.id]: forSheet };
+    });
+    setPages((p) => ({ ...p, [current.id]: 1 }));
+  };
+  const anyColFilter = Object.values(colFilters).some((s) => s.size > 0);
+
+  /** Copies the row being edited into every other filtered row, keeping each
+   *  row's own name so they stay distinct. One draft update, with an undo. */
+  function applyToFiltered() {
+    if (sourceIndex === null) return;
+    const rows = edits.rows[current.id];
+    const source = rows[sourceIndex];
+    const targets = new Set(applyTargets.map(({ index }) => index));
+    const prev = rows.map((r) => [...r]);
+    const next = rows.map((r, i) =>
+      targets.has(i) ? r.map((cell, ci) => (ci === current.rowName ? cell : (source[ci] ?? cell))) : r,
+    );
+    edits.setAllCells(current.id, next);
+    edits.commitEdit(current.id, sourceIndex);
+    setApplyOpen(false);
+    const n = targets.size;
+    toast.success(`Applied to ${n} ${n === 1 ? "rule" : "rules"}`, {
+      description: "The filtered rules now match this one — each keeps its own name.",
+      icon: finDone,
+      action: { label: "Undo", onClick: () => edits.setAllCells(current.id, prev) },
+    });
+  }
 
   /* What names a row in a toast or a dialog: its rate or transaction type. */
   const nameOf = (row: string[]) =>
@@ -491,6 +555,51 @@ export function BuildView({ country }: { country: Country }) {
       icon: finDone,
       action: { label: "Undo", onClick: () => edits.restoreColumn(taken) },
     });
+  }
+
+  /* Uploading rules against a sheet — add them under the current rules, or
+     replace that sheet with totally new ones. The prototype does not parse the
+     file; a replace clears only the chosen sheet, and can be undone. */
+  const [uploading, setUploading] = React.useState(false);
+  const [upSheet, setUpSheet] = React.useState<SheetId>("rates");
+  const [upMode, setUpMode] = React.useState<"add" | "replace">("add");
+  const [upFile, setUpFile] = React.useState<File | null>(null);
+  const upFileRef = React.useRef<HTMLInputElement>(null);
+  const upLabel = SHEETS.find((s) => s.id === upSheet)?.label ?? "";
+  const upCount = edits.rows[upSheet].length;
+  function openUpload() {
+    setUpSheet(current.id);
+    setUpMode("add");
+    setUpFile(null);
+    setUploading(true);
+  }
+  function confirmUpload() {
+    if (!upFile) return;
+    const sheet = upSheet;
+    const label = SHEETS.find((s) => s.id === sheet)?.label ?? sheet;
+    const name = upFile.name;
+    if (upMode === "replace") {
+      const taken = edits.replaceSheet(sheet, name);
+      const n = taken.rules.length;
+      toast(`${label} rules replaced by ${name}`, {
+        description: `The ${n} previous ${label.toLowerCase()} ${n === 1 ? "rule" : "rules"} were removed. Its contents aren’t parsed in this prototype.`,
+        icon: finDone,
+        action: { label: "Undo", onClick: () => edits.restoreSheet(taken) },
+      });
+    } else {
+      edits.noteUpload(sheet, name);
+      toast.success(`${name} added to the ${label} rules`, {
+        description: "Its contents aren’t parsed in this prototype — they’ll be read on publish.",
+        icon: finDone,
+      });
+    }
+    /* Show the sheet the file went to, cleared of any filter. */
+    setTab(sheet);
+    setViewIdx(null);
+    setTerms((t) => ({ ...t, [sheet]: "" }));
+    setPages((p) => ({ ...p, [sheet]: 1 }));
+    setUploading(false);
+    setUpFile(null);
   }
 
   function saveChanges() {
@@ -592,23 +701,71 @@ export function BuildView({ country }: { country: Country }) {
                           aria-label="Filter rows"
                         />
                       </div>
+                      {/* Copy the rule being edited into every other filtered rule. */}
+                      {sourceIndex !== null && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setApplyOpen(true)}
+                          disabled={applyTargets.length === 0}
+                        >
+                          <Rows3 /> Apply to all filtered
+                        </Button>
+                      )}
                       {current.canAddColumn && (
                         <Button variant="outline" size="sm" onClick={() => setAddingColumn(true)}>
                           <Columns3 /> Add column
                         </Button>
                       )}
+                    <Button variant="outline" size="sm" onClick={openUpload}>
+                      <Upload /> Upload
+                    </Button>
                     <Button size="sm" onClick={addRow}>
                       <Plus /> Add row
                     </Button>
                   </div>
                 </div>
 
+                {/* What came in by upload, noted above the rows it affected. */}
+                {upload && (
+                  <div className="flex items-start gap-2 border-b border-border px-6 py-2.5 text-[13px] text-muted-foreground">
+                    <FileText className="mt-0.5 size-4 shrink-0" aria-hidden />
+                    <span>
+                      <span className="font-medium text-foreground">{upload.name}</span>{" "}
+                      {upload.mode === "replace"
+                        ? `replaced the ${current.label} rules`
+                        : `was added to the ${current.label} rules`}{" "}
+                      — its contents aren&rsquo;t parsed in this prototype.
+                    </span>
+                  </div>
+                )}
+
                 <StableHeight>
-                {entries.length === 0 ? (
+                {sheetEmpty ? (
+                  <div className="flex flex-col items-center gap-3 px-6 py-12 text-center text-sm text-muted-foreground">
+                    <p className="max-w-[48ch]">
+                      {upload?.mode === "replace" ? (
+                        <>
+                          The {current.label} rules were replaced by{" "}
+                          <span className="font-medium text-foreground">{upload.name}</span>. Its
+                          contents aren&rsquo;t parsed in this prototype — add rules by hand, or
+                          they&rsquo;ll be read on publish.
+                        </>
+                      ) : (
+                        <>No {current.label.toLowerCase()} rules yet.</>
+                      )}
+                    </p>
+                    <Button size="sm" onClick={addRow}>
+                      <Plus /> Add row
+                    </Button>
+                  </div>
+                ) : entries.length === 0 ? (
                   <div className="px-6 py-12 text-center text-sm text-muted-foreground">
                     {term
                       ? `No rows match “${term}”. `
-                      : "No rows at this confidence level. "}
+                      : anyColFilter
+                        ? "No rows match your filters. "
+                        : "No rows at this confidence level. "}
                     <button
                       type="button"
                       onClick={() => {
@@ -628,6 +785,11 @@ export function BuildView({ country }: { country: Country }) {
                     nameOf={nameOf}
                     confidenceOf={scoreOf}
                     confidenceFilter={{ active: confLevels, onChange: setConfLevels, counts: confCounts }}
+                    columnFilter={{
+                      facet: (i) => (isFilterable(facets[i]) ? facets[i] : null),
+                      active: (i) => colFilters[i] ?? EMPTY_SET,
+                      onChange: setColFilter,
+                    }}
                     isEditing={(r) => edits.editing.has(edits.ruleKey(current.id, r))}
                     isChanged={(r) => edits.changed.has(edits.ruleKey(current.id, r))}
                     onEdit={(r) => edits.openEdit(current.id, r)}
@@ -1000,6 +1162,151 @@ export function BuildView({ country }: { country: Country }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Uploading rules against a sheet — add to its rules, or replace them with
+          totally new ones. The prototype does not parse the file. */}
+      <Dialog
+        open={uploading}
+        onOpenChange={(open) => {
+          setUploading(open);
+          if (!open) setUpFile(null);
+        }}
+      >
+        <DialogContent className="gap-6 p-6 sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Upload rules</DialogTitle>
+            <DialogDescription>
+              Choose which set the rules are for, and whether to add them to what&rsquo;s there or
+              replace it. The file&rsquo;s contents aren&rsquo;t parsed in this prototype — they&rsquo;re
+              read on publish.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-4 py-1">
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-foreground">Rules for</span>
+              <NativeSelect value={upSheet} onChange={(e) => setUpSheet(e.target.value as SheetId)}>
+                {SHEETS.map((s) => (
+                  <NativeSelectOption key={s.id} value={s.id}>
+                    {s.label}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </label>
+
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-1.5 text-sm font-medium text-foreground">How to apply</legend>
+              {(
+                [
+                  {
+                    v: "add",
+                    title: "Add to the existing rules",
+                    desc: `Keeps the current ${upLabel} rules and adds the uploaded ones under them.`,
+                  },
+                  {
+                    v: "replace",
+                    title: "Replace with totally new rules",
+                    desc: `Removes all current ${upLabel} rules first — only the ${upLabel} set. You can undo it.`,
+                  },
+                ] as const
+              ).map((o) => {
+                const on = upMode === o.v;
+                return (
+                  <label
+                    key={o.v}
+                    className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${
+                      on ? "border-brand bg-brand-quiet" : "border-border"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="upload-mode"
+                      value={o.v}
+                      checked={on}
+                      onChange={() => setUpMode(o.v)}
+                      className="mt-0.5 accent-brand"
+                    />
+                    <span>
+                      <span className="block text-sm font-medium text-foreground">{o.title}</span>
+                      <span className="block text-[13px] text-muted-foreground">{o.desc}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </fieldset>
+
+            <div className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-foreground">File</span>
+              <input
+                ref={upFileRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                className="hidden"
+                onChange={(e) => {
+                  setUpFile(e.target.files?.[0] ?? null);
+                  e.target.value = "";
+                }}
+              />
+              <div className="flex items-center gap-3">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  onClick={() => upFileRef.current?.click()}
+                >
+                  <Upload /> Choose file
+                </Button>
+                <span className="min-w-0 truncate text-[13px] text-muted-foreground">
+                  {upFile ? upFile.name : "No file chosen"}
+                </span>
+              </div>
+            </div>
+
+            {upMode === "replace" && (
+              <div className="flex items-start gap-2.5 rounded-lg border border-attention-edge bg-attention-quiet px-4 py-3 text-[13px] leading-relaxed text-attention-foreground">
+                <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+                <span>
+                  All {upCount} current {upLabel.toLowerCase()} {upCount === 1 ? "rule" : "rules"} will
+                  be removed, and the other sets left as they are. You can undo it from the
+                  confirmation.
+                </span>
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="ghost">Cancel</Button>
+            </DialogClose>
+            <Button onClick={confirmUpload} disabled={!upFile}>
+              {upMode === "replace" ? "Replace rules" : "Add rules"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Apply the edited rule to every other filtered rule. */}
+      <AlertDialog open={applyOpen} onOpenChange={setApplyOpen}>
+        <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
+          <AlertDialogHeader className="gap-3">
+            <div className="flex items-center gap-3">
+              <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+              <AlertDialogTitle className="text-xl">
+                Apply this rule to {applyTargets.length} filtered{" "}
+                {applyTargets.length === 1 ? "rule" : "rules"}?
+              </AlertDialogTitle>
+            </div>
+            <AlertDialogDescription className="text-[15px] leading-relaxed">
+              Every other rule in the current filter takes this rule&rsquo;s values — each keeps its
+              own name. Their fields are overwritten; you can undo it.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="-mx-6 -mb-6 p-6">
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={applyToFiltered}>
+              Apply to {applyTargets.length} {applyTargets.length === 1 ? "rule" : "rules"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Waiting-on-approval gate — blocks the Query Builder while the tax rules
           are out for review. "Go to approvals" appears a beat later. */}

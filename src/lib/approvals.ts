@@ -36,14 +36,14 @@ export type Group = "tax_expert" | "developer"; // the approver groups
 
 export const CONSULTANT: Person = {
   name: "Marco Rossi",
-  title: "Tax Consultant",
+  title: "Editor",
   email: "marco.rossi@fintua.io",
   initials: "MR",
 };
 
 export const TAX_EXPERT: Person = {
   name: "Elena Fischer",
-  title: "Tax Expert",
+  title: "Approver",
   email: "elena.fischer@fintua.io",
   initials: "EF",
 };
@@ -77,14 +77,14 @@ export const ROLE_PERSON: Record<Role, Person> = {
 };
 
 export const ROLE_LABEL: Record<Role, string> = {
-  consultant: "Tax Consultant",
-  tax_expert: "Tax Expert",
+  consultant: "Editor",
+  tax_expert: "Approver",
   developer: "Developer",
   admin: "Administrator",
 };
 
 export const GROUP_LABEL: Record<Group, string> = {
-  tax_expert: "Tax Expert",
+  tax_expert: "Approver",
   developer: "Developer",
 };
 
@@ -114,7 +114,7 @@ export const APPROVABLE_STEPS: {
   group: Group;
 }[] = [
   { step: 2, label: "Return Types", route: "returns", group: "tax_expert" },
-  { step: 4, label: "Form Annotations & Box Mapping", route: "rules", group: "tax_expert" },
+  { step: 4, label: "Form Annotations & Return Boxes", route: "rules", group: "tax_expert" },
   { step: 5, label: "Tax Rules Generation", route: "build", group: "tax_expert" },
   { step: 6, label: "Query Builder", route: "approval", group: "developer" },
 ];
@@ -204,7 +204,7 @@ function seedRequests(): ApprovalRequest[] {
   const ago = (mins: number) => new Date(now - mins * 60_000).toISOString();
   const consultant = (name: string, initials: string): Person => ({
     name,
-    title: "Tax Consultant",
+    title: "Editor",
     email: `${name.toLowerCase().replace(/[^a-z]+/g, ".")}@fintua.io`,
     initials,
   });

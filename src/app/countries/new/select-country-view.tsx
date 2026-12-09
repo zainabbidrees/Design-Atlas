@@ -255,7 +255,7 @@ function stepsFor(code: string | null): WizardStep[] {
       state: "locked",
     },
     { label: "Tax Form Retrieval", state: "locked" },
-    { label: "Form Annotations & Box Mapping", state: "locked" },
+    { label: "Form Annotations & Return Boxes", state: "locked" },
     { label: "Tax Rules Generation", state: "locked" },
   ];
 }

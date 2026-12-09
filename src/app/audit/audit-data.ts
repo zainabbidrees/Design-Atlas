@@ -4,11 +4,20 @@
    who owns each manual entry and each approval decision.
 
    What it is NOT: anything the system or the AI did (that's the backend's System
-   activity log), and anything done in Configuration — activating a user, changing
-   a permission — which is deliberately kept out of this log.
+   activity log).
+
+   It covers two kinds of manual action:
+     • country work — an edit or approval on a jurisdiction's onboarding, carrying
+       a `countryCode`; and
+     • workspace changes — the configuration actions an admin takes on people and
+       access (inviting a user, changing a role, granting or revoking a screen,
+       deactivating a seat). These carry NO `countryCode`; the table shows them
+       under a "Workspace" marker where the country would be, on the Configuration
+       stage. (They used to be kept out of this log; they're surfaced now so the
+       history is complete.)
 
    One entry = one manual action. The shape is flat on purpose so it drops
-   straight into the seven table columns (R3): Country, User, Stage, Action,
+   straight into the table columns (R3): Country, User, Stage, Action,
    Date & time, Before, After. `before`/`after` hold either a status (Pending →
    Approved) or a value (Box 12 → Box 14); either side may be absent, which the
    table renders as an em dash. `field` and `comment` don't get their own column —
@@ -30,19 +39,23 @@ export type Stage =
   | "tax_rules"
   | "query_builder"
   | "approval"
-  | "maintenance";
+  | "maintenance"
+  | "configuration";
 
 export const STAGES: { key: Stage; label: string }[] = [
   { key: "select_country", label: "Select Country" },
   { key: "return_types", label: "Return Types" },
   { key: "tax_form_retrieval", label: "Tax Form Retrieval" },
-  { key: "form_mapping", label: "Form Annotations & Box Mapping" },
+  { key: "form_mapping", label: "Form Annotations & Return Boxes" },
   { key: "tax_rules", label: "Tax Rules Generation" },
   { key: "query_builder", label: "Query Builder" },
   { key: "approval", label: "Approval" },
   // Maintenance re-checks a published country and applies the changes the AI
   // found — a stage in its own right, after the onboarding flow.
   { key: "maintenance", label: "Maintenance" },
+  // Configuration is the one workspace-level stage: user and access changes that
+  // belong to no single country.
+  { key: "configuration", label: "Configuration" },
 ];
 
 export const STAGE_LABEL: Record<Stage, string> = Object.fromEntries(
@@ -80,6 +93,16 @@ export const STAGE_ACTIONS: Record<Stage, string[]> = {
     "Sent back",
     "Published",
   ],
+  // Workspace-level actions on people and access (no country). Roles are set at
+  // invite and owned by the directory, so there's no "role changed" here — only
+  // the things an admin actually does in Configuration.
+  configuration: [
+    "Invited user",
+    "Activated user",
+    "Deactivated user",
+    "Access granted",
+    "Access revoked",
+  ],
 };
 
 /* The meaning layer for the Action pill — only approval outcomes and removals
@@ -98,10 +121,15 @@ const ACTION_TONE: Record<string, ActionTone> = {
   Removed: "risk",
   "Edit request rejected": "risk",
   "Sent back": "risk",
+  "Deactivated user": "risk",
+  "Access revoked": "risk",
   "Sent for approval": "attention",
   Resubmitted: "attention",
   "Requested edit": "attention",
   "Maintenance started": "attention",
+  "Invited user": "attention",
+  "Activated user": "settled",
+  "Access granted": "settled",
 };
 
 export function actionTone(action: string): ActionTone {
@@ -110,8 +138,9 @@ export function actionTone(action: string): ActionTone {
 
 export type AuditEntry = {
   id: string;
-  /** Lowercase ISO-3166 alpha-2 code the onboarding routes use. */
-  countryCode: string;
+  /** Lowercase ISO-3166 alpha-2 code the onboarding routes use. Absent on a
+      workspace-level (Configuration) entry, which belongs to no country. */
+  countryCode?: string;
   /** Who did it — full name, shown even if the person is now inactive. */
   user: string;
   stage: Stage;
@@ -134,6 +163,13 @@ export type AuditEntry = {
    R2 represented, and a handful authored by people who are now inactive (Lucas
    Moreau, Søren Dahlgaard) so their history can still be found and read. */
 export const AUDIT_ENTRIES: AuditEntry[] = [
+  // ── Workspace / Configuration (no country) ───────────────────────────────────
+  { id: "c05", user: "Annelies Vermeulen", stage: "configuration", action: "Invited user", at: "2026-12-04T09:12:00", after: "tomas.oliveira@fintua.io · Editor", field: "User invite", comment: "New editor joining the Iberia desk — invite sent with the Editor role." },
+  { id: "c04", user: "Annelies Vermeulen", stage: "configuration", action: "Access granted", at: "2026-12-03T16:35:00", before: "No access", after: "Approvals", field: "Priya Shah — screen access", comment: "Priya is covering approvals while Elena is out." },
+  { id: "c03", user: "Annelies Vermeulen", stage: "configuration", action: "Access granted", at: "2026-12-02T08:47:00", before: "No access", after: "Countries", field: "Niamh Brennan — screen access" },
+  { id: "c02", user: "Annelies Vermeulen", stage: "configuration", action: "Deactivated user", at: "2026-11-30T18:20:00", before: "Active", after: "Inactive", field: "Lucas Moreau — seat", comment: "Lucas has left the team; seat kept for history, sign-in disabled." },
+  { id: "c01", user: "Annelies Vermeulen", stage: "configuration", action: "Access revoked", at: "2026-11-27T13:05:00", before: "Query Builder", after: "No access", field: "Søren Dahlgaard — screen access" },
+
   // ── 03 Dec 2026 ──────────────────────────────────────────────────────────────
   { id: "a34", countryCode: "de", user: "Elena Fischer", stage: "approval", action: "Approved", at: "2026-12-03T15:48:00", before: "Pending", after: "Approved", field: "Return Types — Germany", comment: "Frequencies and return set match the Finanzamt guidance. Signed off." },
   { id: "a33", countryCode: "de", user: "Marco Rossi", stage: "approval", action: "Resubmitted", at: "2026-12-03T14:22:00", before: "Rejected", after: "Pending", field: "Return Types — Germany", comment: "Switched Annual VAT back on and corrected the VIES frequency as requested." },
@@ -145,7 +181,7 @@ export const AUDIT_ENTRIES: AuditEntry[] = [
   // ── 02 Dec 2026 ──────────────────────────────────────────────────────────────
   { id: "a28", countryCode: "it", user: "Lars Pedersen", stage: "query_builder", action: "Finalized", at: "2026-12-02T17:14:00", before: "Draft", after: "Finalized", field: "Italy — calculation SQL (4 return types)" },
   { id: "a27", countryCode: "it", user: "Lars Pedersen", stage: "query_builder", action: "Edited", at: "2026-12-02T16:50:00", before: "SUM(iva_vendite)", after: "SUM(iva_vendite) − note_credito", field: "Deductible VAT expression" },
-  { id: "a26", countryCode: "be", user: "Niamh Brennan", stage: "approval", action: "Requested edit", at: "2026-12-02T15:30:00", before: "Approved", after: "Edit requested", field: "Form Annotations & Box Mapping — Belgium", comment: "Grid 71 mapping needs a second look after the Intervat schema update." },
+  { id: "a26", countryCode: "be", user: "Niamh Brennan", stage: "approval", action: "Requested edit", at: "2026-12-02T15:30:00", before: "Approved", after: "Edit requested", field: "Form Annotations & Return Boxes — Belgium", comment: "Grid 71 mapping needs a second look after the Intervat schema update." },
   { id: "a25", countryCode: "be", user: "Marco Rossi", stage: "tax_rules", action: "Edited rule", at: "2026-12-02T13:11:00", before: "Round half up", after: "Round half to even", field: "Rounding rule" },
   { id: "a24", countryCode: "it", user: "Priya Shah", stage: "tax_form_retrieval", action: "Replaced", at: "2026-12-02T11:26:00", before: "modello_iva_2025.pdf", after: "modello_iva_2026.pdf", field: "Source form — annual VAT" },
   { id: "a23", countryCode: "de", user: "Marco Rossi", stage: "return_types", action: "Edited", at: "2026-12-02T10:18:00", before: "Monthly", after: "Quarterly", field: "VAT return frequency", comment: "Prior-year liability below €7,500, so the return moves to quarterly." },
@@ -161,7 +197,7 @@ export const AUDIT_ENTRIES: AuditEntry[] = [
   { id: "a15", countryCode: "de", user: "Marco Rossi", stage: "return_types", action: "Added", at: "2026-12-01T09:40:00", after: "Intrastat (dispatches)", field: "Germany — return set" },
 
   // ── 30 Nov 2026 ──────────────────────────────────────────────────────────────
-  { id: "a14", countryCode: "fi", user: "Niamh Brennan", stage: "approval", action: "Approved", at: "2026-11-30T17:02:00", before: "Pending", after: "Approved", field: "Form Annotations & Box Mapping — Finland" },
+  { id: "a14", countryCode: "fi", user: "Niamh Brennan", stage: "approval", action: "Approved", at: "2026-11-30T17:02:00", before: "Pending", after: "Approved", field: "Form Annotations & Return Boxes — Finland" },
   { id: "a13", countryCode: "fi", user: "Priya Shah", stage: "form_mapping", action: "Edited mapping", at: "2026-11-30T15:49:00", before: "Unmapped", after: "sales.net_standard", field: "Box 301 — Tax on domestic sales" },
   { id: "a12", countryCode: "fi", user: "Priya Shah", stage: "tax_form_retrieval", action: "Removed", at: "2026-11-30T14:21:00", before: "oma_vero_annex_legacy.pdf", field: "Source form — superseded annex" },
   { id: "a11", countryCode: "no", user: "Lars Pedersen", stage: "query_builder", action: "Finalized", at: "2026-11-30T12:08:00", before: "Draft", after: "Finalized", field: "Norway — calculation SQL" },
@@ -192,9 +228,18 @@ export function initialsOf(name: string): string {
     .join("");
 }
 
-/** Distinct country codes present in the log, in first-seen order. */
+/** Distinct country codes present in the log, in first-seen order. Workspace
+    entries carry no country, so they're skipped here (the Country filter offers a
+    separate "Workspace" option for them). */
 export function auditCountryCodes(entries: AuditEntry[] = AUDIT_ENTRIES): string[] {
-  return [...new Set(entries.map((e) => e.countryCode))];
+  return [...new Set(entries.map((e) => e.countryCode).filter((c): c is string => !!c))];
+}
+
+/** Whether the log holds any workspace-level (country-less) entries, so the
+    Country filter only offers the "Workspace" option when there's something to
+    show. */
+export function hasWorkspaceEntries(entries: AuditEntry[] = AUDIT_ENTRIES): boolean {
+  return entries.some((e) => !e.countryCode);
 }
 
 /** Distinct user names present in the log, alphabetical. The User filter adds the

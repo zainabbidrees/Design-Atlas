@@ -32,6 +32,12 @@ import { StableHeight } from "@/components/stable-height";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Calendar } from "@/components/ui/calendar";
+import {
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+} from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -96,6 +102,7 @@ import {
   ChevronRight,
   ChevronLeft,
   ChevronDown,
+  CalendarDays,
   Check,
   Plus,
   Paperclip,
@@ -164,8 +171,10 @@ type Row = {
   isDefault: 0 | 1;
   deadline: string | null; // null → "Set deadline"
   deadlineNote?: string;
-  weekendRule?: string; // how weekends count when the deadline is a working-day count
+  workdaysOnly?: boolean; // deadline counts workdays only (skips weekends + public holidays)
   deadlineShift?: string; // what happens when the deadline lands on a non-working day
+  startDate?: string; // ISO yyyy-mm-dd — when this return type takes effect (empty = unset)
+  endDate?: string; // ISO yyyy-mm-dd — when it stops applying (empty = unset)
   nextDue?: string | null;
   nwd: number | null; // null → "—"
   nwdNote?: string;
@@ -185,7 +194,7 @@ type NewReturn = {
   freq: string; // "" → not set yet
   deadline: string | null;
   deadlineNote?: string;
-  weekendRule?: string;
+  workdaysOnly?: boolean;
   deadlineShift?: string;
   nextDue?: string | null;
   nwd: number | null;
@@ -468,6 +477,9 @@ export function ReturnTypesView({ code }: { code: string }) {
   const [editRowId, setEditRowId] = useState<string | null>(null);
   const [openRow, setOpenRow] = useState<Row | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  // Row selection — a checkbox per row plus a select-all / clear-all header box,
+  // matching the other list screens.
+  const [sel, setSel] = useState<Set<string>>(new Set());
 
   // Re-seed the table from the saved overlay once it has hydrated (before any
   // edits here), so return types added on Step 1 appear and the ones not carried
@@ -517,6 +529,25 @@ export function ReturnTypesView({ code }: { code: string }) {
     );
   }, [rows, query, confLevels]);
 
+  // Select-all works over the filtered set; the header box reads checked /
+  // indeterminate / empty from how many of those rows are selected.
+  const allSel = visible.length > 0 && visible.every((r) => sel.has(r.id));
+  const someSel = visible.some((r) => sel.has(r.id)) && !allSel;
+  const toggleAll = (v: boolean | "indeterminate") =>
+    setSel((prev) => {
+      const n = new Set(prev);
+      if (v === true) visible.forEach((r) => n.add(r.id));
+      else visible.forEach((r) => n.delete(r.id));
+      return n;
+    });
+  const toggleRow = (id: string) =>
+    setSel((prev) => {
+      const n = new Set(prev);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+
   // Paginate to a fixed view — the same shared pager the other lists use. A
   // filter or search change jumps back to page 1 so the view never lands empty.
   const [page, setPage] = useState(1);
@@ -555,7 +586,7 @@ export function ReturnTypesView({ code }: { code: string }) {
         isDefault: 0,
         deadline: data.deadline,
         deadlineNote: data.deadlineNote,
-        weekendRule: data.weekendRule,
+        workdaysOnly: data.workdaysOnly,
         deadlineShift: data.deadlineShift,
         nextDue: data.nextDue ?? null,
         nwd: data.nwd,
@@ -585,13 +616,18 @@ export function ReturnTypesView({ code }: { code: string }) {
   }
   // The single row editor saves every field at once — schedule, deadline,
   // non-working days and the manual offset — as one audit entry.
+  // Set a row's start / end date from the inline calendar pickers.
+  function setRowDate(id: string, field: "startDate" | "endDate", iso: string | undefined) {
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, [field]: iso } : r)));
+  }
+
   function saveRow(
     id: string,
     data: {
       freq: string;
       deadline: string | null;
       deadlineNote?: string;
-      weekendRule?: string;
+      workdaysOnly?: boolean;
       deadlineShift?: string;
       nextDue?: string | null;
       nwd: number | null;
@@ -608,7 +644,7 @@ export function ReturnTypesView({ code }: { code: string }) {
             freq: data.freq || r.freq,
             deadline: data.deadline,
             deadlineNote: data.deadlineNote,
-            weekendRule: data.weekendRule,
+            workdaysOnly: data.workdaysOnly,
             deadlineShift: data.deadlineShift,
             nextDue: data.nextDue ?? null,
             nwd: data.nwd,
@@ -736,15 +772,24 @@ export function ReturnTypesView({ code }: { code: string }) {
               {/* Dashboard-style listing: clean 14px row rhythm, no hard row
                   dividers, white card with alternating gray rows. */}
               <StableHeight>
-              <Table className="w-full table-fixed [&_td]:whitespace-normal [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr:nth-child(even)]:bg-muted/50 [&_tbody_tr:hover]:bg-muted">
+              <Table className="w-full min-w-[1480px] [&_td]:whitespace-nowrap [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr]:bg-card [&_tbody_tr:nth-child(even)]:bg-muted/40 [&_tbody_tr:hover]:bg-muted [&_tbody_tr:hover_.rt-actions]:bg-muted">
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="w-[17%]">Return type</TableHead>
-                    <TableHead className="w-[13%] !px-2">Filing frequency</TableHead>
-                    <TableHead className="w-[15%]">Filing deadline</TableHead>
-                    <TableHead className="w-[12%] text-center">Non-working days</TableHead>
-                    <TableHead className="w-[13%]">Sources</TableHead>
-                    <TableHead className="w-[10%]">
+                    <TableHead className="w-12 !px-2">
+                      <Checkbox
+                        checked={allSel ? true : someSel ? "indeterminate" : false}
+                        onCheckedChange={toggleAll}
+                        aria-label="Select all return types"
+                      />
+                    </TableHead>
+                    <TableHead className="w-[200px]">Return type</TableHead>
+                    <TableHead className="w-[140px]">Filing frequency</TableHead>
+                    <TableHead className="w-[180px]">Filing deadline</TableHead>
+                    <TableHead className="w-[150px]">Start date</TableHead>
+                    <TableHead className="w-[150px]">End date</TableHead>
+                    <TableHead className="w-[150px] text-center">Deadline rule</TableHead>
+                    <TableHead className="w-[160px]">Sources</TableHead>
+                    <TableHead className="w-[120px]">
                       <span className="inline-flex items-center gap-1.5">
                         Offset
                         <span className="rounded border border-border px-1 text-[10px] font-normal text-muted-foreground">
@@ -752,14 +797,16 @@ export function ReturnTypesView({ code }: { code: string }) {
                         </span>
                       </span>
                     </TableHead>
-                    <TableHead className="w-[12%]">
+                    <TableHead className="w-[140px]">
                       <ConfidenceFilterHeader
                         active={confLevels}
                         onChange={setConfLevels}
                         counts={confCounts}
                       />
                     </TableHead>
-                    <TableHead className="w-[8%] !px-2 text-right">
+                    {/* actions — pinned to the right so edit / delete stay in view
+                        while the rest of the columns scroll horizontally */}
+                    <TableHead className="sticky right-0 z-20 w-[104px] !px-3 text-right bg-card border-l border-border">
                       <span className="sr-only">Row actions</span>
                     </TableHead>
                   </TableRow>
@@ -767,7 +814,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                 <TableBody>
                   {visible.length === 0 ? (
                     <TableRow className="hover:bg-transparent">
-                      <TableCell colSpan={8} className="p-0">
+                      <TableCell colSpan={11} className="p-0">
                         <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
                           <span className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
                             <Search className="size-5" />
@@ -790,9 +837,19 @@ export function ReturnTypesView({ code }: { code: string }) {
                     pageRows.map((r, i) => (
                       <Fragment key={r.id}>
                       <TableRow
+                        data-state={sel.has(r.id) ? "selected" : undefined}
                         className={`rise${r.concern ? " !bg-attention-quiet/50 hover:!bg-attention-quiet/50" : ""}`}
                         style={{ "--index": i } as React.CSSProperties}
                       >
+                        {/* row select — part of the select-all / clear-all set */}
+                        <TableCell className="!px-2">
+                          <Checkbox
+                            checked={sel.has(r.id)}
+                            onCheckedChange={() => toggleRow(r.id)}
+                            aria-label={`Select ${r.ret} ${r.freq}`}
+                          />
+                        </TableCell>
+
                         {/* return type — carries the status tag now that the
                             Status column is gone */}
                         <TableCell>
@@ -841,18 +898,32 @@ export function ReturnTypesView({ code }: { code: string }) {
                           )}
                         </TableCell>
 
-                        {/* non-working days — edited from the row's Edit button */}
+                        {/* start date — set inline from a calendar picker */}
+                        <TableCell className="!px-2">
+                          <RowDatePicker
+                            value={r.startDate}
+                            onChange={(iso) => setRowDate(r.id, "startDate", iso)}
+                            label={`Start date for ${r.ret} ${r.freq}`}
+                          />
+                        </TableCell>
+
+                        {/* end date — set inline from a calendar picker */}
+                        <TableCell className="!px-2">
+                          <RowDatePicker
+                            value={r.endDate}
+                            onChange={(iso) => setRowDate(r.id, "endDate", iso)}
+                            label={`End date for ${r.ret} ${r.freq}`}
+                          />
+                        </TableCell>
+
+                        {/* deadline rule — the "count workdays only" flag set in the
+                            Edit dialog; empty until ticked */}
                         <TableCell className="text-center">
-                          <div className="flex flex-col items-center gap-0.5">
-                            {r.nwd === null ? (
-                              <span className="text-muted-foreground">—</span>
-                            ) : (
-                              <span className="text-foreground" data-numeric>
-                                {r.nwd}
-                              </span>
-                            )}
-                            {r.nwdNote && <span className="text-[13px] text-muted-foreground">{r.nwdNote}</span>}
-                          </div>
+                          {r.workdaysOnly ? (
+                            <span className="text-sm text-foreground">Workdays only</span>
+                          ) : (
+                            <span className="text-sm text-muted-foreground">—</span>
+                          )}
                         </TableCell>
 
                         {/* sources — the labels and working links live in the evidence
@@ -865,9 +936,9 @@ export function ReturnTypesView({ code }: { code: string }) {
                             <button
                               type="button"
                               onClick={() => setOpenRow(r)}
-                              className="inline-flex w-fit items-center gap-1.5 rounded-sm text-left text-sm font-medium text-primary underline-offset-4 outline-none underline focus-visible:ring-2 focus-visible:ring-ring/50"
+                              className="inline-flex w-fit items-center gap-1.5 whitespace-nowrap rounded-sm text-left text-sm font-medium text-primary underline-offset-4 outline-none underline focus-visible:ring-2 focus-visible:ring-ring/50"
                             >
-                              <PanelRight className="size-3.5" aria-hidden />
+                              <PanelRight className="size-3.5 shrink-0" aria-hidden />
                               View evidence
                             </button>
                           )}
@@ -876,9 +947,9 @@ export function ReturnTypesView({ code }: { code: string }) {
                         {/* offset — manual; edited from the row's Edit button */}
                         <TableCell>
                           {offsetTotal(r.offsetStages) === 0 ? (
-                            <span className="text-sm text-muted-foreground">No offset</span>
+                            <span className="whitespace-nowrap text-sm text-muted-foreground">No offset</span>
                           ) : (
-                            <span className="text-sm text-foreground" data-numeric>
+                            <span className="whitespace-nowrap text-sm text-foreground" data-numeric>
                               {offsetTotal(r.offsetStages)} days
                             </span>
                           )}
@@ -896,10 +967,9 @@ export function ReturnTypesView({ code }: { code: string }) {
                           })()}
                         </TableCell>
 
-                        {/* per-row actions — moved to the right (matches Step 1):
-                            edit opens the combined editor, delete asks for a
-                            reason before removing this row */}
-                        <TableCell className="!px-2">
+                        {/* per-row actions — pinned to the right so edit / delete
+                            stay in view while the other columns scroll */}
+                        <TableCell className="rt-actions sticky right-0 z-10 bg-card !px-3 border-l border-border">
                           <div className="flex items-center justify-end gap-2">
                             <Button
                               variant="ghost"
@@ -920,7 +990,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                       </TableRow>
                       {r.concern && (
                         <TableRow className="!bg-attention-quiet/50 hover:!bg-attention-quiet/50">
-                          <TableCell colSpan={8} className="pt-0 pb-4">
+                          <TableCell colSpan={11} className="pt-0 pb-4">
                             <div className="flex items-start gap-3 text-attention-foreground">
                               <Fin
                                 state="needs-input"
@@ -997,7 +1067,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                       reviewer, then continues to Tax Form Retrieval.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
-                  <AlertDialogFooter className="-mx-6 -mb-6 p-6">
+                  <AlertDialogFooter className="-mx-6 -mb-6 border-t-0 bg-transparent p-6">
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction
                       asChild
@@ -1319,15 +1389,6 @@ function StatusTag({ status }: { status: RowStatus }) {
   return null;
 }
 
-/* How weekends count when a deadline is reckoned in working days only — mirrors
-   the backend enum (INCLUDE_WEEK_ENDS = 0, EXCLUDE_WEEK_ENDS = 1,
-   SATURDAY_WORKING_DAY_EXCEPT_DEADLINE = 2). */
-const WEEKEND_RULES = [
-  { value: "include", label: "Include weekends" },
-  { value: "exclude", label: "Exclude weekends" },
-  { value: "saturday", label: "Saturday is a working day (except the deadline)" },
-] as const;
-
 /* What to do when the deadline itself lands on a non-working day — mirrors the
    backend enum (NEXT_BUSINESS_DAY = 1, PREVIOUS_BUSINESS_DAY = 2,
    NO_CHANGE = 3). */
@@ -1336,6 +1397,67 @@ const DEADLINE_SHIFT_RULES = [
   { value: "previous", label: "Move to previous business day" },
   { value: "none", label: "No change" },
 ] as const;
+
+/* ── Start / end date (inline calendar pickers in the table) ─────────────────── */
+function parseISODate(iso?: string): Date | undefined {
+  if (!iso) return undefined;
+  const [y, m, d] = iso.split("-").map((n) => parseInt(n, 10));
+  return new Date(y, m - 1, d);
+}
+function toISODate(d: Date): string {
+  const y = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${mo}-${day}`;
+}
+function fmtDate(iso?: string): string {
+  const d = parseISODate(iso);
+  return d
+    ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+    : "";
+}
+
+/* A per-row date cell: shows the picked date (or a placeholder) and opens a
+   calendar popover to set or change it. Empty by default. */
+function RowDatePicker({
+  value,
+  onChange,
+  label,
+}: {
+  value?: string;
+  onChange: (iso: string | undefined) => void;
+  label: string;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={label}
+          className={`h-8 w-full justify-start gap-1.5 px-2 font-normal ${
+            value ? "text-foreground" : "text-muted-foreground"
+          }`}
+        >
+          <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="truncate">{value ? fmtDate(value) : "Set date"}</span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto p-0">
+        <Calendar
+          mode="single"
+          selected={parseISODate(value)}
+          onSelect={(d) => {
+            onChange(d ? toISODate(d) : undefined);
+            setOpen(false);
+          }}
+          autoFocus
+        />
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 /* Build the EOP offset string from a count of months and days, matching the
    researched deadline format: "EOP + 10 Days", "EOP + 1 Month + 3 Days". When
@@ -1457,7 +1579,7 @@ function AddRowDialog({
   const [name, setName] = useState("");
   const [freq, setFreq] = useState("");
   const [deadline, setDeadline] = useState("");
-  const [weekendRule, setWeekendRule] = useState("");
+  const [workdaysOnly, setWorkdaysOnly] = useState(false);
   const [deadlineShift, setDeadlineShift] = useState("");
   const [offset, setOffset] = useState<Record<keyof OffsetStages, string>>({
     dataDue: "",
@@ -1485,7 +1607,7 @@ function AddRowDialog({
       name,
       freq,
       deadline: deadline.trim() || null,
-      weekendRule: weekendRule || undefined,
+      workdaysOnly: workdaysOnly || undefined,
       deadlineShift: deadlineShift || undefined,
       nwd: null,
       offsetStages: {
@@ -1564,23 +1686,25 @@ function AddRowDialog({
               <DeadlineOffsetInput idBase="a-deadline" value={deadline} onChange={setDeadline} />
             </Field>
 
-            {/* deadline — workdays only: how weekends are counted */}
+            {/* deadline — a simple "count workdays only" tick, clearer than a
+                weekend rule: non-working days (weekends + public holidays) don't
+                count toward the deadline */}
             <Field>
-              <FieldLabel htmlFor="a-weekend" className="text-sm">
-                Deadline — workdays only
-              </FieldLabel>
-              <Select value={weekendRule} onValueChange={setWeekendRule}>
-                <SelectTrigger id="a-weekend" className="w-full text-sm">
-                  <SelectValue placeholder="Select a rule" />
-                </SelectTrigger>
-                <SelectContent>
-                  {WEEKEND_RULES.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>
-                      {r.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <FieldLabel className="text-sm">Deadline — workdays only</FieldLabel>
+              <label className="flex items-start gap-2.5 py-1">
+                <Checkbox
+                  id="a-workdays"
+                  checked={workdaysOnly}
+                  onCheckedChange={(v) => setWorkdaysOnly(v === true)}
+                  className="mt-0.5"
+                />
+                <span className="flex flex-col">
+                  <span className="text-sm text-foreground">Count workdays only</span>
+                  <span className="text-xs text-muted-foreground">
+                    Weekends and public holidays are skipped.
+                  </span>
+                </span>
+              </label>
             </Field>
 
             {/* deadline on a non-working day: shift to next / previous business day */}
@@ -1709,7 +1833,7 @@ function EditRowDialog({
     freq: string;
     deadline: string | null;
     deadlineNote?: string;
-    weekendRule?: string;
+    workdaysOnly?: boolean;
     deadlineShift?: string;
     nextDue?: string | null;
     nwd: number | null;
@@ -1721,7 +1845,7 @@ function EditRowDialog({
   const seed = row?.offsetStages ?? ZERO_OFFSET;
   const [freq, setFreq] = useState(row?.freq && row.freq !== "Not set" ? row.freq : "");
   const [deadline, setDeadline] = useState(row?.deadline ?? "");
-  const [weekendRule, setWeekendRule] = useState(row?.weekendRule ?? "");
+  const [workdaysOnly, setWorkdaysOnly] = useState(row?.workdaysOnly ?? false);
   const [deadlineShift, setDeadlineShift] = useState(row?.deadlineShift ?? "");
   const [offset, setOffset] = useState<Record<keyof OffsetStages, string>>({
     dataDue: seed.dataDue ? String(seed.dataDue) : "",
@@ -1730,7 +1854,8 @@ function EditRowDialog({
     approve: seed.approve ? String(seed.approve) : "",
     submit: seed.submit ? String(seed.submit) : "",
   });
-  const [isDefault, setIsDefault] = useState(row?.isDefault === 1);
+  // Preserve the row's stored default flag; it's no longer toggled from the dialog.
+  const isDefault = row?.isDefault === 1;
   const [applyOthers, setApplyOthers] = useState(false);
 
   if (!row) return null;
@@ -1740,13 +1865,19 @@ function EditRowDialog({
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
 
+  // Everything except the offset is mandatory — filing frequency, filing
+  // deadline, the workdays-only tick (always answered) and the non-working-day
+  // rule. Block Save until the open ones are filled.
+  const canSave = Boolean(freq && deadline.trim() && deadlineShift);
+
   function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (!canSave) return;
     onSave({
       freq,
       deadline: deadline.trim() || null,
       deadlineNote: row?.deadlineNote,
-      weekendRule: weekendRule || undefined,
+      workdaysOnly: workdaysOnly || undefined,
       deadlineShift: deadlineShift || undefined,
       nextDue: row?.nextDue ?? null,
       nwd: row?.nwd ?? null,
@@ -1804,23 +1935,25 @@ function EditRowDialog({
               <DeadlineOffsetInput idBase="er-deadline" value={deadline} onChange={setDeadline} />
             </Field>
 
-            {/* deadline — workdays only: how weekends are counted */}
+            {/* deadline — a simple "count workdays only" tick, clearer than a
+                weekend rule: non-working days (weekends + public holidays) don't
+                count toward the deadline */}
             <Field>
-              <FieldLabel htmlFor="er-weekend" className="text-sm">
-                Deadline — workdays only
-              </FieldLabel>
-              <Select value={weekendRule} onValueChange={setWeekendRule}>
-                <SelectTrigger id="er-weekend" className="w-full text-sm">
-                  <SelectValue placeholder="Select a rule" />
-                </SelectTrigger>
-                <SelectContent>
-                  {WEEKEND_RULES.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>
-                      {r.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <FieldLabel className="text-sm">Deadline — workdays only</FieldLabel>
+              <label className="flex items-start gap-2.5 py-1">
+                <Checkbox
+                  id="er-workdays"
+                  checked={workdaysOnly}
+                  onCheckedChange={(v) => setWorkdaysOnly(v === true)}
+                  className="mt-0.5"
+                />
+                <span className="flex flex-col">
+                  <span className="text-sm text-foreground">Count workdays only</span>
+                  <span className="text-xs text-muted-foreground">
+                    Weekends and public holidays are skipped.
+                  </span>
+                </span>
+              </label>
             </Field>
 
             {/* deadline on a non-working day: shift to next / previous business day */}
@@ -1870,23 +2003,16 @@ function EditRowDialog({
                   </div>
                 ))}
               </div>
-              <div className="mt-3 flex flex-col gap-3">
-                <label className="flex items-start gap-2.5">
-                  <Checkbox checked={isDefault} onCheckedChange={(v) => setIsDefault(v === true)} className="mt-0.5" />
-                  <span className="flex flex-col">
-                    <span className="text-sm font-medium text-foreground">Default offset for {row.ret}</span>
-                    <span className="text-xs text-muted-foreground">Used for a client whose offset is not set.</span>
-                  </span>
-                </label>
-                {otherZeroCount > 0 && (
+              {otherZeroCount > 0 && (
+                <div className="mt-3 flex flex-col gap-3">
                   <label className="flex items-center gap-2.5">
                     <Checkbox checked={applyOthers} onCheckedChange={(v) => setApplyOthers(v === true)} />
                     <span className="text-sm text-foreground">
                       Use this offset for the {otherZeroCount} other row{otherZeroCount > 1 ? "s" : ""} still at zero
                     </span>
                   </label>
-                )}
-              </div>
+                </div>
+              )}
             </Field>
           </FieldGroup>
         </form>
@@ -1895,7 +2021,7 @@ function EditRowDialog({
           <DialogClose asChild>
             <Button variant="ghost">Cancel</Button>
           </DialogClose>
-          <Button type="submit" form="edit-row-form">
+          <Button type="submit" form="edit-row-form" disabled={!canSave}>
             Save changes
           </Button>
         </DialogFooter>

@@ -33,13 +33,13 @@ export type Role = {
 export const ROLES: Role[] = [
   {
     id: "consultant",
-    label: "Tax Consultant",
+    label: "Editor",
     kind: "Maker",
     blurb: "Fills each screen of a country and submits it for approval.",
   },
   {
     id: "tax_expert",
-    label: "Tax Expert",
+    label: "Approver",
     kind: "Approver",
     blurb: "Reviews and signs off the tax screens assigned to their group.",
   },

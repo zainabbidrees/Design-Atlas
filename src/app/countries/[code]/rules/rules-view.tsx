@@ -10,15 +10,19 @@ import {
   FileText,
   Pencil,
   Copy,
+  Rows3,
   Trash2,
   Plus,
   Search,
   Download,
+  Upload,
+  Columns3,
   Maximize2,
   Check,
   X,
   ArrowUpRight,
   MoreHorizontal,
+  TriangleAlert,
 } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
@@ -50,7 +54,9 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
+  DialogClose,
 } from "@/components/ui/dialog";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -98,6 +104,12 @@ import {
   type Scored,
   type Confidence,
 } from "@/components/confidence";
+import {
+  ColumnFilterHeader,
+  columnFacets,
+  isFilterable,
+  matchesColumnFilters,
+} from "@/components/column-filter";
 import { useWizardData, applyOverlay } from "@/lib/wizard-data";
 import {
   type AnnotatedForm,
@@ -118,8 +130,19 @@ import {
   DROPDOWN_COLUMNS,
   DROPDOWN_ROWS,
 } from "./tables-data";
+import { columnLetter } from "../build/rule-sheet";
+import type { ColumnType } from "../build/use-rule-edits";
 
 type Country = { code: string; name: string };
+
+/* What a column the expert adds holds — shown under its name so a reader knows
+   what Comply will store there. Mirrors the Step-5 "Add column" dialog. */
+const TYPE_LABELS: Record<ColumnType, string> = {
+  text: "Text",
+  number: "Number",
+  boolean: "True / false",
+  date: "Date",
+};
 
 /* The return types this step covers, in the order the dropdown lists them. The
    Annual VAT Return carries the fully annotated facsimile; every return type
@@ -151,10 +174,19 @@ const MANDATORY_GROUP: Record<string, string> = {
 const isConfidentialColumn = (key: string) =>
   key === "id" || key.endsWith("_id") || key === "created_at" || key === "updated_at";
 
+/* Columns the page's own filters already fix: the country (one country per page)
+   and the selected return type (the return-type dropdown above the table). Showing
+   them as columns just repeats the filter on every row, so the list-style tabs drop
+   them. */
+const isFilterColumn = (key: string) => key === "country" || key === "return_type";
+
 /* The indices of the columns to keep, so a positional row can be filtered in step
-   with its column list. */
-const keptColumnIdx = (keys: string[]): number[] =>
-  keys.map((_, i) => i).filter((i) => !isConfidentialColumn(keys[i]));
+   with its column list. `dropFilterCols` also drops the columns the page filters
+   already fix (country, return_type) — used by the list-style tabs. */
+const keptColumnIdx = (keys: string[], dropFilterCols = false): number[] =>
+  keys
+    .map((_, i) => i)
+    .filter((i) => !isConfidentialColumn(keys[i]) && !(dropFilterCols && isFilterColumn(keys[i])));
 
 /* The agent annotating the form as the step opens — the same shared AgentWorking
    view as Steps 1 and 2 (Fin cycles thinking → working → done, a progress bar
@@ -198,6 +230,32 @@ const DEFAULT_RECT: BoxRect = { x1: 35, y1: 45, x2: 65, y2: 55 };
    the earlier steps), so an alert never reads as a bare system notice. */
 const finDone = <Fin state="done" size={18} decorative className="text-settled" />;
 const finWorking = <Fin state="working" size={18} decorative className="text-primary" />;
+
+/* Upload a CSV back into the box mapping — the counterpart to Export CSV, for
+   edits made outside the UI (the practical path for large returns). The file
+   isn't parsed in this prototype; it acknowledges the upload the same way Export
+   acknowledges the download. */
+function UploadCsvButton() {
+  const ref = React.useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={ref}
+        type="file"
+        accept=".csv,text/csv"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) toast(`Importing ${file.name}…`, { icon: finWorking });
+          e.target.value = "";
+        }}
+      />
+      <Button variant="outline" size="sm" onClick={() => ref.current?.click()}>
+        <Upload /> Upload CSV
+      </Button>
+    </>
+  );
+}
 
 /* ── Status → pill classes (mapped = green, look = amber, nomatch = red) ─────── */
 
@@ -281,10 +339,11 @@ export function RulesView({ country }: { country: Country }) {
   // The open "Add a box" dialog: the pre-selected page index, or null for none.
   const [addBox, setAddBox] = React.useState<{ page: number | null } | null>(null);
   // A row open for editing with empty required cells (reported up by the box
-  // table) blocks Continue; the two footer dialogs are controlled off it.
+  // table). Every field is required, but this no longer blocks Continue — a
+  // return with no form has its boxes filled in by hand, so it's a warning shown
+  // in the approve dialog, and the expert can continue and come back to it.
   const [rowIncomplete, setRowIncomplete] = React.useState(false);
   const [approveOpen, setApproveOpen] = React.useState(false);
-  const [blockOpen, setBlockOpen] = React.useState(false);
 
   // Build the annotated forms at runtime so they reflect the expert's Step-3 forms
   // (kept editions, manually-added forms, page selections). Hydrated after mount so
@@ -328,6 +387,15 @@ export function RulesView({ country }: { country: Country }) {
         ...keepIdx.map((i) => (BOX_COLUMNS[i].key === "iso_code" ? iso : r[i])),
         placeholderRequired(r[nameI] ?? ""),
       ]);
+    // No two boxes may share a name — block a new box that collides with one.
+    const nameCol = keepIdx.map((i) => BOX_COLUMNS[i].key).indexOf("box_name");
+    if (nameCol >= 0 && baseRows.some((r) => (r[nameCol] ?? "").trim() === name.trim())) {
+      toast.error(`A box named “${name}” already exists`, {
+        description: "Give the new box a different name.",
+        icon: <TriangleAlert className="size-[18px] text-risk" aria-hidden />,
+      });
+      return;
+    }
     const row = [
       ...keepIdx
         .map((i) => BOX_COLUMNS[i])
@@ -408,13 +476,13 @@ export function RulesView({ country }: { country: Country }) {
                 <StepReviewPanel
                   code={country.code}
                   step={4}
-                  stepLabel="Form Annotations & Box Mapping"
+                  stepLabel="Form Annotations & Return Boxes"
                   country={country.name}
                 />
               )}
               <ReadOnlyFieldset active={readOnly} className="flex flex-col gap-8">
               <div className="flex flex-col gap-2">
-                <h2 className="text-xl font-semibold text-foreground">Form Annotations &amp; Box Mapping</h2>
+                <h2 className="text-xl font-semibold text-foreground">Form Annotations &amp; Return Boxes</h2>
               </div>
 
               {/* Return type picker */}
@@ -485,33 +553,9 @@ export function RulesView({ country }: { country: Country }) {
               >
                 Save changes
               </Button>
-              <Button onClick={() => (rowIncomplete ? setBlockOpen(true) : setApproveOpen(true))}>
+              <Button onClick={() => setApproveOpen(true)}>
                 Continue <ArrowRight />
               </Button>
-
-              {/* Required-field gate — a row left open with empty cells holds the
-                  step; every field has to be filled in before continuing. */}
-              <AlertDialog open={blockOpen} onOpenChange={setBlockOpen}>
-                <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
-                  <AlertDialogHeader className="gap-3">
-                    <div className="flex items-center gap-3">
-                      <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
-                      <AlertDialogTitle className="text-xl">
-                        Finish the row you&rsquo;re editing
-                      </AlertDialogTitle>
-                    </div>
-                    <AlertDialogDescription className="text-[15px] leading-relaxed">
-                      A box has empty fields. Every field is required — fill them in and save the row
-                      before continuing.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter className="-mx-6 -mb-6 p-6">
-                    <AlertDialogAction onClick={() => setBlockOpen(false)}>
-                      Back to the row
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
 
               <AlertDialog open={approveOpen} onOpenChange={setApproveOpen}>
                 <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
@@ -527,6 +571,18 @@ export function RulesView({ country }: { country: Country }) {
                       continues to Tax Rules Generation.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
+                  {/* A row left open with empty cells is a warning, not a block —
+                      a return with no form has its boxes filled in by hand, so the
+                      expert can continue and finish it before publish. */}
+                  {rowIncomplete && (
+                    <div className="flex items-start gap-2.5 rounded-lg border border-attention-edge bg-attention-quiet px-4 py-3 text-[13px] leading-relaxed text-attention-foreground">
+                      <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+                      <span>
+                        A box still has empty fields. Every field is required before{" "}
+                        {country.name} is published — you can continue now and finish it later.
+                      </span>
+                    </div>
+                  )}
                   <AlertDialogFooter className="-mx-6 -mb-6 p-6">
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction
@@ -540,7 +596,7 @@ export function RulesView({ country }: { country: Country }) {
                           code: country.code,
                           country: country.name,
                           step: 4,
-                          stepLabel: "Form Annotations & Box Mapping",
+                          stepLabel: "Form Annotations & Return Boxes",
                           submittedBy: EXPERT,
                           summary: `Form annotations & box mapping for ${country.name}`,
                           viewHref: `/countries/${country.code}/rules?view`,
@@ -1293,6 +1349,9 @@ function LineNo({ n }: { n?: number }) {
 /* ── The box-mapping card (tabs + table) ────────────────────────────────────── */
 
 const PAGE_SIZE = 10;
+/* A stable empty selection, so an unfiltered column header doesn't get a new Set
+   on every render. */
+const EMPTY_SET: Set<string> = new Set();
 
 function BoxMappingCard({
   returnType,
@@ -1329,6 +1388,19 @@ function BoxMappingCard({
   const [viewIdx, setViewIdx] = React.useState<number | null>(null);
   // Row selection (Mandatory fields tab) — a set of baseRows indices.
   const [selected, setSelected] = React.useState<Set<number>>(new Set());
+  // Per-column value filters, keyed by column index (reset when the view changes).
+  const [colFilters, setColFilters] = React.useState<Record<number, Set<string>>>({});
+  // The "apply this row to all filtered rows" confirm.
+  const [applyOpen, setApplyOpen] = React.useState(false);
+  // Columns the expert adds on the List Columns tab — name, type, and the value
+  // every row gets. Keyed by return type; only the List Columns tab can add them.
+  const [addedCols, setAddedCols] = React.useState<
+    Record<string, { name: string; type: ColumnType; value: string }[]>
+  >({});
+  const [addingCol, setAddingCol] = React.useState(false);
+  const [colName, setColName] = React.useState("");
+  const [colType, setColType] = React.useState<ColumnType>("text");
+  const [colValue, setColValue] = React.useState("");
 
   const counts: Record<TabKey, number> = {
     "field-map": (FIELD_MAP_BY_RETURN[returnType] ?? []).length,
@@ -1358,10 +1430,13 @@ function BoxMappingCard({
     }
     if (tab === "list-columns") {
       const allRows = LIST_COLUMNS_ROWS[returnType] ?? [];
-      const keepIdx = keptColumnIdx(LIST_COLUMNS_COLUMNS);
+      const keepIdx = keptColumnIdx(LIST_COLUMNS_COLUMNS, true);
+      // Columns the expert added land at the end, each with its given value in
+      // every row — the same shape the saved overrides carry (see addColumnNow).
+      const extra = addedCols[returnType] ?? [];
       return {
-        columns: keepIdx.map((i) => LIST_COLUMNS_COLUMNS[i]),
-        rows: allRows.map((r) => keepIdx.map((i) => r[i])),
+        columns: [...keepIdx.map((i) => LIST_COLUMNS_COLUMNS[i]), ...extra.map((c) => c.name)],
+        rows: allRows.map((r) => [...keepIdx.map((i) => r[i]), ...extra.map((c) => c.value)]),
         blurb: allRows.length
           ? `${allRows.length} list columns for ${returnType} — the columns a return's list rows carry.`
           : `No list columns for ${returnType}. Add one if this return needs a list.`,
@@ -1372,19 +1447,20 @@ function BoxMappingCard({
       // is_active is a backend flag — not shown here, so drop it alongside the
       // confidential id/date columns.
       const keepIdx = keptColumnIdx(MANDATORY_COLUMNS).filter((i) => MANDATORY_COLUMNS[i] !== "is_active");
-      // The data is grouped under a shared group name ("VAT Related Returns"), but
-      // the column should read as the return type picked in the dropdown above —
-      // show the selected return type in return_type_group, for every row.
+      // Mandatory template fields belong to a return-type GROUP (VAT Related
+      // Returns, Intrastat Dispatches, Intrastat Arrivals, One Stop Shop Returns),
+      // not a single return type — so return_type_group shows the data's own group,
+      // never the return type picked in the dropdown (e.g. "Annual VAT Return").
       return {
         columns: keepIdx.map((i) => MANDATORY_COLUMNS[i]),
-        rows: allRows.map((r) => keepIdx.map((i) => (MANDATORY_COLUMNS[i] === "return_type_group" ? returnType : r[i]))),
+        rows: allRows.map((r) => keepIdx.map((i) => r[i])),
         blurb: allRows.length
           ? `${allRows.length} mandatory template fields for ${returnType}.`
           : `No mandatory template fields for ${returnType}.`,
       };
     }
     const allRows = DROPDOWN_ROWS[returnType] ?? [];
-    const keepIdx = keptColumnIdx(DROPDOWN_COLUMNS);
+    const keepIdx = keptColumnIdx(DROPDOWN_COLUMNS, true);
     return {
       columns: keepIdx.map((i) => DROPDOWN_COLUMNS[i]),
       rows: allRows.map((r) => keepIdx.map((i) => r[i])),
@@ -1408,6 +1484,7 @@ function BoxMappingCard({
     setFilter("");
     setConfLevels(new Set());
     setSelected(new Set());
+    setColFilters({});
   }
 
   const isActiveIdx = active.columns.indexOf("is_active");
@@ -1437,10 +1514,17 @@ function BoxMappingCard({
     tab === "field-map"
       ? tallyConfidence(baseRows.map(fieldMapConfidence))
       : { high: 0, medium: 0, low: 0 };
+  // Each data column's distinct values, so a short-listed column (e.g. is_numeric,
+  // data_type) gets a funnel in its header. The is_active checkbox column is left
+  // out — it reads as a tick, not a value to pick from a list.
+  const facets = columnFacets(active.columns.length, baseRows);
+  const filterableCol = (ci: number) => ci !== isActiveIdx && isFilterable(facets[ci]);
   const filtered = baseRows
     .map((r, i) => ({ r, i }))
     .filter(({ r }) => !q || r.some((c) => c.toLowerCase().includes(q)))
-    .filter(({ r }) => tab !== "field-map" || matchesConfidence(fieldMapConfidence(r), confLevels));
+    .filter(({ r }) => tab !== "field-map" || matchesConfidence(fieldMapConfidence(r), confLevels))
+    .filter(({ r }) => matchesColumnFilters(r, colFilters));
+  const anyColFilter = Object.values(colFilters).some((s) => s.size > 0);
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const pageSafe = Math.min(page, pageCount - 1);
   const shown = filtered.slice(pageSafe * PAGE_SIZE, pageSafe * PAGE_SIZE + PAGE_SIZE);
@@ -1452,15 +1536,40 @@ function BoxMappingCard({
     setEditing(i);
     setDraft([...baseRows[i]]);
   }
+  // Box names must stay unique on the field map — each box is one row. Other tabs
+  // legitimately repeat a box name across its options or columns, so they aren't
+  // held to it.
+  const uniqueNames = tab === "field-map";
+  const nameTaken = (name: string, exceptIdx: number) =>
+    baseRows.some((r, idx) => idx !== exceptIdx && (r[nameIdx] ?? "").trim() === name.trim());
+  /** The next free `${stem}_copyN` for a duplicated box, so copies never collide. */
+  function uniqueCopyName(sourceName: string): string {
+    const stem = sourceName.trim().replace(/_copy\d*$/, "");
+    const taken = new Set(baseRows.map((r) => (r[nameIdx] ?? "").trim()));
+    let n = 1;
+    while (taken.has(`${stem}_copy${n}`)) n += 1;
+    return `${stem}_copy${n}`;
+  }
   function saveEdit() {
     if (editing === null) return;
+    const name = (draft[nameIdx] ?? "").trim();
+    // Block a save that would leave two boxes with the same name.
+    if (uniqueNames && name !== "" && nameTaken(name, editing)) {
+      toast.error(`A box named “${name}” already exists`, {
+        description: "Give this box a different name before saving.",
+        icon: <TriangleAlert className="size-[18px] text-risk" aria-hidden />,
+      });
+      return;
+    }
     commit(baseRows.map((r, idx) => (idx === editing ? draft : r)));
     setEditing(null);
     toast.success("Row updated", { icon: finDone });
   }
   function duplicate(i: number) {
     const copy = [...baseRows[i]];
-    if (copy[nameIdx]) copy[nameIdx] = `${copy[nameIdx]}_copy`;
+    if (copy[nameIdx] !== undefined && copy[nameIdx] !== "") {
+      copy[nameIdx] = uniqueNames ? uniqueCopyName(copy[nameIdx]) : `${copy[nameIdx]}_copy`;
+    }
     commit([...baseRows.slice(0, i + 1), copy, ...baseRows.slice(i + 1)]);
     setEditing(i + 1);
     setDraft([...copy]);
@@ -1476,6 +1585,66 @@ function BoxMappingCard({
     toast(`${name} removed`, { description: "It leaves the field map when you save.", icon: finDone });
   }
   const setDraftCell = (ci: number, v: string) => setDraft((d) => d.map((x, k) => (k === ci ? v : x)));
+
+  /** Sets (or clears) the value filter on a column, and returns to the first page. */
+  function setColFilter(ci: number, next: Set<string>) {
+    setColFilters((f) => {
+      const copy = { ...f };
+      if (next.size === 0) delete copy[ci];
+      else copy[ci] = next;
+      return copy;
+    });
+    setPage(0);
+  }
+
+  // The rows "Apply to all filtered" would write to — every filtered row but the
+  // one being edited (which is the source).
+  const applyTargets = editing === null ? [] : filtered.filter(({ i }) => i !== editing);
+
+  /** Copies the row being edited into every other filtered row, keeping each
+   *  row's own name so they stay distinct. The edit itself is saved too. */
+  function applyToFiltered() {
+    if (editing === null) return;
+    const source = draft;
+    const targets = new Set(applyTargets.map(({ i }) => i));
+    const prev = baseRows;
+    const next = baseRows.map((r, idx) => {
+      if (idx === editing) return source;
+      if (!targets.has(idx)) return r;
+      return r.map((cell, ci) => (ci === nameIdx ? cell : (source[ci] ?? cell)));
+    });
+    commit(next);
+    setEditing(null);
+    setApplyOpen(false);
+    const n = targets.size;
+    toast.success(`Applied to ${n} ${n === 1 ? "row" : "rows"}`, {
+      description: "The filtered rows now match this one — each keeps its own name.",
+      icon: finDone,
+      action: { label: "Undo", onClick: () => commit(prev) },
+    });
+  }
+
+  /* Adds a column to the List Columns table — the same flow as Step 5: it lands
+     at the end with the value given in every row, and the developer is alerted
+     since Comply's database needs the column before rules can use it. */
+  function addColumnNow() {
+    const name = colName.trim();
+    if (!name) return;
+    const letter = columnLetter(active.columns.length);
+    const extra = addedCols[returnType] ?? [];
+    setAddedCols((m) => ({ ...m, [returnType]: [...extra, { name, type: colType, value: colValue }] }));
+    // Widen any saved edits for this view so their cell count keeps matching the
+    // columns (unedited rows get the new cell from `active` on the next render).
+    setOverrides((o) => (key in o ? { ...o, [key]: o[key].map((r) => [...r, colValue]) } : o));
+    toast(`${name} added as column ${letter}`, {
+      description: `Developer alerted to add ${name} to the List Columns sheet. Comply's database needs the column before rules can use it.`,
+      icon: finDone,
+    });
+    setAddingCol(false);
+    setColName("");
+    setColType("text");
+    setColValue("");
+  }
 
   // Row selection (Mandatory fields tab).
   function toggleSelected(i: number, on: boolean) {
@@ -1544,9 +1713,30 @@ function BoxMappingCard({
                 aria-label="Search rows"
               />
             </div>
+            {/* Copy the row being edited into every other filtered row — set one
+                up, filter to the group it should match, then apply it to them all. */}
+            {editing !== null && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setApplyOpen(true)}
+                disabled={applyTargets.length === 0}
+              >
+                <Rows3 /> Apply to all filtered
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={() => toast("Exporting CSV…", { icon: finWorking })}>
               <Download /> Export CSV
             </Button>
+            {/* Upload the CSV back after editing it outside the UI — the escape
+                hatch for large returns too big to edit row-by-row here. Mirrors
+                the file-upload pattern used on the Tax Form Retrieval step. */}
+            <UploadCsvButton />
+            {tab === "list-columns" && (
+              <Button variant="outline" size="sm" onClick={() => setAddingCol(true)}>
+                <Columns3 /> Add column
+              </Button>
+            )}
             <Button size="sm" onClick={onAddBox}>
               <Plus /> Add box
             </Button>
@@ -1572,14 +1762,35 @@ function BoxMappingCard({
                 </span>
               </TableHead>
             )}
+            {/* Row-select pinned to the left edge (Mandatory tab), so it stays in
+                view as the table scrolls sideways — separate from the Actions. */}
+            {tab === "mandatory" && (
+              <TableHead scope="col" className="sticky left-0 z-10 h-auto w-px bg-card py-2.5 pl-5 pr-3 align-bottom">
+                <Checkbox
+                  checked={allSelected}
+                  onCheckedChange={(v) => (v === true ? selectAllRows() : setSelected(new Set()))}
+                  aria-label="Select all rows"
+                />
+              </TableHead>
+            )}
             {active.columns.map((c, i) => (
-              <TableHead key={c + i} scope="col" className={cn("h-auto py-2.5 align-bottom", i === 0 && tab !== "field-map" && "pl-5")}>
+              <TableHead key={c + i} scope="col" className={cn("h-auto py-2.5 align-bottom", i === 0 && tab !== "field-map" && tab !== "mandatory" && "pl-5")}>
                 {active.letters && active.letters[i] ? (
                   <span className="block text-[11px] font-normal text-muted-foreground/80" data-numeric>
                     {active.letters[i]}
                   </span>
                 ) : null}
-                <span className="block text-xs font-medium text-foreground">{c}</span>
+                {filterableCol(i) ? (
+                  <ColumnFilterHeader
+                    label={c}
+                    facet={facets[i]}
+                    active={colFilters[i] ?? EMPTY_SET}
+                    onChange={(next) => setColFilter(i, next)}
+                    className="text-xs font-medium text-foreground"
+                  />
+                ) : (
+                  <span className="block text-xs font-medium text-foreground">{c}</span>
+                )}
               </TableHead>
             ))}
             {/* Actions pinned to the right edge, so they stay in view as the
@@ -1592,12 +1803,14 @@ function BoxMappingCard({
         <TableBody>
           {shown.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={active.columns.length + 1 + (tab === "field-map" ? 1 : 0)} className="py-10 text-center text-muted-foreground">
+              <TableCell colSpan={active.columns.length + 1 + (tab === "field-map" || tab === "mandatory" ? 1 : 0)} className="py-10 text-center text-muted-foreground">
                 {q
                   ? "No rows match your search."
-                  : confLevels.size > 0
-                    ? "No boxes at this confidence level."
-                    : "Nothing here yet."}
+                  : anyColFilter
+                    ? "No rows match your filters."
+                    : confLevels.size > 0
+                      ? "No boxes at this confidence level."
+                      : "Nothing here yet."}
               </TableCell>
             </TableRow>
           ) : (
@@ -1618,8 +1831,17 @@ function BoxMappingCard({
                       </TableCell>
                     );
                   })()}
+                  {tab === "mandatory" && (
+                    <TableCell className="sticky left-0 z-10 bg-card pl-5 pr-3">
+                      <Checkbox
+                        checked={selected.has(i)}
+                        onCheckedChange={(v) => toggleSelected(i, v === true)}
+                        aria-label={`Select ${nameOf(i)}`}
+                      />
+                    </TableCell>
+                  )}
                   {cells.map((cell, ci) => (
-                    <TableCell key={ci} className={cn(ci === 0 && tab !== "field-map" && "pl-5")}>
+                    <TableCell key={ci} className={cn(ci === 0 && tab !== "field-map" && tab !== "mandatory" && "pl-5")}>
                       {ci === isActiveIdx ? (
                         <Checkbox
                           checked={cell === "1"}
@@ -1645,14 +1867,6 @@ function BoxMappingCard({
                   ))}
                   <TableCell className="sticky right-0 z-10 bg-card shadow-[inset_1px_0_0_var(--border)]">
                     <div className="flex items-center gap-0.5">
-                      {tab === "mandatory" && (
-                        <Checkbox
-                          className="mr-1.5"
-                          checked={selected.has(i)}
-                          onCheckedChange={(v) => toggleSelected(i, v === true)}
-                          aria-label={`Select ${nameOf(i)}`}
-                        />
-                      )}
                       {tab !== "mandatory" && (
                         <RowAction icon={FileText} label={`View ${nameOf(i)}`} onClick={() => setViewIdx(i)} />
                       )}
@@ -1757,6 +1971,94 @@ function BoxMappingCard({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Apply the edited row to every other filtered row. */}
+      <AlertDialog open={applyOpen} onOpenChange={setApplyOpen}>
+        <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
+          <AlertDialogHeader className="gap-3">
+            <div className="flex items-center gap-3">
+              <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+              <AlertDialogTitle className="text-xl">
+                Apply this row to {applyTargets.length} filtered{" "}
+                {applyTargets.length === 1 ? "row" : "rows"}?
+              </AlertDialogTitle>
+            </div>
+            <AlertDialogDescription className="text-[15px] leading-relaxed">
+              Every other row in the current filter takes this row&rsquo;s values — each keeps its
+              own name. Their fields are overwritten; you can undo it.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="-mx-6 -mb-6 p-6">
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={applyToFiltered}>
+              Apply to {applyTargets.length} {applyTargets.length === 1 ? "row" : "rows"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Add a column to the List Columns table — the same dialog as Step 5. */}
+      <Dialog
+        open={addingCol}
+        onOpenChange={(open) => {
+          setAddingCol(open);
+          if (!open) {
+            setColName("");
+            setColType("text");
+            setColValue("");
+          }
+        }}
+      >
+        <DialogContent className="gap-6 p-6 sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Add a column to the List Columns table</DialogTitle>
+            <DialogDescription>
+              It lands as column {columnLetter(active.columns.length)} with the value you give in
+              every row. Adding it alerts the developer — Comply&rsquo;s database needs the column
+              before rules can use it.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-4 py-1">
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-foreground">Column name</span>
+              <Input
+                value={colName}
+                onChange={(e) => setColName(e.target.value)}
+                placeholder="e.g. Reporting note"
+                autoFocus
+              />
+            </label>
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-foreground">Type</span>
+              <NativeSelect value={colType} onChange={(e) => setColType(e.target.value as ColumnType)}>
+                {(Object.keys(TYPE_LABELS) as ColumnType[]).map((t) => (
+                  <NativeSelectOption key={t} value={t}>
+                    {TYPE_LABELS[t]}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </label>
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-foreground">
+                Value for every row <span className="text-muted-foreground">(optional)</span>
+              </span>
+              <Input
+                value={colValue}
+                onChange={(e) => setColValue(e.target.value)}
+                placeholder="Left blank if empty"
+              />
+            </label>
+          </div>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="ghost">Cancel</Button>
+            </DialogClose>
+            <Button onClick={addColumnNow} disabled={!colName.trim()}>
+              Add column
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

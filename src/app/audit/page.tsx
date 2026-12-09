@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/sheet";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
+import { type DateRange } from "react-day-picker";
 import { Pager } from "@/components/pager";
 import {
   ScrollText,
@@ -45,12 +46,12 @@ import {
   RotateCw,
   Lock,
   Eye,
+  Building2,
 } from "lucide-react";
 import { countryName } from "@/lib/countries";
 import { PAGE_FRAME } from "@/lib/page-frame";
 import { FlagChip } from "@/components/flag-chip";
 import { PageHeader } from "@/components/page-header";
-import { Fin } from "@/components/brand/fin";
 import { useRole, ROLE_LABEL, type Role } from "@/lib/approvals";
 import { useMaintenance, maintenanceAuditEntries } from "../maintenance/maint-store";
 import { USERS } from "@/lib/team";
@@ -64,6 +65,7 @@ import {
   initialsOf,
   auditCountryCodes,
   auditUserNames,
+  hasWorkspaceEntries,
   byNewest,
   formatWhen,
   dayKey,
@@ -87,6 +89,13 @@ import {
    ─────────────────────────────────────────────────────────────────────────── */
 
 const ALL = "all";
+/* The Country filter's special value for workspace-level entries (no country). */
+const WORKSPACE = "__workspace__";
+
+/* A workspace-level entry has no country — it's a Configuration action. */
+function isWorkspace(e: AuditEntry): boolean {
+  return !e.countryCode;
+}
 
 /* Which seats carry Audit log View by default (R1). Tax Consultants and
    Developers can be granted it in Configuration; that wiring lives with the
@@ -111,6 +120,23 @@ function dayKeyOfDate(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+/* The compact label for the date-range trigger. Drops the year on the "from"
+   side when both ends share it, so a range reads "3 Dec – 5 Dec 2026". */
+function fmtDay(d: Date, withYear: boolean): string {
+  return d.toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    ...(withYear ? { year: "numeric" } : {}),
+  });
+}
+function dateRangeLabel(range?: DateRange): string {
+  if (!range?.from) return "Any date";
+  const { from, to } = range;
+  if (!to || dayKeyOfDate(to) === dayKeyOfDate(from)) return fmtDay(from, true);
+  const sameYear = from.getFullYear() === to.getFullYear();
+  return `${fmtDay(from, !sameYear)} – ${fmtDay(to, true)}`;
+}
+
 /* ── Cell primitives ────────────────────────────────────────────────────────── */
 
 /* Actor avatar — the person's profile picture (same source as the rest of the
@@ -125,6 +151,31 @@ function UserAvatar({ name, active = true }: { name: string; active?: boolean })
         {initialsOf(name)}
       </AvatarFallback>
     </Avatar>
+  );
+}
+
+/* The Country column's content for a row: a flag + name for country work, or a
+   neutral "Workspace" marker for a configuration action that belongs to no
+   country. Shared by the table row and the details panel. */
+function ScopeCell({ entry, size = 22 }: { entry: AuditEntry; size?: number }) {
+  if (isWorkspace(entry)) {
+    return (
+      <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
+        <span
+          style={{ width: size, height: size }}
+          className="flex shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
+        >
+          <Building2 className="size-3.5" aria-hidden />
+        </span>
+        <span className="truncate">Workspace</span>
+      </span>
+    );
+  }
+  return (
+    <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
+      <FlagChip code={entry.countryCode!} size={size} />
+      <span className="truncate">{countryName(entry.countryCode!)}</span>
+    </span>
   );
 }
 
@@ -277,10 +328,16 @@ function EntryDetails({ entry }: { entry: AuditEntry }) {
       {/* Summary — which country, which stage, and the action taken */}
       <div className="flex items-center justify-between gap-4 border-b border-border px-5 py-4">
         <div className="flex min-w-0 items-center gap-3">
-          <FlagChip code={entry.countryCode} size={38} />
+          {isWorkspace(entry) ? (
+            <span className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+              <Building2 className="size-5" aria-hidden />
+            </span>
+          ) : (
+            <FlagChip code={entry.countryCode!} size={38} />
+          )}
           <div className="min-w-0 leading-tight">
             <div className="truncate text-base font-medium text-foreground">
-              {countryName(entry.countryCode)}
+              {isWorkspace(entry) ? "Workspace" : countryName(entry.countryCode!)}
             </div>
             <div className="truncate text-sm text-muted-foreground">{STAGE_LABEL[entry.stage]}</div>
           </div>
@@ -384,7 +441,8 @@ export default function AuditLogPage() {
 
   const [country, setCountry] = React.useState<string>(ALL);
   const [user, setUser] = React.useState<string>(ALL);
-  const [date, setDate] = React.useState<Date | undefined>(undefined);
+  // A date range, not a single day (R4) — from/to inclusive, either side optional.
+  const [range, setRange] = React.useState<DateRange | undefined>(undefined);
   const [page, setPage] = React.useState(1);
   const [selected, setSelected] = React.useState<AuditEntry | null>(null);
 
@@ -429,33 +487,45 @@ export default function AuditLogPage() {
     countryName(a).localeCompare(countryName(b)),
   ), [allEntries]);
   const userNames = React.useMemo(() => auditUserNames(allEntries), [allEntries]);
+  const showWorkspace = React.useMemo(() => hasWorkspaceEntries(allEntries), [allEntries]);
 
-  const dateKey = date ? dayKeyOfDate(date) : undefined;
+  // Day-key bounds for the range filter. YYYY-MM-DD compares correctly as a
+  // string, so an entry falls in range when its day is ≥ from and ≤ to.
+  const fromKey = range?.from ? dayKeyOfDate(range.from) : undefined;
+  const toKey = range?.to ? dayKeyOfDate(range.to) : fromKey;
 
   const filtered = React.useMemo(() => {
-    return allEntries.filter(
-      (e) =>
-        (country === ALL || e.countryCode === country) &&
-        (user === ALL || e.user === user) &&
-        (!dateKey || dayKey(e.at) === dateKey),
-    ).sort(byNewest);
-  }, [allEntries, country, user, dateKey]);
+    return allEntries.filter((e) => {
+      if (country === WORKSPACE) {
+        if (!isWorkspace(e)) return false;
+      } else if (country !== ALL && e.countryCode !== country) {
+        return false;
+      }
+      if (user !== ALL && e.user !== user) return false;
+      if (fromKey || toKey) {
+        const k = dayKey(e.at);
+        if (fromKey && k < fromKey) return false;
+        if (toKey && k > toKey) return false;
+      }
+      return true;
+    }).sort(byNewest);
+  }, [allEntries, country, user, fromKey, toKey]);
 
   // Any filter change returns to page 1 so matches aren't hidden off-page (R4).
   React.useEffect(() => {
     setPage(1);
-  }, [country, user, dateKey]);
+  }, [country, user, fromKey, toKey]);
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const current = Math.min(page, pageCount);
   const start = (current - 1) * pageSize;
   const visible = filtered.slice(start, start + pageSize);
-  const filtersActive = country !== ALL || user !== ALL || !!date;
+  const filtersActive = country !== ALL || user !== ALL || !!range?.from;
 
   function clearFilters() {
     setCountry(ALL);
     setUser(ALL);
-    setDate(undefined);
+    setRange(undefined);
   }
 
   const rangeLabel =
@@ -474,7 +544,7 @@ export default function AuditLogPage() {
             </span>
             <h1 className="text-xl">You don&apos;t have access to the Audit log</h1>
             <p className="text-sm text-muted-foreground">
-              Audit log access is granted to Tax Experts and Administrators. You&apos;re signed in as
+              Audit log access is granted to Approvers and Administrators. You&apos;re signed in as
               a {ROLE_LABEL[role]} — ask an administrator to grant you access in Configuration.
             </p>
             <Button asChild className="mt-1">
@@ -492,7 +562,7 @@ export default function AuditLogPage() {
         {/* Header — the shared PageHeader, with the read-only pill as its action. */}
         <PageHeader
           title="Audit log"
-          subtitle="Every manual change and approval decision across country onboarding — who did it, on which stage, and when. System and AI actions aren't recorded here."
+          subtitle="Every manual change across country onboarding and workspace configuration — who did it, where, and when. System and AI actions aren't recorded here."
           action={
             <span className="mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground">
               <Lock className="size-3.5" /> Read-only
@@ -505,6 +575,13 @@ export default function AuditLogPage() {
           <div className="flex flex-wrap items-end gap-3">
             <SelectFilter label="Country" value={country} placeholder="All countries" onChange={setCountry}>
               <SelectItem value={ALL}>All countries</SelectItem>
+              {showWorkspace ? (
+                <SelectItem value={WORKSPACE}>
+                  <span className="flex items-center gap-2">
+                    <Building2 className="size-3.5 text-muted-foreground" /> Workspace
+                  </span>
+                </SelectItem>
+              ) : null}
               {countryCodes.map((code) => (
                 <SelectItem key={code} value={code}>
                   {countryName(code)}
@@ -526,34 +603,41 @@ export default function AuditLogPage() {
               ))}
             </SelectFilter>
 
-            {/* Date — a single day; combines with the other two */}
+            {/* Date — a range (from–to), inclusive; combines with the other two */}
             <div className="flex flex-col gap-1.5">
-              <label className="px-0.5 text-xs font-medium text-muted-foreground">Date</label>
+              <label className="px-0.5 text-xs font-medium text-muted-foreground">Date range</label>
               <Popover>
                 <PopoverTrigger asChild>
                   <Button
                     variant="outline"
-                    className={`h-9 w-[190px] justify-start bg-card font-normal ${
-                      date ? "text-foreground" : "text-muted-foreground"
+                    className={`h-9 w-[240px] justify-start bg-card font-normal ${
+                      range?.from ? "text-foreground" : "text-muted-foreground"
                     }`}
                   >
                     <CalendarDays className="text-muted-foreground" />
-                    {date
-                      ? date.toLocaleDateString(undefined, {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                        })
-                      : "Any date"}
+                    {dateRangeLabel(range)}
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent align="start" className="w-auto p-0">
                   <Calendar
-                    mode="single"
-                    selected={date}
-                    onSelect={setDate}
+                    mode="range"
+                    numberOfMonths={2}
+                    selected={range}
+                    onSelect={setRange}
                     autoFocus
                   />
+                  {range?.from ? (
+                    <div className="flex justify-end border-t border-border p-2">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 text-muted-foreground"
+                        onClick={() => setRange(undefined)}
+                      >
+                        <X /> Clear range
+                      </Button>
+                    </div>
+                  ) : null}
                 </PopoverContent>
               </Popover>
             </div>
@@ -661,16 +745,13 @@ export default function AuditLogPage() {
                             setSelected(entry);
                           }
                         }}
-                        aria-label={`${entry.action} on ${STAGE_LABEL[entry.stage]}, ${countryName(
-                          entry.countryCode,
-                        )}, by ${entry.user}`}
+                        aria-label={`${entry.action} on ${STAGE_LABEL[entry.stage]}, ${
+                          isWorkspace(entry) ? "Workspace" : countryName(entry.countryCode!)
+                        }, by ${entry.user}`}
                       >
-                        {/* Country */}
+                        {/* Country (or a Workspace marker for a config action) */}
                         <TableCell>
-                          <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
-                            <FlagChip code={entry.countryCode} size={22} />
-                            <span className="truncate">{countryName(entry.countryCode)}</span>
-                          </span>
+                          <ScopeCell entry={entry} />
                         </TableCell>
 
                         {/* User (name shown even when inactive) */}

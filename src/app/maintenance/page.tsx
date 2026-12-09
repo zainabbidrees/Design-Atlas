@@ -59,7 +59,7 @@ function MaintenanceInner() {
             </span>
             <h1 className="text-xl">You don&apos;t have access to Maintenance</h1>
             <p className="text-sm text-muted-foreground">
-              Maintenance is available to Tax Experts, Tax Consultants and Administrators. You&apos;re
+              Maintenance is available to Approvers, Editors and Administrators. You&apos;re
               signed in as a {ROLE_LABEL[role]} — ask an administrator to grant you access in
               Configuration.
             </p>

@@ -107,6 +107,10 @@ export type RetrievedForm = {
   notFound?: { message: string };
   noFormReason?: string; // skipped: carried with no form, and why
   addedManually?: boolean; // uploaded by the expert via "Add form", not retrieved
+  // The source file's format. PDF is the human-readable output; XML/TXT/CSV are
+  // machine submission files. Set on uploads; for retrieved forms it's derived
+  // from the pages (a Schema page ⇒ XML submission) so fixtures need no change.
+  sourceType?: "PDF" | "XML" | "TXT" | "CSV";
 };
 
 export type ReturnForm = {

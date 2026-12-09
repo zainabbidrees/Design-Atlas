@@ -10,6 +10,7 @@ import {
   type Confidence,
   type ConfidenceCounts,
 } from "@/components/confidence";
+import { ColumnFilterHeader, type ColumnFacet } from "@/components/column-filter";
 
 /** The sheet's column letters, so a cell can be traced back to the workbook. */
 export function columnLetter(index: number): string {
@@ -24,7 +25,7 @@ export function columnLetter(index: number): string {
 }
 
 /* Box references and rate codes keep tabular figures so they sit in step. */
-const NUMERIC = /return box|^Rate$|^Code$|Hungary|date/i;
+const NUMERIC = /return box|^Rate$|^Code$|Percentage|date/i;
 
 /* Generous gutters between columns, and the table always spans the card: a
    short sheet like Rates spreads across the width rather than huddling left. */
@@ -65,6 +66,7 @@ export function RuleSheet({
   onDeleteColumn,
   confidenceOf,
   confidenceFilter,
+  columnFilter,
 }: {
   columns: readonly string[];
   /** How sure Fin is of a generated row, from the row's own cells — a pinned
@@ -78,6 +80,14 @@ export function RuleSheet({
     active: Set<Confidence>;
     onChange: (next: Set<Confidence>) => void;
     counts: ConfidenceCounts;
+  };
+  /** Turns a column's header into a value filter when its values fall into a
+      short list. `facet(i)` is that column's distinct values, or null to leave it
+      plain; the parent owns the selection and does the row filtering. */
+  columnFilter?: {
+    facet: (col: number) => ColumnFacet | null;
+    active: (col: number) => Set<string>;
+    onChange: (col: number, next: Set<string>) => void;
   };
   /** For a column the expert added, what it holds — shown under its name;
       undefined for the sheet's own columns. */
@@ -175,10 +185,21 @@ export function RuleSheet({
                 </span>
                 {(() => {
                   const addc = addedColumn?.(col);
+                  const facet = columnFilter?.facet(i) ?? null;
                   return (
                     <span className="flex items-end gap-1.5">
                       <span>
-                        <span className="block text-[12px] leading-4 text-muted-foreground">{col}</span>
+                        {facet ? (
+                          <ColumnFilterHeader
+                            label={col}
+                            facet={facet}
+                            active={columnFilter!.active(i)}
+                            onChange={(next) => columnFilter!.onChange(i, next)}
+                            className="text-[12px] leading-4 text-muted-foreground"
+                          />
+                        ) : (
+                          <span className="block text-[12px] leading-4 text-muted-foreground">{col}</span>
+                        )}
                         {addc?.typeLabel && (
                           <span className="block text-[11px] leading-4 text-muted-foreground/70">
                             {addc.typeLabel}

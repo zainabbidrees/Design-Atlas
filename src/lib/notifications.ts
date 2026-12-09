@@ -64,7 +64,7 @@ export const ROLE_NOTIFICATIONS: Record<Role, Notification[]> = {
     {
       id: "c-2",
       title: "Changes requested",
-      body: "Elena Fischer sent back Germany · Form Annotations & Box Mapping with a note.",
+      body: "Elena Fischer sent back Germany · Form Annotations & Return Boxes with a note.",
       time: "3h ago",
       bucket: "today",
       icon: "rejected",
@@ -196,7 +196,7 @@ export const ROLE_NOTIFICATIONS: Record<Role, Notification[]> = {
     {
       id: "a-2",
       title: "Screen awaiting review",
-      body: "Netherlands · Return Types is pending with the Tax Expert group.",
+      body: "Netherlands · Return Types is pending with the Approver group.",
       time: "2h ago",
       bucket: "today",
       icon: "pending",
@@ -214,7 +214,7 @@ export const ROLE_NOTIFICATIONS: Record<Role, Notification[]> = {
     {
       id: "a-4",
       title: "Permissions updated",
-      body: "Audit log access was limited to the Tax Expert and Administrator roles.",
+      body: "Audit log access was limited to the Approver and Administrator roles.",
       time: "2d ago",
       bucket: "week",
       icon: "system",

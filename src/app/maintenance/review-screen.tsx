@@ -13,6 +13,8 @@ import {
   Upload,
   Sparkles,
   ArrowRight,
+  Layers,
+  CalendarClock,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -48,6 +50,8 @@ import {
   CHANGE_TYPE_LABEL,
   allDecided,
   acceptedCount,
+  needsNewRuleSet,
+  validFromLabel,
   fmtDateTime,
   fmtDate,
   type Decision,
@@ -121,7 +125,7 @@ export function ReviewScreen({
   const statusMsg = !everyDecided
     ? "Decide every change to continue."
     : needsApproval && run.approval !== "approved"
-      ? "All changes decided — send to a Tax Expert for approval."
+      ? "All changes decided — send to an Approver for approval."
       : "All changes decided — ready to publish.";
 
   // View in depth (R7) replaces the list.
@@ -236,7 +240,7 @@ export function ReviewScreen({
                 className="gap-1.5"
                 onClick={() => {
                   sendForApproval(code, runId, role, note.trim());
-                  toast.success("Sent to a Tax Expert for approval.");
+                  toast.success("Sent to an Approver for approval.");
                   onBack();
                 }}
               >
@@ -263,7 +267,7 @@ export function ReviewScreen({
             </span>
           ) : approveMode ? null : readOnly && waiting ? (
             <span className="flex items-center gap-2 text-sm text-primary">
-              <Lock className="size-4" /> Waiting for Tax Expert approval.
+              <Lock className="size-4" /> Waiting for Approver sign-off.
             </span>
           ) : allKept ? (
             <span className="text-sm text-muted-foreground">
@@ -348,6 +352,7 @@ export function ReviewScreen({
                     <span className="break-words">
                       <Value v={ch.updated} />
                     </span>
+                    {needsNewRuleSet(ch) ? <NewRuleSetChip change={ch} /> : null}
                   </TableCell>
                   <TableCell className="px-6 py-4 align-top">
                     <DecisionCell decision={ch.decision} />
@@ -463,6 +468,8 @@ function ContextDrawer({
                 </div>
               </div>
 
+              {needsNewRuleSet(change) ? <RuleSetNote change={change} /> : null}
+
               <a
                 href={change.sourceUrl}
                 target="_blank"
@@ -483,6 +490,49 @@ function ContextDrawer({
 function Value({ v }: { v: string | null }) {
   if (v === null || v === "") return <span className="text-muted-foreground/60">—</span>;
   return <span>{v}</span>;
+}
+
+/* The recommendation chip under a newly-required box/form: accepting it creates a
+   new rule-set version effective from its period, not an edit to the current set. */
+function NewRuleSetChip({ change }: { change: MaintChange }) {
+  return (
+    <span className="mt-2 flex w-fit items-center gap-1 rounded-full bg-brand-quiet px-2 py-0.5 text-[11px] font-medium text-primary">
+      <Layers className="size-3" aria-hidden /> New rule set
+      {change.validFrom ? <> · from {validFromLabel(change)}</> : null}
+    </span>
+  );
+}
+
+/* The fuller explanation of the new-rule-set recommendation, for the detail
+   drawer: why a new set rather than an in-place edit, and from which period. */
+function RuleSetNote({ change }: { change: MaintChange }) {
+  const kind =
+    change.area === "tax-forms" || change.area === "return-types" ? "form" : "box";
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-brand-edge bg-brand-quiet/60 p-4">
+      <span className="flex items-center gap-2 text-sm font-medium text-primary">
+        <Layers className="size-4 shrink-0" aria-hidden /> Recommendation — create a new rule set
+      </span>
+      <p className="text-sm leading-relaxed text-foreground">
+        This {kind} is newly required. Accepting it creates a new mapping-rule set
+        {change.validFrom ? (
+          <>
+            {" "}
+            effective from <span className="font-medium">{validFromLabel(change)}</span>
+          </>
+        ) : null}
+        , rather than editing the current rules. The existing set stays valid for
+        earlier periods, so returns for those periods keep filing on the form
+        version in force then.
+      </p>
+      {change.validFrom ? (
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <CalendarClock className="size-3.5 shrink-0" aria-hidden /> Effective from{" "}
+          {validFromLabel(change)}
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 function ChangeTypeBadge({ type }: { type: ChangeType }) {

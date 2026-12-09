@@ -4,7 +4,7 @@
  *
  * Maintenance re-checks each PUBLISHED country against the internet, on a
  * schedule or on demand, and surfaces the changes an AI found across the four
- * onboarding areas (Return Types, Tax Forms, Form Annotations & Box Mapping, Tax
+ * onboarding areas (Return Types, Tax Forms, Form Annotations & Return Boxes, Tax
  * Rules). Each change needs a decision — Accept or Keep original — and accepted,
  * approved, published changes are written back into the country's onboarded data.
  *
@@ -70,7 +70,7 @@ export type Area = "return-types" | "tax-forms" | "box-mapping" | "tax-rules";
 export const AREA_LABEL: Record<Area, string> = {
   "return-types": "Return Types",
   "tax-forms": "Tax Forms",
-  "box-mapping": "Form Annotations & Box Mapping",
+  "box-mapping": "Form Annotations & Return Boxes",
   "tax-rules": "Tax Rules Generation",
 };
 
@@ -106,6 +106,12 @@ export type MaintChange = {
   /** R8 — an accepted change to a box's English calculation flags that Query
      Builder row as "Calculation changed". Carries the box id to flag. */
   flagsCalcBoxId?: string;
+  /** The period a newly-required box or form takes effect from (ISO date). Forms
+     and mapping rules are valid for a period, so a new box/form isn't edited into
+     the current rules — accepting it creates a new rule-set version effective
+     from this date, leaving the historical set intact for earlier periods. Set
+     on "added" changes; absent on edits to an existing rule. */
+  validFrom?: string;
 };
 
 export type RunStatus =
@@ -186,6 +192,23 @@ export const TABLE_STATUS_TONE: Record<TableStatus, string> = {
   "ready-to-publish": "bg-settled-quiet text-settled-foreground",
   applied: "bg-settled-quiet text-settled-foreground",
 };
+
+/* ── Period-aware rule sets ───────────────────────────────────────────────────
+   Forms and mapping rules are valid for a period. A newly-required box or form
+   therefore can't just be added to the current rules — the current rules must
+   keep working for historical periods, filed on the form version that was valid
+   then. So an "added" change recommends creating a NEW rule-set version effective
+   from its period, rather than editing the existing set. Edits to an existing
+   rule (a changed deadline, rate or calculation) stay in place; only additions
+   spawn a new set. */
+export function needsNewRuleSet(ch: MaintChange): boolean {
+  return ch.changeType === "added";
+}
+
+/** The effective-from label for a change that spawns a new rule set, or "—". */
+export function validFromLabel(ch: MaintChange): string {
+  return ch.validFrom ? fmtDate(ch.validFrom) : "—";
+}
 
 /** The latest run for a country, or null if it has never run. */
 export function latestRun(c: MaintCountry): MaintRun | null {

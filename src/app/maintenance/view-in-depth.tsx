@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ChevronLeft, ExternalLink, Check, Undo2, Plus, Minus, Pencil } from "lucide-react";
+import { ChevronLeft, ExternalLink, Check, Undo2, Plus, Minus, Pencil, Layers, CalendarClock } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +11,8 @@ import {
   AREA_LABEL,
   CHANGE_TYPE_LABEL,
   fmtDate,
+  needsNewRuleSet,
+  validFromLabel,
   type MaintChange,
   type Area,
   type Decision,
@@ -83,6 +85,34 @@ export function ViewInDepth({
           >
             <ExternalLink className="size-3" /> {change.sourceLabel} · {fmtDate(change.foundAt)}
           </a>
+
+          {needsNewRuleSet(change) ? (
+            <div
+              className="flex flex-col gap-2 rounded-lg border border-brand-edge bg-brand-quiet/60 p-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <span className="flex items-center gap-2 text-sm font-medium text-primary">
+                <Layers className="size-4 shrink-0" aria-hidden /> Creates a new rule set
+              </span>
+              <p className="text-sm leading-relaxed text-foreground">
+                This {change.area === "tax-forms" || change.area === "return-types" ? "form" : "box"}{" "}
+                is newly required, so accepting it creates a new rule-set version
+                {change.validFrom ? (
+                  <>
+                    {" "}
+                    effective from <span className="font-medium">{validFromLabel(change)}</span>
+                  </>
+                ) : null}
+                . The current rules stay valid for earlier periods.
+              </p>
+              {change.validFrom ? (
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <CalendarClock className="size-3.5 shrink-0" aria-hidden /> Effective from{" "}
+                  {validFromLabel(change)}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
 
           {canDecide && change.decision === "pending" ? (
             <div className="flex items-center gap-2 pt-1" onClick={(e) => e.stopPropagation()}>

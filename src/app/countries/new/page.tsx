@@ -22,12 +22,18 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from "@/components/ui/select";
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+} from "@/components/ui/popover";
+import {
+  Command,
+  CommandInput,
+  CommandList,
+  CommandEmpty,
+  CommandGroup,
+  CommandItem,
+} from "@/components/ui/command";
 import {
   Dialog,
   DialogTrigger,
@@ -78,7 +84,10 @@ import {
   UploadCloud,
   FileText,
   X,
+  Check,
+  Search,
 } from "lucide-react";
+import { countryMeta } from "@/lib/countries";
 
 /* Step 1 — Select Country. Pick a jurisdiction; the agent researches it (the
    AgentWorking run), then hands back what it found: the sources it consulted,
@@ -582,20 +591,13 @@ function OnboardCountryInner() {
 
                   <div className="flex flex-col gap-2">
                     <Label htmlFor="jur">Jurisdiction</Label>
-                    {/* Start research lives in the sticky bottom bar, consistent
-                        with every other phase and step. */}
-                    <Select value={code} onValueChange={setCode}>
-                      <SelectTrigger id="jur" className="w-full sm:w-80">
-                        <SelectValue placeholder="Select a country…" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {available.map((j) => (
-                          <SelectItem key={j.code} value={j.code}>
-                            {j.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    {/* Searchable combobox — the list can run long, so you type to
+                        filter rather than scroll. Start research lives in the
+                        sticky bottom bar, consistent with every other step. */}
+                    <JurisdictionPicker value={code} options={available} onChange={setCode} />
+                    {/* The reference data the countries table carries for the
+                        picked jurisdiction — values to confirm. */}
+                    <CountryMetaStrip code={code} />
                   </div>
                 </div>
               </div>
@@ -1017,6 +1019,97 @@ function OnboardCountryInner() {
           </footer>
       </SidebarInset>
     </SidebarProvider>
+  );
+}
+
+/* ── Jurisdiction picker — a searchable combobox (cmdk) so a long country list is
+      typed-to-filter, not scrolled. Each row carries its ISO code, and non-EU
+      jurisdictions are flagged inline. ─────────────────────────────────────────── */
+function JurisdictionPicker({
+  value,
+  options,
+  onChange,
+}: {
+  value: string;
+  options: { code: string; name: string }[];
+  onChange: (code: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const current = options.find((j) => j.code === value) ?? null;
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          id="jur"
+          variant="outline"
+          role="combobox"
+          aria-expanded={open}
+          aria-label="Search jurisdictions"
+          className="w-full justify-between font-normal sm:w-[28rem]"
+        >
+          {current ? (
+            <span className="truncate">{current.name}</span>
+          ) : (
+            <span className="inline-flex items-center gap-2 text-muted-foreground">
+              <Search className="size-4" /> Select a country…
+            </span>
+          )}
+          <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-(--radix-popover-trigger-width) p-0" align="start">
+        <Command>
+          <CommandInput placeholder="Search countries…" />
+          <CommandList>
+            <CommandEmpty>No country matches.</CommandEmpty>
+            <CommandGroup>
+              {options.map((j) => (
+                <CommandItem
+                  key={j.code}
+                  value={`${j.name} ${j.code}`}
+                  onSelect={() => {
+                    onChange(j.code);
+                    setOpen(false);
+                  }}
+                >
+                  {j.name}
+                  {value === j.code && <Check className="ml-auto size-4" />}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/* ── Country reference strip — the standing data the countries table carries for
+      the picked jurisdiction (ISO code · currency · VAT prefix · EU status), laid
+      out so each value reads cleanly for review. ───────────────────────────────── */
+function CountryMetaStrip({ code }: { code: string }) {
+  const m = code ? countryMeta(code) : null;
+  if (!m) return null;
+  const items = [
+    { label: "ISO code", value: code.toUpperCase() },
+    { label: "Currency", value: m.currency ?? "—" },
+    { label: "VAT prefix", value: m.vatPrefix },
+    { label: "EU", value: m.euMember ? "Member state" : "Non-EU" },
+  ];
+  return (
+    <dl className="mt-1 flex w-full items-start gap-x-8 rounded-lg border border-border bg-muted/40 px-4 py-3 sm:w-[28rem]">
+      {items.map((it) => (
+        <div key={it.label} className="flex shrink-0 flex-col gap-0.5">
+          <dt className="whitespace-nowrap text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+            {it.label}
+          </dt>
+          <dd className="whitespace-nowrap text-sm font-medium text-foreground" data-numeric>
+            {it.value}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

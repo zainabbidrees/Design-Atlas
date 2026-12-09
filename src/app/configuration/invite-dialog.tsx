@@ -12,9 +12,15 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { RadioGroup } from "@/components/ui/radio-group";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import { CircleAlert, Check, Eye, EyeOff } from "lucide-react";
+import { CircleAlert, Eye, EyeOff } from "lucide-react";
 import {
   INVITABLE_ROLES,
   ROLE_LABEL,
@@ -232,53 +238,35 @@ export function InviteDialog({
             ) : null}
           </div>
 
-          {/* Role — radio cards */}
+          {/* Role — dropdown */}
           <div className="flex flex-col gap-2">
-            <Label>Role</Label>
-            <RadioGroup
-              value={role}
-              onValueChange={(v) => setRole(v as RoleId)}
-              className="gap-2"
-              aria-invalid={!!roleError}
-              aria-describedby={roleError ? "invite-role-error" : "invite-role-help"}
-            >
-              {INVITABLE_ROLES.map((r) => {
-                const checked = role === r;
-                return (
-                  <label
-                    key={r}
-                    className={`flex cursor-pointer items-start gap-3 rounded-lg border px-3.5 py-3 transition-colors ${
-                      checked
-                        ? "border-brand-edge bg-brand-quiet"
-                        : "border-border hover:border-foreground/20 hover:bg-muted/50"
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="invite-role"
-                      value={r}
-                      checked={checked}
-                      onChange={() => setRole(r)}
-                      className="sr-only"
-                    />
-                    <span
-                      aria-hidden
-                      className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border ${
-                        checked ? "border-primary bg-primary text-primary-foreground" : "border-input"
-                      }`}
-                    >
-                      {checked ? <Check className="size-3" strokeWidth={3} /> : null}
-                    </span>
-                    <span className="flex flex-col gap-0.5">
+            <Label htmlFor="invite-role">Role</Label>
+            <Select value={role} onValueChange={(v) => setRole(v as RoleId)}>
+              <SelectTrigger
+                id="invite-role"
+                className="bg-card"
+                aria-invalid={!!roleError}
+                aria-describedby={roleError ? "invite-role-error" : "invite-role-help"}
+              >
+                {role ? (
+                  <span className="text-sm font-medium text-foreground">{ROLE_LABEL[role]}</span>
+                ) : (
+                  <SelectValue placeholder="Choose a role" />
+                )}
+              </SelectTrigger>
+              <SelectContent>
+                {INVITABLE_ROLES.map((r) => (
+                  <SelectItem key={r} value={r} className="py-2">
+                    <span className="flex flex-col gap-0.5 text-left">
                       <span className="text-sm font-medium text-foreground">{ROLE_LABEL[r]}</span>
                       <span className="text-xs leading-relaxed text-muted-foreground">
                         {ROLE_DESCRIPTION[r]}
                       </span>
                     </span>
-                  </label>
-                );
-              })}
-            </RadioGroup>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             {roleError ? (
               <p
                 id="invite-role-error"

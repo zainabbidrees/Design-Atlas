@@ -22,7 +22,7 @@ import {
 
 /* ── Confidence ────────────────────────────────────────────────────────────────
    One shared way to show how sure Fin is of a value it filled, used on every step
-   where the agent fills data: Return Types, Form Annotations & Box Mapping, Tax
+   where the agent fills data: Return Types, Form Annotations & Return Boxes, Tax
    Rules Generation and the Query Builder. Three levels sit on the product's own
    meaning layer — high = settled (green), medium = attention (amber), low = risk
    (red) — and never rest on colour alone: each carries its word and a dot, with

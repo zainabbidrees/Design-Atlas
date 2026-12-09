@@ -5,9 +5,9 @@
  * "N/A", "NUL" and blanks included — so a cell traces straight back to it.
  *
  * Three departures from the sheet, all deliberate:
- * - The rates sheet heads its value column "Bulgaria"; the values are
- *   Hungary's (27 / 18 / 5 %), so the header is a leftover from the template
- *   it was copied from, corrected here.
+ * - The rates sheet heads its value column "Bulgaria"; the values are the rate
+ *   percentages (27 / 18 / 5 %), so the header — a leftover from the template it
+ *   was copied from — is corrected here to "Percentage".
  * - The rates sheet's two instruction lines are not rates. They are kept as
  *   RATE_NOTES, shown under the table rather than as rows in it.
  * - The sheet leaves return_box_name blank. It is filled here, derived from
@@ -22,7 +22,7 @@
 export const RATES_COLUMNS = [
   "Rate",
   "Code",
-  "Hungary",
+  "Percentage",
   "Start date",
   "End date"
 ] as const;

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ChevronLeft, Sparkles, Loader2, CheckCheck, X, CircleAlert } from "lucide-react";
+import { ChevronLeft, Sparkles, Loader2, CheckCheck, X, CircleAlert, RotateCcw, Pencil } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Pager } from "@/components/pager";
@@ -86,6 +86,16 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
   );
   const [sql, setSql] = React.useState<Record<string, string>>(initial);
   const [saved, setSaved] = React.useState<Record<string, string>>(initial);
+  // The plain-English calculation each row carries is the AI's reading of the
+  // box. It's editable here: an editor who disagrees adjusts it, and Generate
+  // writes the SQL from the adjusted calculation (R: "if the user does not agree
+  // with what is in Calculation, have that value adjusted before generating").
+  const initialCalc = React.useMemo(
+    () => Object.fromEntries(rows.map((r) => [r.id, r.english])),
+    [rows],
+  );
+  const [calc, setCalc] = React.useState<Record<string, string>>(initialCalc);
+  const [savedCalc, setSavedCalc] = React.useState<Record<string, string>>(initialCalc);
   const [selected, setSelected] = React.useState<ReadonlySet<string>>(new Set());
   const [generating, setGenerating] = React.useState<ReadonlySet<string>>(new Set());
   const [status, setStatus] = React.useState<QBStatus>(fx.status);
@@ -122,7 +132,16 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
   const paged = visible.slice((pageNow - 1) * PAGE_SIZE, pageNow * PAGE_SIZE);
   React.useEffect(() => setPage(1), [filter, sqlFilter]);
 
-  const dirty = rows.some((r) => (sql[r.id] ?? "") !== (saved[r.id] ?? ""));
+  const dirty = rows.some(
+    (r) =>
+      (sql[r.id] ?? "") !== (saved[r.id] ?? "") ||
+      (calc[r.id] ?? "") !== (savedCalc[r.id] ?? ""),
+  );
+  // A calculation an editor has changed from the AI's original reading.
+  const calcEdited = (id: string) => {
+    const orig = initialCalc[id] ?? "";
+    return (calc[id] ?? "") !== orig;
+  };
   const allHaveSql = rows.every((r) => (sql[r.id] ?? "").trim() !== "");
   // A flagged row stops blocking once its changed calculation has been reviewed.
   const changedCount = rows.filter((r) => r.calcChanged && !reviewed.has(r.id)).length;
@@ -141,6 +160,15 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
 
   function setRowSql(id: string, value: string) {
     setSql((prev) => ({ ...prev, [id]: value }));
+  }
+
+  function setRowCalc(id: string, value: string) {
+    setCalc((prev) => ({ ...prev, [id]: value }));
+  }
+
+  /* Put a row's calculation back to the AI's original reading. */
+  function resetCalc(id: string) {
+    setCalc((prev) => ({ ...prev, [id]: initialCalc[id] ?? "" }));
   }
 
   function toggleRow(id: string) {
@@ -188,20 +216,30 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
         const next = { ...prev };
         for (const id of ids) {
           const row = rows.find((r) => r.id === id);
-          if (row) next[id] = row.sql;
+          if (!row) continue;
+          // Generate from the row's calculation. When an editor has adjusted it,
+          // the SQL is written from that adjusted reading — carried as a leading
+          // comment so it's clear the human-corrected calculation drove it.
+          next[id] = calcEdited(id)
+            ? `-- Calculation (adjusted): ${(calc[id] ?? "").trim()}\n${row.sql}`
+            : row.sql;
         }
         return next;
       });
       setGenerating(new Set());
       setSelected(new Set());
+      const adjusted = ids.filter(calcEdited).length;
       toast.success(`Generated ${ids.length} ${ids.length === 1 ? "query" : "queries"}`, {
-        description: "Not saved yet — review, then Save.",
+        description: adjusted
+          ? `${adjusted} written from an adjusted calculation. Not saved yet — review, then Save.`
+          : "Not saved yet — review, then Save.",
       });
     }, 1400);
   }
 
   function onSave() {
     setSaved({ ...sql });
+    setSavedCalc({ ...calc });
     toast.success("Draft saved", {
       description: isDeveloper
         ? "Your review counts as verified."
@@ -398,8 +436,34 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
                         </div>
                       )}
                     </TableCell>
-                    <TableCell className="px-6 py-4 text-[14px] text-muted-foreground">
-                      {r.english}
+                    <TableCell className="px-6 py-4 align-top">
+                      {readOnly ? (
+                        <span className="text-[14px] text-muted-foreground">{calc[r.id] ?? r.english}</span>
+                      ) : (
+                        <div className="flex flex-col gap-1.5">
+                          <Textarea
+                            value={calc[r.id] ?? ""}
+                            onChange={(e) => setRowCalc(r.id, e.target.value)}
+                            aria-label={`Calculation for ${r.boxName}`}
+                            spellCheck={false}
+                            className="min-h-[3.5rem] resize-y text-[13.5px] leading-relaxed"
+                          />
+                          {calcEdited(r.id) ? (
+                            <div className="flex items-center gap-2">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-attention-quiet px-2 py-0.5 text-[11px] font-medium text-attention-foreground">
+                                <Pencil className="size-3" aria-hidden /> Adjusted
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => resetCalc(r.id)}
+                                className="inline-flex items-center gap-1 rounded-sm text-[11px] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                              >
+                                <RotateCcw className="size-3" aria-hidden /> Reset
+                              </button>
+                            </div>
+                          ) : null}
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="px-6 py-3">
                       {isGen ? (

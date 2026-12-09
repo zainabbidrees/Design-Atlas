@@ -523,7 +523,7 @@ function AdminApprovals({ requests }: { requests: ApprovalRequest[] }) {
             Welcome back, {me.name.split(" ")[0]}.
           </h1>
           <p className="text-[15px] text-muted-foreground">
-            Every country in the approval process, across the Tax Expert and Developer groups.
+            Every country in the approval process, across the Approver and Developer groups.
           </p>
         </div>
       </div>

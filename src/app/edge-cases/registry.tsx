@@ -449,7 +449,7 @@ export const CATALOG: EdgeCategory[] = [
         status: "built",
         preview: (
           <Stage>
-            <ReadOnlyBanner role="Tax Expert" className="max-w-2xl" />
+            <ReadOnlyBanner role="Approver" className="max-w-2xl" />
           </Stage>
         ),
       },
@@ -840,7 +840,7 @@ export const CATALOG: EdgeCategory[] = [
         status: "spec",
         preview: (
           <Stage>
-            <ReadOnlyBanner role="Tax Expert" className="max-w-2xl" />
+            <ReadOnlyBanner role="Approver" className="max-w-2xl" />
           </Stage>
         ),
       },
