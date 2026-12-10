@@ -1602,6 +1602,9 @@ function parseEopOffset(value: string): { months: string; days: string; before: 
    format — a lone deadline round-trips exactly as before. */
 const EOP_SEP = " · ";
 
+// A return can carry at most this many EOP deadlines.
+const MAX_EOP = 7;
+
 type EopEntry = { months: string; days: string; before: boolean };
 
 function formatEopList(entries: EopEntry[]): string {
@@ -1652,84 +1655,95 @@ function DeadlineOffsetInput({
   };
   const setAt = (i: number, patch: Partial<EopEntry>) =>
     commit(entries.map((e, idx) => (idx === i ? { ...e, ...patch } : e)));
+  // A return can carry up to MAX_EOP deadlines — no more.
   const addEntry = () =>
-    commit([...entries, { months: "", days: "", before: false }]);
+    commit(
+      entries.length < MAX_EOP ? [...entries, { months: "", days: "", before: false }] : entries,
+    );
   const removeAt = (i: number) =>
     commit(entries.length > 1 ? entries.filter((_, idx) => idx !== i) : entries);
-
-  const preview = formatEopList(entries);
+  const atMax = entries.length >= MAX_EOP;
 
   return (
-    <div className="flex flex-col gap-2.5">
-      {entries.map((e, i) => (
-        <div key={i} className="flex flex-col gap-2">
-          <div className="flex items-center gap-2">
-            <span className="shrink-0 text-sm text-muted-foreground">
-              EOP {e.before ? "−" : "+"}
-            </span>
-            <Input
-              id={`${idBase}-${i}-months`}
-              inputMode="numeric"
-              value={e.months}
-              placeholder="0"
-              onChange={(ev) => setAt(i, { months: clamp(ev.target.value, 12) })}
-              className="h-8 flex-1 text-sm"
-              aria-label="Months"
-            />
-            <span className="shrink-0 text-sm text-muted-foreground">Months</span>
-            <Input
-              id={`${idBase}-${i}-days`}
-              inputMode="numeric"
-              value={e.days}
-              placeholder="0"
-              onChange={(ev) => setAt(i, { days: clamp(ev.target.value, 30) })}
-              className="h-8 flex-1 text-sm"
-              aria-label="Days"
-            />
-            <span className="shrink-0 text-sm text-muted-foreground">Days</span>
-            {/* Remove this deadline — only when there's more than one to remove */}
-            {entries.length > 1 ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                onClick={() => removeAt(i)}
-                aria-label={`Remove deadline ${i + 1}`}
-                className="size-8 shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
-              >
-                <X className="size-4" />
-              </Button>
-            ) : null}
+    <div className="flex flex-col gap-3.5">
+      {entries.map((e, i) => {
+        // Each row echoes its own resolved deadline, right beneath its fields.
+        const rowPreview =
+          e.months.trim() !== "" || e.days.trim() !== ""
+            ? formatEopOffset(Number(e.months || "0"), Number(e.days || "0"), e.before)
+            : null;
+        return (
+          <div key={i} className="flex flex-col gap-2">
+            <div className="flex items-center gap-2">
+              <span className="shrink-0 text-sm text-muted-foreground">
+                EOP {e.before ? "−" : "+"}
+              </span>
+              <Input
+                id={`${idBase}-${i}-months`}
+                inputMode="numeric"
+                value={e.months}
+                placeholder="0"
+                onChange={(ev) => setAt(i, { months: clamp(ev.target.value, 12) })}
+                className="h-8 flex-1 text-sm"
+                aria-label="Months"
+              />
+              <span className="shrink-0 text-sm text-muted-foreground">Months</span>
+              <Input
+                id={`${idBase}-${i}-days`}
+                inputMode="numeric"
+                value={e.days}
+                placeholder="0"
+                onChange={(ev) => setAt(i, { days: clamp(ev.target.value, 30) })}
+                className="h-8 flex-1 text-sm"
+                aria-label="Days"
+              />
+              <span className="shrink-0 text-sm text-muted-foreground">Days</span>
+              {/* Remove this deadline — only when there's more than one to remove */}
+              {entries.length > 1 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => removeAt(i)}
+                  aria-label={`Remove deadline ${i + 1}`}
+                  className="size-8 shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <X className="size-4" />
+                </Button>
+              ) : null}
+            </div>
+            {/* Before EOP — flips this offset to count backwards from the period end */}
+            <label className="flex w-fit items-center gap-2 text-sm text-foreground">
+              <Checkbox
+                id={`${idBase}-${i}-before`}
+                checked={e.before}
+                onCheckedChange={(v) => setAt(i, { before: v === true })}
+              />
+              Deadline falls before the end of the period
+            </label>
+            {/* This row's own resolved deadline */}
+            {rowPreview && (
+              <p className="text-[13px] text-muted-foreground">
+                Deadline:{" "}
+                <span className="font-medium text-foreground" data-numeric>
+                  {rowPreview}
+                </span>
+              </p>
+            )}
           </div>
-          {/* Before EOP — flips this offset to count backwards from the period end */}
-          <label className="flex w-fit items-center gap-2 text-sm text-foreground">
-            <Checkbox
-              id={`${idBase}-${i}-before`}
-              checked={e.before}
-              onCheckedChange={(v) => setAt(i, { before: v === true })}
-            />
-            Deadline falls before the end of the period
-          </label>
-        </div>
-      ))}
+        );
+      })}
 
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        onClick={addEntry}
-        className="h-8 w-fit gap-1.5 px-2 text-primary hover:bg-brand-quiet hover:text-primary"
-      >
-        <Plus className="size-4" /> Add another deadline
-      </Button>
-
-      {preview && (
-        <p className="text-[13px] text-muted-foreground">
-          Deadline:{" "}
-          <span className="font-medium text-foreground" data-numeric>
-            {preview}
-          </span>
-        </p>
+      {!atMax && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={addEntry}
+          className="h-8 w-fit gap-1.5 px-2 text-primary hover:bg-brand-quiet hover:text-primary"
+        >
+          <Plus className="size-4" /> Add another deadline
+        </Button>
       )}
     </div>
   );
@@ -1836,10 +1850,11 @@ function AddRowDialog({
               />
             </Field>
 
-            {/* Left column stacks frequency + the two working-day rules, so the
-                right column is free for the filing deadline — which grows as more
-                EOP deadlines are added. */}
-            <div className="grid grid-cols-1 gap-x-5 gap-y-7 sm:grid-cols-2">
+            {/* Left column stacks frequency + the two working-day rules + offset,
+                so the right column is free for the filing deadline — which grows as
+                more EOP deadlines are added. items-start keeps the left column
+                anchored to the top so Offset doesn't drift down with the list. */}
+            <div className="grid grid-cols-1 items-start gap-x-5 gap-y-7 sm:grid-cols-2">
               <div className="flex flex-col gap-7">
                 {/* filing frequency */}
                 <Field>
@@ -1897,6 +1912,32 @@ function AddRowDialog({
                     </SelectContent>
                   </Select>
                 </Field>
+                {/* offset — the staged days before submission is due. Kept in the
+                    left column so it stays anchored while the deadline list grows. */}
+                <Field>
+                  <FieldLabel className="text-sm">
+                    Offset <span className="text-muted-foreground">(days per stage)</span>
+                  </FieldLabel>
+                  <div className="flex flex-wrap gap-3">
+                    {OFFSET_STAGES.map((s) => (
+                      <div key={s.key} className="flex flex-col gap-1">
+                        <label htmlFor={`a-off-${s.key}`} className="text-[13px] text-muted-foreground">
+                          {s.label}
+                        </label>
+                        <Input
+                          id={`a-off-${s.key}`}
+                          inputMode="numeric"
+                          value={offset[s.key]}
+                          placeholder="0"
+                          onChange={(e) =>
+                            setOffset((p) => ({ ...p, [s.key]: e.target.value.replace(/[^0-9]/g, "") }))
+                          }
+                          className="h-8 w-16 text-center text-sm"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </Field>
               </div>
 
               {/* filing deadline — the offset(s) from the end of the reporting period */}
@@ -1907,32 +1948,6 @@ function AddRowDialog({
                 <DeadlineOffsetInput idBase="a-deadline" value={deadline} onChange={setDeadline} />
               </Field>
             </div>
-
-            {/* offset — the staged days before submission is due */}
-            <Field>
-              <FieldLabel className="text-sm">
-                Offset <span className="text-muted-foreground">(days per stage)</span>
-              </FieldLabel>
-              <div className="flex flex-wrap gap-3">
-                {OFFSET_STAGES.map((s) => (
-                  <div key={s.key} className="flex flex-col gap-1">
-                    <label htmlFor={`a-off-${s.key}`} className="text-[13px] text-muted-foreground">
-                      {s.label}
-                    </label>
-                    <Input
-                      id={`a-off-${s.key}`}
-                      inputMode="numeric"
-                      value={offset[s.key]}
-                      placeholder="0"
-                      onChange={(e) =>
-                        setOffset((p) => ({ ...p, [s.key]: e.target.value.replace(/[^0-9]/g, "") }))
-                      }
-                      className="h-8 w-16 text-center text-sm"
-                    />
-                  </div>
-                ))}
-              </div>
-            </Field>
 
             {/* attachments — real files the user picks, shown as chips */}
             <Field className="sm:col-span-2">
@@ -2092,8 +2107,9 @@ function EditRowDialog({
           <FieldGroup className="flex flex-col gap-7">
             {/* Left column stacks frequency + the two working-day rules, so the
                 right column is free for the filing deadline — which grows as more
-                EOP deadlines are added. */}
-            <div className="grid grid-cols-1 gap-x-5 gap-y-7 sm:grid-cols-2">
+                EOP deadlines are added. items-start keeps the left column anchored
+                to the top so Offset doesn't drift down as the deadline list grows. */}
+            <div className="grid grid-cols-1 items-start gap-x-5 gap-y-7 sm:grid-cols-2">
               <div className="flex flex-col gap-7">
                 {/* filing frequency */}
                 <Field>
@@ -2151,6 +2167,47 @@ function EditRowDialog({
                     </SelectContent>
                   </Select>
                 </Field>
+                {/* offset — set by hand, so flagged Manual. Kept in the left column
+                    so it stays anchored under the rules while the deadline list
+                    grows down the right column. */}
+                <Field>
+                  <FieldLabel className="flex items-center gap-2 text-sm">
+                    Offset
+                    <span className="rounded border border-border px-1 text-[10px] font-normal text-muted-foreground">
+                      Manual
+                    </span>
+                    <span className="text-[13px] font-normal text-muted-foreground">(days per stage)</span>
+                  </FieldLabel>
+                  <div className="flex flex-wrap gap-3">
+                    {OFFSET_STAGES.map((s) => (
+                      <div key={s.key} className="flex flex-col gap-1">
+                        <label htmlFor={`er-off-${s.key}`} className="text-[13px] text-muted-foreground">
+                          {s.label}
+                        </label>
+                        <Input
+                          id={`er-off-${s.key}`}
+                          inputMode="numeric"
+                          value={offset[s.key]}
+                          placeholder="0"
+                          onChange={(e) =>
+                            setOffset((p) => ({ ...p, [s.key]: e.target.value.replace(/[^0-9]/g, "") }))
+                          }
+                          className="h-8 w-16 text-center text-sm"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  {otherZeroCount > 0 && (
+                    <div className="mt-3 flex flex-col gap-3">
+                      <label className="flex items-center gap-2.5">
+                        <Checkbox checked={applyOthers} onCheckedChange={(v) => setApplyOthers(v === true)} />
+                        <span className="text-sm text-foreground">
+                          Use this offset for the {otherZeroCount} other row{otherZeroCount > 1 ? "s" : ""} still at zero
+                        </span>
+                      </label>
+                    </div>
+                  )}
+                </Field>
               </div>
 
               {/* filing deadline — the offset(s) from the end of the reporting period */}
@@ -2161,46 +2218,6 @@ function EditRowDialog({
                 <DeadlineOffsetInput idBase="er-deadline" value={deadline} onChange={setDeadline} />
               </Field>
             </div>
-
-            {/* offset — set by hand, so flagged Manual */}
-            <Field>
-              <FieldLabel className="flex items-center gap-2 text-sm">
-                Offset
-                <span className="rounded border border-border px-1 text-[10px] font-normal text-muted-foreground">
-                  Manual
-                </span>
-                <span className="text-[13px] font-normal text-muted-foreground">(days per stage)</span>
-              </FieldLabel>
-              <div className="flex flex-wrap gap-3">
-                {OFFSET_STAGES.map((s) => (
-                  <div key={s.key} className="flex flex-col gap-1">
-                    <label htmlFor={`er-off-${s.key}`} className="text-[13px] text-muted-foreground">
-                      {s.label}
-                    </label>
-                    <Input
-                      id={`er-off-${s.key}`}
-                      inputMode="numeric"
-                      value={offset[s.key]}
-                      placeholder="0"
-                      onChange={(e) =>
-                        setOffset((p) => ({ ...p, [s.key]: e.target.value.replace(/[^0-9]/g, "") }))
-                      }
-                      className="h-8 w-16 text-center text-sm"
-                    />
-                  </div>
-                ))}
-              </div>
-              {otherZeroCount > 0 && (
-                <div className="mt-3 flex flex-col gap-3">
-                  <label className="flex items-center gap-2.5">
-                    <Checkbox checked={applyOthers} onCheckedChange={(v) => setApplyOthers(v === true)} />
-                    <span className="text-sm text-foreground">
-                      Use this offset for the {otherZeroCount} other row{otherZeroCount > 1 ? "s" : ""} still at zero
-                    </span>
-                  </label>
-                </div>
-              )}
-            </Field>
           </FieldGroup>
         </form>
 
