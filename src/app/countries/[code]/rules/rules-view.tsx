@@ -189,15 +189,13 @@ const RULES_SUBTASKS = ["Form boxes", "Field-map matches"];
 
 type TabKey = "field-map" | "list-columns" | "dropdown" | "mandatory";
 
-/* The box-mapping tabs by their display name — used by the Upload dialog's "Boxes
-   for" picker (the same shape as Step 5's sheet picker). */
+/* The box-mapping tabs by their display name — used in the Upload dialog's copy. */
 const TAB_LABELS: Record<TabKey, string> = {
   "field-map": "Field map",
   "list-columns": "List Columns",
   dropdown: "Dropdown Options",
   mandatory: "Mandatory fields",
 };
-const TAB_ORDER: TabKey[] = ["field-map", "list-columns", "dropdown", "mandatory"];
 
 /* The box map carries an is_required flag as a column of the field map (not a tab
    of its own). Until Zainab supplies the real required-field workbook it's a
@@ -2103,17 +2101,6 @@ function BoxMappingCard({
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-4 py-1">
-            <label className="flex flex-col gap-1.5 text-sm">
-              <span className="font-medium text-foreground">Boxes for</span>
-              <NativeSelect className="w-full" value={upTab} onChange={(e) => setUpTab(e.target.value as TabKey)}>
-                {TAB_ORDER.map((t) => (
-                  <NativeSelectOption key={t} value={t}>
-                    {TAB_LABELS[t]}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
-            </label>
-
             <fieldset className="flex flex-col gap-2">
               <legend className="mb-1.5 text-sm font-medium text-foreground">How to apply</legend>
               {(

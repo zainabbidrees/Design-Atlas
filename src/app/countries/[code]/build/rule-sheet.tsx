@@ -48,11 +48,17 @@ function toCellDate(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+/* Anything that isn't a real date — the sheet's "NUL" / "N/A" sentinels, or a
+   blank — means "not set", and the whole sheet shows that one way: an em dash. */
+const NOT_SET = /^(nul|null|n\/?a)$/i;
+
 /* A stored date shown the way the rest of the product shows dates ("15 Jan 2026");
-   anything that isn't a yyyy-mm-dd date (NUL, blank) is shown as it is held. */
+   a not-set value is shown as "—", never the raw "NUL". */
 function fmtCellDate(v: string): string {
   const d = parseCellDate(v);
-  return d ? d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : v;
+  if (d) return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  const t = v.trim();
+  return !t || NOT_SET.test(t) ? "—" : t;
 }
 
 /* The date cell's editor: a calendar for a real date, plus NUL (not set) and
@@ -72,8 +78,7 @@ function DateCellEditor({
 }) {
   const [open, setOpen] = React.useState(false);
   const date = parseCellDate(value);
-  const shown = value.trim();
-  const display = date ? fmtCellDate(value) : shown || (editing ? "Pick a date" : "—");
+  const display = fmtCellDate(value); // a real date, or "—" when not set
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -86,7 +91,7 @@ function DateCellEditor({
             editing
               ? "min-w-[9.5rem] border border-brand-edge bg-card focus:border-brand"
               : "border border-transparent hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50",
-            date || shown ? "text-foreground" : "text-muted-foreground/70",
+            date ? "text-foreground" : "text-muted-foreground/70",
           )}
         >
           <CalendarDays
@@ -112,29 +117,18 @@ function DateCellEditor({
           }}
           autoFocus
         />
-        <div className="flex items-center justify-between gap-2 border-t border-border p-2">
+        <div className="flex items-center justify-end border-t border-border p-2">
+          {/* One way to say "no date": not set, shown as "—". */}
           <button
             type="button"
             onClick={() => {
-              onChange("NUL");
+              onChange("");
               setOpen(false);
             }}
             className="rounded px-2 py-1 text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground"
           >
-            NUL (not set)
+            Not set (—)
           </button>
-          {shown && (
-            <button
-              type="button"
-              onClick={() => {
-                onChange("");
-                setOpen(false);
-              }}
-              className="rounded px-2 py-1 text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              Clear
-            </button>
-          )}
         </div>
       </PopoverContent>
     </Popover>

@@ -244,7 +244,7 @@ export function InviteDialog({
             <Select value={role} onValueChange={(v) => setRole(v as RoleId)}>
               <SelectTrigger
                 id="invite-role"
-                className="bg-card"
+                className="w-full bg-card"
                 aria-invalid={!!roleError}
                 aria-describedby={roleError ? "invite-role-error" : "invite-role-help"}
               >
@@ -254,12 +254,16 @@ export function InviteDialog({
                   <SelectValue placeholder="Choose a role" />
                 )}
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="w-[var(--radix-select-trigger-width)] p-0">
                 {INVITABLE_ROLES.map((r) => (
-                  <SelectItem key={r} value={r} className="py-2">
+                  <SelectItem
+                    key={r}
+                    value={r}
+                    className="rounded-none border-b border-border/60 py-2.5 pr-8 pl-3 last:border-0"
+                  >
                     <span className="flex flex-col gap-0.5 text-left">
                       <span className="text-sm font-medium text-foreground">{ROLE_LABEL[r]}</span>
-                      <span className="text-xs leading-relaxed text-muted-foreground">
+                      <span className="text-xs leading-snug text-muted-foreground">
                         {ROLE_DESCRIPTION[r]}
                       </span>
                     </span>

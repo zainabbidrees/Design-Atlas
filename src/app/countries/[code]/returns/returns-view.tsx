@@ -171,7 +171,7 @@ type Row = {
   isDefault: 0 | 1;
   deadline: string | null; // null → "Set deadline"
   deadlineNote?: string;
-  workdaysOnly?: boolean; // deadline counts workdays only (skips weekends + public holidays)
+  weekendRule?: string; // how weekends count when the deadline is a working-day count
   deadlineShift?: string; // what happens when the deadline lands on a non-working day
   startDate?: string; // ISO yyyy-mm-dd — when this return type takes effect (empty = unset)
   endDate?: string; // ISO yyyy-mm-dd — when it stops applying (empty = unset)
@@ -194,7 +194,7 @@ type NewReturn = {
   freq: string; // "" → not set yet
   deadline: string | null;
   deadlineNote?: string;
-  workdaysOnly?: boolean;
+  weekendRule?: string;
   deadlineShift?: string;
   nextDue?: string | null;
   nwd: number | null;
@@ -589,7 +589,7 @@ export function ReturnTypesView({ code }: { code: string }) {
         isDefault: 0,
         deadline: data.deadline,
         deadlineNote: data.deadlineNote,
-        workdaysOnly: data.workdaysOnly,
+        weekendRule: data.weekendRule,
         deadlineShift: data.deadlineShift,
         nextDue: data.nextDue ?? null,
         nwd: data.nwd,
@@ -632,7 +632,7 @@ export function ReturnTypesView({ code }: { code: string }) {
       freq: string;
       deadline: string | null;
       deadlineNote?: string;
-      workdaysOnly?: boolean;
+      weekendRule?: string;
       deadlineShift?: string;
       nextDue?: string | null;
       nwd: number | null;
@@ -649,7 +649,7 @@ export function ReturnTypesView({ code }: { code: string }) {
             freq: data.freq || r.freq,
             deadline: data.deadline,
             deadlineNote: data.deadlineNote,
-            workdaysOnly: data.workdaysOnly,
+            weekendRule: data.weekendRule,
             deadlineShift: data.deadlineShift,
             nextDue: data.nextDue ?? null,
             nwd: data.nwd,
@@ -904,29 +904,34 @@ export function ReturnTypesView({ code }: { code: string }) {
                           )}
                         </TableCell>
 
-                        {/* start date — set inline from a calendar picker */}
+                        {/* start date — set inline; can't be after the end date */}
                         <TableCell className="!px-2">
                           <RowDatePicker
                             value={r.startDate}
                             onChange={(iso) => setRowDate(r.id, "startDate", iso)}
                             label={`Start date for ${r.ret} ${r.freq}`}
+                            maxDate={parseISODate(r.endDate)}
                           />
                         </TableCell>
 
-                        {/* end date — set inline from a calendar picker */}
+                        {/* end date — set inline; days before the start date are
+                            disabled so the end can't precede the start */}
                         <TableCell className="!px-2">
                           <RowDatePicker
                             value={r.endDate}
                             onChange={(iso) => setRowDate(r.id, "endDate", iso)}
                             label={`End date for ${r.ret} ${r.freq}`}
+                            minDate={parseISODate(r.startDate)}
                           />
                         </TableCell>
 
-                        {/* deadline rule — the "count workdays only" flag set in the
-                            Edit dialog; empty until ticked */}
+                        {/* deadline rule — the weekend rule set in the Edit dialog;
+                            empty until the expert picks one */}
                         <TableCell className="text-center">
-                          {r.workdaysOnly ? (
-                            <span className="text-sm text-foreground">Workdays only</span>
+                          {r.weekendRule && WEEKEND_RULE_SHORT[r.weekendRule] ? (
+                            <span className="text-sm text-foreground">
+                              {WEEKEND_RULE_SHORT[r.weekendRule]}
+                            </span>
                           ) : (
                             <span className="text-sm text-muted-foreground">—</span>
                           )}
@@ -1391,6 +1396,24 @@ function StatusTag({ status }: { status: RowStatus }) {
   return null;
 }
 
+/* How weekends count when a deadline is reckoned in working days only — mirrors
+   the backend enum (INCLUDE_WEEK_ENDS = 0, EXCLUDE_WEEK_ENDS = 1,
+   SATURDAY_WORKING_DAY_EXCEPT_DEADLINE = 2). */
+const WEEKEND_RULES = [
+  { value: "include", label: "Include weekends" },
+  { value: "exclude", label: "Exclude weekends" },
+  { value: "saturday", label: "Saturday is a working day (except the deadline)" },
+] as const;
+
+/* Compact label for the Deadline-rule column — the same options, shortened so
+   the list stays readable. Empty by default; fills once the expert picks a rule
+   in the Edit-row dialog. */
+const WEEKEND_RULE_SHORT: Record<string, string> = {
+  include: "Include weekends",
+  exclude: "Exclude weekends",
+  saturday: "Sat is a working day",
+};
+
 /* What to do when the deadline itself lands on a non-working day — mirrors the
    backend enum (NEXT_BUSINESS_DAY = 1, PREVIOUS_BUSINESS_DAY = 2,
    NO_CHANGE = 3). */
@@ -1470,12 +1493,23 @@ function RowDatePicker({
   value,
   onChange,
   label,
+  minDate,
+  maxDate,
 }: {
   value?: string;
   onChange: (iso: string | undefined) => void;
   label: string;
+  /** Earliest selectable day — days before it are disabled (e.g. end ≥ start). */
+  minDate?: Date;
+  /** Latest selectable day — days after it are disabled (e.g. start ≤ end). */
+  maxDate?: Date;
 }) {
   const [open, setOpen] = useState(false);
+  // Only constrain the ends that actually have a bound set.
+  const disabled = [
+    ...(minDate ? [{ before: minDate }] : []),
+    ...(maxDate ? [{ after: maxDate }] : []),
+  ];
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -1499,6 +1533,7 @@ function RowDatePicker({
             onChange(d ? toISODate(d) : undefined);
             setOpen(false);
           }}
+          disabled={disabled.length ? disabled : undefined}
           autoFocus
         />
       </PopoverContent>
@@ -1626,7 +1661,7 @@ function AddRowDialog({
   const [name, setName] = useState("");
   const [freq, setFreq] = useState("");
   const [deadline, setDeadline] = useState("");
-  const [workdaysOnly, setWorkdaysOnly] = useState(false);
+  const [weekendRule, setWeekendRule] = useState("");
   const [deadlineShift, setDeadlineShift] = useState("");
   const [offset, setOffset] = useState<Record<keyof OffsetStages, string>>({
     dataDue: "",
@@ -1645,10 +1680,9 @@ function AddRowDialog({
 
   // Return type, frequency and deadline are required — a hand-added row must
   // carry the same core schedule a researched one does.
-  // Everything except the offset is mandatory. The workdays tick is always
-  // answered, so Add is gated on the return type, frequency, deadline and the
-  // non-working-day rule.
-  const canAdd = Boolean(name && freq && deadline && deadlineShift);
+  // Everything except the offset is mandatory — the return type, frequency,
+  // deadline, the weekend rule and the non-working-day rule.
+  const canAdd = Boolean(name && freq && deadline && weekendRule && deadlineShift);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -1657,7 +1691,7 @@ function AddRowDialog({
       name,
       freq,
       deadline: deadline.trim() || null,
-      workdaysOnly: workdaysOnly || undefined,
+      weekendRule: weekendRule || undefined,
       deadlineShift: deadlineShift || undefined,
       nwd: null,
       offsetStages: {
@@ -1736,25 +1770,23 @@ function AddRowDialog({
               <DeadlineOffsetInput idBase="a-deadline" value={deadline} onChange={setDeadline} />
             </Field>
 
-            {/* deadline — a simple "count workdays only" tick, clearer than a
-                weekend rule: non-working days (weekends + public holidays) don't
-                count toward the deadline */}
+            {/* deadline — workdays only: how weekends are counted */}
             <Field>
-              <FieldLabel className="text-sm">Deadline — workdays only</FieldLabel>
-              <label className="flex items-start gap-2.5 py-1">
-                <Checkbox
-                  id="a-workdays"
-                  checked={workdaysOnly}
-                  onCheckedChange={(v) => setWorkdaysOnly(v === true)}
-                  className="mt-0.5"
-                />
-                <span className="flex flex-col">
-                  <span className="text-sm text-foreground">Count workdays only</span>
-                  <span className="text-xs text-muted-foreground">
-                    Weekends and public holidays are skipped.
-                  </span>
-                </span>
-              </label>
+              <FieldLabel htmlFor="a-weekend" className="text-sm">
+                Deadline — workdays only <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+              </FieldLabel>
+              <Select value={weekendRule} onValueChange={setWeekendRule}>
+                <SelectTrigger id="a-weekend" className="w-full text-sm">
+                  <SelectValue placeholder="Select a rule" />
+                </SelectTrigger>
+                <SelectContent>
+                  {WEEKEND_RULES.map((r) => (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </Field>
 
             {/* deadline on a non-working day: shift to next / previous business day */}
@@ -1883,7 +1915,7 @@ function EditRowDialog({
     freq: string;
     deadline: string | null;
     deadlineNote?: string;
-    workdaysOnly?: boolean;
+    weekendRule?: string;
     deadlineShift?: string;
     nextDue?: string | null;
     nwd: number | null;
@@ -1895,7 +1927,7 @@ function EditRowDialog({
   const seed = row?.offsetStages ?? ZERO_OFFSET;
   const [freq, setFreq] = useState(row?.freq && row.freq !== "Not set" ? row.freq : "");
   const [deadline, setDeadline] = useState(row?.deadline ?? "");
-  const [workdaysOnly, setWorkdaysOnly] = useState(row?.workdaysOnly ?? false);
+  const [weekendRule, setWeekendRule] = useState(row?.weekendRule ?? "");
   const [deadlineShift, setDeadlineShift] = useState(row?.deadlineShift ?? "");
   const [offset, setOffset] = useState<Record<keyof OffsetStages, string>>({
     dataDue: seed.dataDue ? String(seed.dataDue) : "",
@@ -1916,9 +1948,9 @@ function EditRowDialog({
   };
 
   // Everything except the offset is mandatory — filing frequency, filing
-  // deadline, the workdays-only tick (always answered) and the non-working-day
-  // rule. Block Save until the open ones are filled.
-  const canSave = Boolean(freq && deadline.trim() && deadlineShift);
+  // deadline, the weekend rule and the non-working-day rule. Block Save until
+  // they are filled.
+  const canSave = Boolean(freq && deadline.trim() && weekendRule && deadlineShift);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -1927,7 +1959,7 @@ function EditRowDialog({
       freq,
       deadline: deadline.trim() || null,
       deadlineNote: row?.deadlineNote,
-      workdaysOnly: workdaysOnly || undefined,
+      weekendRule: weekendRule || undefined,
       deadlineShift: deadlineShift || undefined,
       nextDue: row?.nextDue ?? null,
       nwd: row?.nwd ?? null,
@@ -1985,25 +2017,23 @@ function EditRowDialog({
               <DeadlineOffsetInput idBase="er-deadline" value={deadline} onChange={setDeadline} />
             </Field>
 
-            {/* deadline — a simple "count workdays only" tick, clearer than a
-                weekend rule: non-working days (weekends + public holidays) don't
-                count toward the deadline */}
+            {/* deadline — workdays only: how weekends are counted */}
             <Field>
-              <FieldLabel className="text-sm">Deadline — workdays only</FieldLabel>
-              <label className="flex items-start gap-2.5 py-1">
-                <Checkbox
-                  id="er-workdays"
-                  checked={workdaysOnly}
-                  onCheckedChange={(v) => setWorkdaysOnly(v === true)}
-                  className="mt-0.5"
-                />
-                <span className="flex flex-col">
-                  <span className="text-sm text-foreground">Count workdays only</span>
-                  <span className="text-xs text-muted-foreground">
-                    Weekends and public holidays are skipped.
-                  </span>
-                </span>
-              </label>
+              <FieldLabel htmlFor="er-weekend" className="text-sm">
+                Deadline — workdays only <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+              </FieldLabel>
+              <Select value={weekendRule} onValueChange={setWeekendRule}>
+                <SelectTrigger id="er-weekend" className="w-full text-sm">
+                  <SelectValue placeholder="Select a rule" />
+                </SelectTrigger>
+                <SelectContent>
+                  {WEEKEND_RULES.map((r) => (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </Field>
 
             {/* deadline on a non-working day: shift to next / previous business day */}

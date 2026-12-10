@@ -1154,6 +1154,7 @@ function FormBlock({
         retrying={retrying}
         onRetry={onRetry}
         onDiscard={onDiscard}
+        onAdd={onAdd}
         selectable={selectable}
         picked={picked}
         onPick={onPick}
@@ -1447,6 +1448,7 @@ function NotFoundFormBlock({
   retrying,
   onRetry,
   onDiscard,
+  onAdd,
   selectable,
   picked,
   onPick,
@@ -1459,6 +1461,7 @@ function NotFoundFormBlock({
   retrying: boolean;
   onRetry: () => void;
   onDiscard: () => void;
+  onAdd: (fileName: string) => void;
   selectable: boolean;
   picked: boolean;
   onPick: () => void;
@@ -1498,7 +1501,7 @@ function NotFoundFormBlock({
             <RotateCcw className={retrying ? "animate-spin" : undefined} />
             {retrying ? "Retrying…" : "Retry retrieval"}
           </Button>
-          <AttachButton name={label} />
+          <AttachButton name={label} onAdd={onAdd} />
           <Button variant="ghost" onClick={onDiscard}>
             Discard
           </Button>
@@ -2362,7 +2365,10 @@ function FormControls({
   );
 }
 
-function AttachButton({ name }: { name: string }) {
+/* Attach a form to a return that came back empty. Adds the uploaded file as a real
+   form (via onAdd → addForm), which replaces the not-found placeholder — so the
+   attached file shows up in the card, rather than only firing a toast. */
+function AttachButton({ name, onAdd }: { name: string; onAdd: (fileName: string) => void }) {
   const ref = React.useRef<HTMLInputElement>(null);
   return (
     <>
@@ -2372,8 +2378,8 @@ function AttachButton({ name }: { name: string }) {
         accept={ATTACH_ACCEPT}
         className="hidden"
         onChange={(e) => {
-          if (e.target.files?.length)
-            toast.success("Form attached", { description: `A file was attached to ${name}.` });
+          const file = e.target.files?.[0];
+          if (file) onAdd(file.name);
           e.target.value = "";
         }}
       />

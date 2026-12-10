@@ -305,12 +305,19 @@ export function useRuleEdits() {
       field is required, so Continue must wait until the row is filled in. */
   const openIncomplete = React.useMemo(() => {
     for (const sheet of Object.keys(draft) as SheetId[]) {
+      const cols = columns[sheet];
+      /* Date columns are optional — a rule may have no start/end date (not set),
+         so a blank date never counts as a missing required field. */
       for (const r of draft[sheet]) {
-        if (editing.has(keyOf(sheet, r.id)) && r.cells.some((c) => c.trim() === "")) return true;
+        if (
+          editing.has(keyOf(sheet, r.id)) &&
+          r.cells.some((c, i) => c.trim() === "" && !/date/i.test(cols[i] ?? ""))
+        )
+          return true;
       }
     }
     return false;
-  }, [draft, editing]);
+  }, [draft, editing, columns]);
 
   function save() {
     setSaved(draft);

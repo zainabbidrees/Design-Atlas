@@ -161,6 +161,11 @@ type RuleEvidence = {
    box it routes to. Every value is the row's own cell — nothing is invented. */
 function ruleEvidence(sheet: SheetId, columns: readonly string[], row: string[]): RuleEvidence[] {
   const val = (name: string) => row[columns.indexOf(name)] ?? "";
+  /* A not-set date (blank or the sheet's NUL/N/A) carries no fact to show. */
+  const dateVal = (name: string) => {
+    const v = val(name).trim();
+    return !v || /^(nul|null|n\/?a)$/i.test(v) ? "" : v;
+  };
   const pick = (pairs: [string, string][]) =>
     pairs.filter(([, v]) => v && v.trim() !== "").map(([label, value]) => ({ label, value }));
 
@@ -175,8 +180,8 @@ function ruleEvidence(sheet: SheetId, columns: readonly string[], row: string[])
           ["Rate", name],
           ["Code", code],
           ["Value", value],
-          ["Start date", val("Start date")],
-          ["End date", val("End date")],
+          ["Start date", dateVal("Start date")],
+          ["End date", dateVal("End date")],
         ]),
         context: value
           ? `The ${name} (${code}) is applied at ${value}.`
@@ -364,6 +369,10 @@ export function BuildView({ country }: { country: Country }) {
   }, [gateOpen]);
 
   function submitForReview() {
+    if (blockedByDuplicate("send")) {
+      setGateOpen(false);
+      return;
+    }
     submitForApproval({
       id: requestId,
       code: country.code,
@@ -492,6 +501,58 @@ export function BuildView({ country }: { country: Country }) {
     ruleName(current.rowName, edits.columns[current.id], row) || "New rule";
   const rowLabel = (r: number) => nameOf(edits.rows[current.id][r] ?? []);
 
+  /* A rule is a duplicate when another in the same sheet has the same name — on
+     the Rates sheet, where a rate is named once (case-insensitive) — or is
+     identical cell-for-cell on Sales and Purchases, where a transaction type
+     repeats but a whole rule should not. Returns the clashing row, or null. */
+  function findDuplicate(sheetId: SheetId, index: number): number | null {
+    const meta = SHEETS.find((s) => s.id === sheetId);
+    if (!meta) return null;
+    const rows = edits.rows[sheetId];
+    const target = rows[index];
+    if (!target) return null;
+    if (sheetId === "rates") {
+      const key = (rr: string[]) => (rr[meta.rowName] ?? "").trim().toLowerCase();
+      const k = key(target);
+      if (!k) return null; // a blank name isn't a duplicate yet
+      for (let i = 0; i < rows.length; i++) if (i !== index && key(rows[i]) === k) return i;
+    } else {
+      const key = (rr: string[]) => rr.map((c) => (c ?? "").trim().toLowerCase()).join("\u0001");
+      const k = key(target);
+      for (let i = 0; i < rows.length; i++) if (i !== index && key(rows[i]) === k) return i;
+    }
+    return null;
+  }
+
+  function duplicateMessage(sheetId: SheetId, nm: string) {
+    const label = SHEETS.find((s) => s.id === sheetId)?.label ?? sheetId;
+    return sheetId === "rates"
+      ? `A rate named “${nm || "—"}” is already in the ${label} sheet. Names must be unique — even if the only difference is upper- or lower-case.`
+      : `This rule is identical to one already in the ${label} sheet. Change a value to tell them apart, or remove it.`;
+  }
+
+  /* The first duplicate across every sheet, so Save and Send can be held too. */
+  function firstDuplicate(): { sheetId: SheetId; index: number } | null {
+    for (const s of SHEETS) {
+      const rows = edits.rows[s.id];
+      for (let i = 0; i < rows.length; i++)
+        if (findDuplicate(s.id, i) !== null) return { sheetId: s.id, index: i };
+    }
+    return null;
+  }
+
+  /* Closing a row's pen: refused when it would leave a duplicate, so a repeat is
+     never added. The row stays open for its name (or a value) to be changed. */
+  function commitRule(r: number) {
+    if (findDuplicate(current.id, r) !== null) {
+      toast.error("You can’t add a duplicate", {
+        description: duplicateMessage(current.id, nameOf(edits.rows[current.id][r] ?? [])),
+      });
+      return;
+    }
+    edits.commitEdit(current.id, r);
+  }
+
   /* A new row lands at the top, open: drop the filter and go to the first page. */
   function addRow() {
     edits.addRow(current.id);
@@ -602,7 +663,21 @@ export function BuildView({ country }: { country: Country }) {
     setUpFile(null);
   }
 
+  /* A duplicate must not slip in by Save (or Send) either — a row left open can
+     still carry one. Point the expert at it, and hold. */
+  function blockedByDuplicate(verb: string): boolean {
+    const dup = firstDuplicate();
+    if (!dup) return false;
+    setTab(dup.sheetId);
+    setViewIdx(null);
+    const meta = SHEETS.find((s) => s.id === dup.sheetId)!;
+    const nm = ruleName(meta.rowName, edits.columns[dup.sheetId], edits.rows[dup.sheetId][dup.index]);
+    toast.error(`You can’t ${verb} a duplicate`, { description: duplicateMessage(dup.sheetId, nm) });
+    return true;
+  }
+
   function saveChanges() {
+    if (blockedByDuplicate("save")) return;
     edits.save();
     toast.success("Changes saved", {
       description: "Your edits are kept, and restored if you return.",
@@ -793,7 +868,7 @@ export function BuildView({ country }: { country: Country }) {
                     isEditing={(r) => edits.editing.has(edits.ruleKey(current.id, r))}
                     isChanged={(r) => edits.changed.has(edits.ruleKey(current.id, r))}
                     onEdit={(r) => edits.openEdit(current.id, r)}
-                    onDone={(r) => edits.commitEdit(current.id, r)}
+                    onDone={commitRule}
                     onCancel={(r) => edits.cancelEdit(current.id, r)}
                     onView={(r) => setViewIdx(r)}
                     onDuplicate={duplicateRow}
