@@ -3,7 +3,11 @@
    route segment and map key), the display name, the VAT registration prefix
    (vat_number_prefix), EU membership (is_eu), and the currency_id foreign key.
    Currency is resolved to a code elsewhere (only id 2 = EUR is wired so far).
-   Do not hand-edit — regenerate from the export if the table changes. */
+
+   The Eurostat geonomenclature pseudo-codes QP–QZ ("High seas", "Stores and
+   provisions", "Countries not specified …") are filtered out — they are not
+   real jurisdictions. Qatar (QA) is kept. Do not hand-edit — regenerate from
+   the export if the table changes. */
 
 export type CountryRow = {
   code: string;
@@ -401,48 +405,6 @@ export const ALL_COUNTRIES: CountryRow[] =
     "currencyId": 46
   },
   {
-    "code": "qu",
-    "name": "Countries and territories not specified",
-    "vatPrefix": "QU",
-    "euMember": false,
-    "currencyId": null
-  },
-  {
-    "code": "qx",
-    "name": "Countries and territories not specified for commercial or military reasons",
-    "vatPrefix": "QX",
-    "euMember": false,
-    "currencyId": null
-  },
-  {
-    "code": "qz",
-    "name": "Countries and territories not specified for commercial or military reasons in the framework of extra-Union trade",
-    "vatPrefix": "QZ",
-    "euMember": false,
-    "currencyId": null
-  },
-  {
-    "code": "qy",
-    "name": "Countries and territories not specified for commercial or military reasons in the framework of intra-Union trade",
-    "vatPrefix": "QY",
-    "euMember": false,
-    "currencyId": null
-  },
-  {
-    "code": "qw",
-    "name": "Countries and territories not specified within the framework of extra-Union trade",
-    "vatPrefix": "QW",
-    "euMember": false,
-    "currencyId": null
-  },
-  {
-    "code": "qv",
-    "name": "Countries and territories not specified within the framework of intra-Union trade",
-    "vatPrefix": "QV",
-    "euMember": false,
-    "currencyId": null
-  },
-  {
     "code": "hr",
     "name": "Croatia",
     "vatPrefix": "HR",
@@ -749,13 +711,6 @@ export const ALL_COUNTRIES: CountryRow[] =
     "vatPrefix": "HM",
     "euMember": false,
     "currencyId": 8
-  },
-  {
-    "code": "qp",
-    "name": "High seas",
-    "vatPrefix": "QP",
-    "euMember": false,
-    "currencyId": null
   },
   {
     "code": "va",
@@ -1568,27 +1523,6 @@ export const ALL_COUNTRIES: CountryRow[] =
     "vatPrefix": "LK",
     "euMember": false,
     "currencyId": 135
-  },
-  {
-    "code": "qq",
-    "name": "Stores and provisions",
-    "vatPrefix": "QQ",
-    "euMember": false,
-    "currencyId": null
-  },
-  {
-    "code": "qs",
-    "name": "Stores and provisions within the framework of extra-Union trade",
-    "vatPrefix": "QS",
-    "euMember": false,
-    "currencyId": null
-  },
-  {
-    "code": "qr",
-    "name": "Stores and provisions within the framework of intra-Union trade",
-    "vatPrefix": "QR",
-    "euMember": false,
-    "currencyId": null
   },
   {
     "code": "sd",
