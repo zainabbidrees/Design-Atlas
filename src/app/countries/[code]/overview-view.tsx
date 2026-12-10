@@ -200,7 +200,7 @@ export function CountryOverview({ code }: { code: string }) {
           </div>
           <Button asChild size="lg">
             <Link href={countryHref(country)}>
-              Open workspace <ArrowUpRight />
+              Open {country.stage} <ArrowUpRight />
             </Link>
           </Button>
         </header>
