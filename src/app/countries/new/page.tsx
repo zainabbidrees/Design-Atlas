@@ -88,6 +88,7 @@ import {
   Search,
 } from "lucide-react";
 import { countryMeta } from "@/lib/countries";
+import { ALL_COUNTRIES } from "@/lib/countries-data";
 
 /* Step 1 — Select Country. Pick a jurisdiction; the agent researches it (the
    AgentWorking run), then hands back what it found: the sources it consulted,
@@ -120,20 +121,9 @@ type Material = {
   tagName: string;
 };
 
-const JURISDICTIONS = [
-  { code: "fi", name: "Finland" },
-  { code: "no", name: "Norway" },
-  { code: "ch", name: "Switzerland" },
-  { code: "gr", name: "Greece" },
-  { code: "lu", name: "Luxembourg" },
-  { code: "sk", name: "Slovakia" },
-  { code: "si", name: "Slovenia" },
-  { code: "hr", name: "Croatia" },
-  { code: "bg", name: "Bulgaria" },
-  { code: "ee", name: "Estonia" },
-  { code: "lt", name: "Lithuania" },
-  { code: "lv", name: "Latvia" },
-];
+/* Every jurisdiction from the countries-table export (sorted A–Z). The picker is
+   searchable and drops the ones already onboarded, so the full list is fine. */
+const JURISDICTIONS = ALL_COUNTRIES.map((c) => ({ code: c.code, name: c.name }));
 
 /* The sources the agent reports, general to the country — and the return types
    it identified, each pointing at the source that supports it. */
@@ -1001,11 +991,36 @@ function OnboardCountryInner() {
                     {!review && <AddUrlDialog onAdd={addSourceUrl} />}
                     <ReadOnlyFieldset active={review} className="flex">
                       {selectedCount > 0 ? (
-                        <Button asChild>
-                          <Link href={`/countries/${code}/returns`}>
-                            Continue to Return Types <ArrowRight />
-                          </Link>
-                        </Button>
+                        // Confirm before leaving — Step 1 locks once you move on,
+                        // so the sources + return-type selection can't be edited after.
+                        <AlertDialog>
+                          <AlertDialogTrigger asChild>
+                            <Button>
+                              Continue to Return Types <ArrowRight />
+                            </Button>
+                          </AlertDialogTrigger>
+                          <AlertDialogContent className="gap-6 p-6 data-[size=default]:max-w-lg data-[size=default]:sm:max-w-2xl">
+                            <AlertDialogHeader>
+                              <div className="flex items-center gap-3">
+                                <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+                                <AlertDialogTitle className="text-xl">Continue to Return Types?</AlertDialogTitle>
+                              </div>
+                              <AlertDialogDescription className="text-[15px] leading-relaxed">
+                                Please make sure you&rsquo;ve picked the correct sources and return
+                                types. Once you continue to the next step, this step locks and these
+                                selections can&rsquo;t be edited.
+                              </AlertDialogDescription>
+                            </AlertDialogHeader>
+                            <AlertDialogFooter className="-mx-6 -mb-6 border-t bg-muted/50 p-6">
+                              <AlertDialogCancel>Keep editing</AlertDialogCancel>
+                              <AlertDialogAction asChild>
+                                <Link href={`/countries/${code}/returns`}>
+                                  Continue <ArrowRight />
+                                </Link>
+                              </AlertDialogAction>
+                            </AlertDialogFooter>
+                          </AlertDialogContent>
+                        </AlertDialog>
                       ) : (
                         <Button disabled>
                           Continue to Return Types <ArrowRight />

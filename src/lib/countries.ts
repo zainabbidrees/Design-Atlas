@@ -2,6 +2,8 @@
    like /countries/fi/returns reads "Finland", never the raw "FI". Codes are the
    lowercase ISO-3166 alpha-2 used throughout the onboarding routes. */
 
+import { ALL_COUNTRIES } from "./countries-data";
+
 export const COUNTRY_NAMES: Record<string, string> = {
   de: "Germany",
   be: "Belgium",
@@ -44,8 +46,9 @@ export type CountryMeta = {
   /* ISO 4217 code resolved from currencyId, or null until the currencies lookup
      is wired for that id. */
   currency: string | null;
-  /* The countries table's currency_id (foreign key into the currencies table). */
-  currencyId: number;
+  /* The countries table's currency_id (foreign key into the currencies table);
+     null where the export has no currency set. */
+  currencyId: number | null;
   /* vat_number_prefix from the countries table. */
   vatPrefix: string;
   /* is_eu from the countries table. */
@@ -59,34 +62,17 @@ const CURRENCY_BY_ID: Record<number, string> = {
   2: "EUR",
 };
 
-/* The real countries-table rows, keyed by lower-case ISO code. */
-const COUNTRY_META_RAW: Record<
-  string,
-  { vatPrefix: string; euMember: boolean; currencyId: number }
-> = {
-  de: { vatPrefix: "DE", euMember: true, currencyId: 2 },
-  be: { vatPrefix: "BE", euMember: true, currencyId: 2 },
-  fr: { vatPrefix: "FR", euMember: true, currencyId: 2 },
-  nl: { vatPrefix: "NL", euMember: true, currencyId: 2 },
-  it: { vatPrefix: "IT", euMember: true, currencyId: 2 },
-  fi: { vatPrefix: "FI", euMember: true, currencyId: 2 },
-  no: { vatPrefix: "NO", euMember: false, currencyId: 28 },
-  ch: { vatPrefix: "CHE", euMember: false, currencyId: 92 },
-  gr: { vatPrefix: "EL", euMember: true, currencyId: 2 },
-  lu: { vatPrefix: "LU", euMember: true, currencyId: 2 },
-  sk: { vatPrefix: "SK", euMember: true, currencyId: 2 },
-  si: { vatPrefix: "SI", euMember: true, currencyId: 2 },
-  hr: { vatPrefix: "HR", euMember: true, currencyId: 47 },
-  bg: { vatPrefix: "BG", euMember: true, currencyId: 32 },
-  ee: { vatPrefix: "EE", euMember: true, currencyId: 2 },
-  lt: { vatPrefix: "LT", euMember: true, currencyId: 2 },
-  lv: { vatPrefix: "LV", euMember: true, currencyId: 2 },
-};
-
+/* Built from the full countries-table export (ALL_COUNTRIES), keyed by
+   lower-case ISO code, with currency resolved through CURRENCY_BY_ID. */
 export const COUNTRY_META: Record<string, CountryMeta> = Object.fromEntries(
-  Object.entries(COUNTRY_META_RAW).map(([code, r]) => [
-    code,
-    { ...r, currency: CURRENCY_BY_ID[r.currencyId] ?? null },
+  ALL_COUNTRIES.map((c) => [
+    c.code,
+    {
+      vatPrefix: c.vatPrefix,
+      euMember: c.euMember,
+      currencyId: c.currencyId,
+      currency: c.currencyId != null ? CURRENCY_BY_ID[c.currencyId] ?? null : null,
+    },
   ])
 );
 

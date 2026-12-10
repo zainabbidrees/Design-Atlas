@@ -156,17 +156,6 @@ const RETURN_TYPES = [
   "Intrastat Arrivals",
 ] as const;
 
-/* The mandatory-field template group each return type belongs to (the Mandatory
-   Template Fields sheet is keyed by group, not by return type). */
-const MANDATORY_GROUP: Record<string, string> = {
-  "VAT Return": "VAT Related Returns",
-  "Annual VAT Return": "VAT Related Returns",
-  "VAT Advanced Payment": "VAT Related Returns",
-  "VIES Return": "VAT Related Returns",
-  "Intrastat Dispatches": "Intrastat Dispatches",
-  "Intrastat Arrivals": "Intrastat Arrivals",
-};
-
 /* Columns that come straight from the database and must not be shown here —
    internal identifiers (id, *_id) and audit timestamps (created_at, updated_at).
    Business dates like start_date / end_date are kept. Applied to every box-mapping
@@ -200,6 +189,16 @@ const RULES_SUBTASKS = ["Form boxes", "Field-map matches"];
 
 type TabKey = "field-map" | "list-columns" | "dropdown" | "mandatory";
 
+/* The box-mapping tabs by their display name — used by the Upload dialog's "Boxes
+   for" picker (the same shape as Step 5's sheet picker). */
+const TAB_LABELS: Record<TabKey, string> = {
+  "field-map": "Field map",
+  "list-columns": "List Columns",
+  dropdown: "Dropdown Options",
+  mandatory: "Mandatory fields",
+};
+const TAB_ORDER: TabKey[] = ["field-map", "list-columns", "dropdown", "mandatory"];
+
 /* The box map carries an is_required flag as a column of the field map (not a tab
    of its own). Until Zainab supplies the real required-field workbook it's a
    stand-in, derived from the box name — net boxes aren't required, the rest are. */
@@ -230,32 +229,6 @@ const DEFAULT_RECT: BoxRect = { x1: 35, y1: 45, x2: 65, y2: 55 };
    the earlier steps), so an alert never reads as a bare system notice. */
 const finDone = <Fin state="done" size={18} decorative className="text-settled" />;
 const finWorking = <Fin state="working" size={18} decorative className="text-primary" />;
-
-/* Upload a CSV back into the box mapping — the counterpart to Export CSV, for
-   edits made outside the UI (the practical path for large returns). The file
-   isn't parsed in this prototype; it acknowledges the upload the same way Export
-   acknowledges the download. */
-function UploadCsvButton() {
-  const ref = React.useRef<HTMLInputElement>(null);
-  return (
-    <>
-      <input
-        ref={ref}
-        type="file"
-        accept=".csv,text/csv"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) toast(`Importing ${file.name}…`, { icon: finWorking });
-          e.target.value = "";
-        }}
-      />
-      <Button variant="outline" size="sm" onClick={() => ref.current?.click()}>
-        <Upload /> Upload CSV
-      </Button>
-    </>
-  );
-}
 
 /* ── Status → pill classes (mapped = green, look = amber, nomatch = red) ─────── */
 
@@ -1392,6 +1365,13 @@ function BoxMappingCard({
   const [colFilters, setColFilters] = React.useState<Record<number, Set<string>>>({});
   // The "apply this row to all filtered rows" confirm.
   const [applyOpen, setApplyOpen] = React.useState(false);
+  // Uploading a file back into a tab — add under what's there, or replace the tab.
+  // The prototype doesn't parse the file (the counterpart to Export CSV).
+  const [uploading, setUploading] = React.useState(false);
+  const [upTab, setUpTab] = React.useState<TabKey>("field-map");
+  const [upMode, setUpMode] = React.useState<"add" | "replace">("add");
+  const [upFile, setUpFile] = React.useState<File | null>(null);
+  const upFileRef = React.useRef<HTMLInputElement>(null);
   // Columns the expert adds on the List Columns tab — name, type, and the value
   // every row gets. Keyed by return type; only the List Columns tab can add them.
   const [addedCols, setAddedCols] = React.useState<
@@ -1406,7 +1386,7 @@ function BoxMappingCard({
     "field-map": (FIELD_MAP_BY_RETURN[returnType] ?? []).length,
     "list-columns": (LIST_COLUMNS_ROWS[returnType] ?? []).length,
     dropdown: (DROPDOWN_ROWS[returnType] ?? []).length,
-    mandatory: (MANDATORY_ROWS[MANDATORY_GROUP[returnType]] ?? []).length,
+    mandatory: Object.values(MANDATORY_ROWS).flat().length,
   };
 
   const active: { columns: string[]; rows: string[][]; letters?: string[]; blurb: string } = (() => {
@@ -1443,20 +1423,18 @@ function BoxMappingCard({
       };
     }
     if (tab === "mandatory") {
-      const allRows = MANDATORY_ROWS[MANDATORY_GROUP[returnType]] ?? [];
+      // Mandatory template fields are shown in full — every group's fields at
+      // once, not filtered by the return type picked in the dropdown. Each row's
+      // return_type_group column names its group (VAT Related Returns, Intrastat
+      // Dispatches, Intrastat Arrivals, One Stop Shop Returns).
+      const allRows = Object.values(MANDATORY_ROWS).flat();
       // is_active is a backend flag — not shown here, so drop it alongside the
       // confidential id/date columns.
       const keepIdx = keptColumnIdx(MANDATORY_COLUMNS).filter((i) => MANDATORY_COLUMNS[i] !== "is_active");
-      // Mandatory template fields belong to a return-type GROUP (VAT Related
-      // Returns, Intrastat Dispatches, Intrastat Arrivals, One Stop Shop Returns),
-      // not a single return type — so return_type_group shows the data's own group,
-      // never the return type picked in the dropdown (e.g. "Annual VAT Return").
       return {
         columns: keepIdx.map((i) => MANDATORY_COLUMNS[i]),
         rows: allRows.map((r) => keepIdx.map((i) => r[i])),
-        blurb: allRows.length
-          ? `${allRows.length} mandatory template fields for ${returnType}.`
-          : `No mandatory template fields for ${returnType}.`,
+        blurb: `${allRows.length} mandatory template fields across all return-type groups.`,
       };
     }
     const allRows = DROPDOWN_ROWS[returnType] ?? [];
@@ -1624,6 +1602,48 @@ function BoxMappingCard({
     });
   }
 
+  function openUpload() {
+    setUpTab(tab);
+    setUpMode("add");
+    setUpFile(null);
+    setUploading(true);
+  }
+  /** Uploads a file into a tab — the same flow as Step 5's Upload rules. The
+   *  prototype doesn't parse it: Add just acknowledges; Replace empties the tab
+   *  (for the selected return type) and can be undone. */
+  function confirmUpload() {
+    if (!upFile) return;
+    const label = TAB_LABELS[upTab];
+    const name = upFile.name;
+    const k = `${upTab}:${returnType}`;
+    if (upMode === "replace") {
+      const prev = overrides[k];
+      setOverrides((o) => ({ ...o, [k]: [] }));
+      toast(`${label} replaced by ${name}`, {
+        description: `The current ${label.toLowerCase()} rows were removed. Its contents aren’t parsed in this prototype.`,
+        icon: finDone,
+        action: {
+          label: "Undo",
+          onClick: () =>
+            setOverrides((o) => {
+              const next = { ...o };
+              if (prev === undefined) delete next[k];
+              else next[k] = prev;
+              return next;
+            }),
+        },
+      });
+    } else {
+      toast.success(`${name} added to ${label}`, {
+        description: "Its contents aren’t parsed in this prototype — they’ll be read on publish.",
+        icon: finDone,
+      });
+    }
+    if (upTab !== tab) onTab(upTab);
+    setUploading(false);
+    setUpFile(null);
+  }
+
   /* Adds a column to the List Columns table — the same flow as Step 5: it lands
      at the end with the value given in every row, and the developer is alerted
      since Comply's database needs the column before rules can use it. */
@@ -1728,10 +1748,14 @@ function BoxMappingCard({
             <Button variant="outline" size="sm" onClick={() => toast("Exporting CSV…", { icon: finWorking })}>
               <Download /> Export CSV
             </Button>
-            {/* Upload the CSV back after editing it outside the UI — the escape
-                hatch for large returns too big to edit row-by-row here. Mirrors
-                the file-upload pattern used on the Tax Form Retrieval step. */}
-            <UploadCsvButton />
+            {/* Upload a file back after editing it outside the UI — the escape
+                hatch for large returns too big to edit row-by-row here. Field map
+                only. Opens the same Upload dialog as Step 5 (add or replace). */}
+            {tab === "field-map" && (
+              <Button variant="outline" size="sm" onClick={openUpload}>
+                <Upload /> Upload CSV
+              </Button>
+            )}
             {tab === "list-columns" && (
               <Button variant="outline" size="sm" onClick={() => setAddingCol(true)}>
                 <Columns3 /> Add column
@@ -2055,6 +2079,121 @@ function BoxMappingCard({
             </DialogClose>
             <Button onClick={addColumnNow} disabled={!colName.trim()}>
               Add column
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Uploading a file back into a tab — the same dialog as Step 5's Upload
+          rules. The prototype doesn't parse the file. */}
+      <Dialog
+        open={uploading}
+        onOpenChange={(open) => {
+          setUploading(open);
+          if (!open) setUpFile(null);
+        }}
+      >
+        <DialogContent className="gap-6 p-6 sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Upload boxes</DialogTitle>
+            <DialogDescription>
+              Choose which set the boxes are for, and whether to add them to what&rsquo;s there or
+              replace it. The file&rsquo;s contents aren&rsquo;t parsed in this prototype — they&rsquo;re
+              read on publish.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-4 py-1">
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-foreground">Boxes for</span>
+              <NativeSelect className="w-full" value={upTab} onChange={(e) => setUpTab(e.target.value as TabKey)}>
+                {TAB_ORDER.map((t) => (
+                  <NativeSelectOption key={t} value={t}>
+                    {TAB_LABELS[t]}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </label>
+
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-1.5 text-sm font-medium text-foreground">How to apply</legend>
+              {(
+                [
+                  {
+                    v: "add",
+                    title: "Add to the existing boxes",
+                    desc: `Keeps the current ${TAB_LABELS[upTab]} rows and adds the uploaded ones under them.`,
+                  },
+                  {
+                    v: "replace",
+                    title: "Replace with totally new boxes",
+                    desc: `Removes all current ${TAB_LABELS[upTab]} rows first — only this set. You can undo it.`,
+                  },
+                ] as const
+              ).map((o) => {
+                const on = upMode === o.v;
+                return (
+                  <label
+                    key={o.v}
+                    className={cn(
+                      "flex cursor-pointer items-start gap-3 rounded-lg border p-3",
+                      on ? "border-brand bg-brand-quiet" : "border-border",
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="rules-upload-mode"
+                      value={o.v}
+                      checked={on}
+                      onChange={() => setUpMode(o.v)}
+                      className="mt-0.5 accent-brand"
+                    />
+                    <span>
+                      <span className="block text-sm font-medium text-foreground">{o.title}</span>
+                      <span className="block text-[13px] text-muted-foreground">{o.desc}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </fieldset>
+
+            <div className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-foreground">File</span>
+              <input
+                ref={upFileRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                className="hidden"
+                onChange={(e) => {
+                  setUpFile(e.target.files?.[0] ?? null);
+                  e.target.value = "";
+                }}
+              />
+              <div className="flex items-center gap-3">
+                <Button variant="outline" size="sm" type="button" onClick={() => upFileRef.current?.click()}>
+                  <Upload /> Choose file
+                </Button>
+                <span className="min-w-0 truncate text-[13px] text-muted-foreground">
+                  {upFile ? upFile.name : "No file chosen"}
+                </span>
+              </div>
+            </div>
+
+            {upMode === "replace" && (
+              <div className="flex items-start gap-2.5 rounded-lg border border-attention-edge bg-attention-quiet px-4 py-3 text-[13px] leading-relaxed text-attention-foreground">
+                <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+                <span>
+                  All current {TAB_LABELS[upTab].toLowerCase()} rows will be removed, and the other
+                  sets left as they are. You can undo it from the confirmation.
+                </span>
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="ghost">Cancel</Button>
+            </DialogClose>
+            <Button onClick={confirmUpload} disabled={!upFile}>
+              {upMode === "replace" ? "Replace boxes" : "Add boxes"}
             </Button>
           </DialogFooter>
         </DialogContent>

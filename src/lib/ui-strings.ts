@@ -31,9 +31,9 @@ export const globalState = {
 
   /** Unknown country code on a /countries/[code] step. */
   unknownCountry: {
-    title: (code: string) => `${code.toUpperCase()} isn't a country you've onboarded.`,
-    body: "Check the link, or pick a country to continue.",
-    primary: "Go to Countries",
+    title: (code: string) => `${code.toUpperCase()} has no data yet.`,
+    body: "There's nothing to show for this country — head back to Countries to continue.",
+    primary: "Back to Countries",
     secondary: "Add a country",
   },
 

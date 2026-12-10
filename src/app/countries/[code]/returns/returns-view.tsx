@@ -478,8 +478,8 @@ export function ReturnTypesView({ code }: { code: string }) {
   const [openRow, setOpenRow] = useState<Row | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   // Row selection — a checkbox per row plus a select-all / clear-all header box,
-  // matching the other list screens.
-  const [sel, setSel] = useState<Set<string>>(new Set());
+  // matching the other list screens. Every return type is selected by default.
+  const [sel, setSel] = useState<Set<string>>(() => new Set(rows.map((r) => r.id)));
 
   // Re-seed the table from the saved overlay once it has hydrated (before any
   // edits here), so return types added on Step 1 appear and the ones not carried
@@ -489,7 +489,10 @@ export function ReturnTypesView({ code }: { code: string }) {
   useEffect(() => {
     if (!hydrated || seeded.current) return;
     seeded.current = true;
-    setRows(makeRows(code, overlay));
+    const next = makeRows(code, overlay);
+    setRows(next);
+    // Keep the default "all selected" once the real carried-forward set lands.
+    setSel(new Set(next.map((r) => r.id)));
   }, [hydrated, overlay, code]);
 
   // The agent researches as the step opens — the shared AgentWorking view (same
@@ -598,6 +601,8 @@ export function ReturnTypesView({ code }: { code: string }) {
       },
       ...p,
     ]);
+    // A newly added row joins the default-selected set too.
+    setSel((prev) => new Set(prev).add(id));
     setPage(1);
     // Carry the new return type forward to Steps 3–6 (and un-remove it if it had
     // been removed before).
@@ -944,15 +949,11 @@ export function ReturnTypesView({ code }: { code: string }) {
                           )}
                         </TableCell>
 
-                        {/* offset — manual; edited from the row's Edit button */}
+                        {/* offset — manual; collapsed to the total with a chevron
+                            that reveals the per-stage breakdown. Edited from the
+                            row's Edit button. */}
                         <TableCell>
-                          {offsetTotal(r.offsetStages) === 0 ? (
-                            <span className="whitespace-nowrap text-sm text-muted-foreground">No offset</span>
-                          ) : (
-                            <span className="whitespace-nowrap text-sm text-foreground" data-numeric>
-                              {offsetTotal(r.offsetStages)} days
-                            </span>
-                          )}
+                          <OffsetCell stages={r.offsetStages} />
                         </TableCell>
 
                         {/* confidence — how sure Fin is of this row's filled values */}
@@ -1398,6 +1399,51 @@ const DEADLINE_SHIFT_RULES = [
   { value: "none", label: "No change" },
 ] as const;
 
+/* Offset cell — collapsed to the total "N days" with a chevron; clicking it
+   reveals the per-stage breakdown (Data due · Prepare · Review · Approve ·
+   Submit), the same values the Edit dialog holds. */
+function OffsetCell({ stages }: { stages: OffsetStages }) {
+  const [open, setOpen] = useState(false);
+  const total = offsetTotal(stages);
+  if (total === 0) {
+    return <span className="whitespace-nowrap text-sm text-muted-foreground">No offset</span>;
+  }
+  return (
+    <div className="flex flex-col gap-0.5">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-label={open ? "Hide offset detail" : "Show offset detail"}
+        className="group -mx-1 inline-flex w-fit items-center gap-1 rounded-md px-1 py-0.5 text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
+      >
+        <span className="whitespace-nowrap text-sm" data-numeric>
+          {total} days
+        </span>
+        <ChevronRight
+          className={`size-4 shrink-0 text-muted-foreground transition-transform group-hover:text-primary ${open ? "rotate-90" : ""}`}
+          aria-hidden
+        />
+      </button>
+      {open && (
+        <div className="mt-0.5 flex flex-col gap-0.5">
+          {OFFSET_STAGES.map((s) => (
+            <span
+              key={s.key}
+              className="flex items-center justify-between gap-3 whitespace-nowrap text-[13px]"
+            >
+              <span className="text-muted-foreground">{s.label}</span>
+              <span className="text-foreground" data-numeric>
+                {stages[s.key]}
+              </span>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ── Start / end date (inline calendar pickers in the table) ─────────────────── */
 function parseISODate(iso?: string): Date | undefined {
   if (!iso) return undefined;
@@ -1598,7 +1644,10 @@ function AddRowDialog({
 
   // Return type, frequency and deadline are required — a hand-added row must
   // carry the same core schedule a researched one does.
-  const canAdd = Boolean(name && freq && deadline);
+  // Everything except the offset is mandatory. The workdays tick is always
+  // answered, so Add is gated on the return type, frequency, deadline and the
+  // non-working-day rule.
+  const canAdd = Boolean(name && freq && deadline && deadlineShift);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -1710,7 +1759,7 @@ function AddRowDialog({
             {/* deadline on a non-working day: shift to next / previous business day */}
             <Field>
               <FieldLabel htmlFor="a-shift" className="text-sm">
-                If deadline is a non-working day
+                If deadline is a non-working day <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
               </FieldLabel>
               <Select value={deadlineShift} onValueChange={setDeadlineShift}>
                 <SelectTrigger id="a-shift" className="w-full text-sm">
@@ -1911,7 +1960,7 @@ function EditRowDialog({
             {/* filing frequency */}
             <Field>
               <FieldLabel htmlFor="er-freq" className="text-sm">
-                Filing frequency
+                Filing frequency <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
               </FieldLabel>
               <Select value={freq} onValueChange={setFreq}>
                 <SelectTrigger id="er-freq" className="w-full text-sm">
@@ -1930,7 +1979,7 @@ function EditRowDialog({
             {/* filing deadline — the offset from the end of the reporting period */}
             <Field>
               <FieldLabel htmlFor="er-deadline-months" className="text-sm">
-                Filing deadline
+                Filing deadline <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
               </FieldLabel>
               <DeadlineOffsetInput idBase="er-deadline" value={deadline} onChange={setDeadline} />
             </Field>
@@ -1959,7 +2008,7 @@ function EditRowDialog({
             {/* deadline on a non-working day: shift to next / previous business day */}
             <Field>
               <FieldLabel htmlFor="er-shift" className="text-sm">
-                If deadline is a non-working day
+                If deadline is a non-working day <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
               </FieldLabel>
               <Select value={deadlineShift} onValueChange={setDeadlineShift}>
                 <SelectTrigger id="er-shift" className="w-full text-sm">

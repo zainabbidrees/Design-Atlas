@@ -1,8 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { Check, Copy, FileText, Pencil, Trash2, X } from "lucide-react";
+import { CalendarDays, Check, Copy, FileText, Pencil, Trash2, X } from "lucide-react";
 import { cn } from "cn";
+import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import { Calendar } from "@/components/ui/calendar";
 import {
   ConfidenceBadge,
   ConfidenceFilterHeader,
@@ -11,6 +13,133 @@ import {
   type ConfidenceCounts,
 } from "@/components/confidence";
 import { ColumnFilterHeader, type ColumnFacet } from "@/components/column-filter";
+
+/* The percentage column shows a rate as "27%". A bare number gains the symbol;
+   a value that already carries it, a blank, or a sentinel like "NUL" / "N/A"
+   (either case) is left exactly as the sheet holds it — so nothing reads "NUL%". */
+const PERCENT_COL = /percentage/i;
+
+function fmtPercent(v: string): string {
+  const t = v.trim();
+  if (!t) return "";
+  if (t.includes("%")) return t;
+  if (/^-?\d+([.,]\d+)?$/.test(t)) return `${t}%`;
+  return t;
+}
+
+/* A date column takes a date picker when its row is open, not a free-text field.
+   The sheet's own date columns are named "… date"; a column the expert adds as a
+   date carries the "Date" type label. Its value is kept as yyyy-mm-dd, or the
+   sheet's own "NUL" sentinel (a start before 2015, or an end not yet determined),
+   or blank — none of which a plain <input type=date> can hold, hence this. */
+const DATE_COL = /date/i;
+
+function parseCellDate(v: string): Date | undefined {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.trim());
+  if (!m) return undefined;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isNaN(d.getTime()) ? undefined : d;
+}
+
+function toCellDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/* A stored date shown the way the rest of the product shows dates ("15 Jan 2026");
+   anything that isn't a yyyy-mm-dd date (NUL, blank) is shown as it is held. */
+function fmtCellDate(v: string): string {
+  const d = parseCellDate(v);
+  return d ? d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : v;
+}
+
+/* The date cell's editor: a calendar for a real date, plus NUL (not set) and
+   Clear — so the sheet's own sentinels stay reachable. It is always clickable,
+   so a date can be set straight from the table, not only with the row's pen
+   open; `editing` just switches it from a plain cell to a bordered field. */
+function DateCellEditor({
+  value,
+  label,
+  editing,
+  onChange,
+}: {
+  value: string;
+  label: string;
+  editing: boolean;
+  onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const date = parseCellDate(value);
+  const shown = value.trim();
+  const display = date ? fmtCellDate(value) : shown || (editing ? "Pick a date" : "—");
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          data-numeric=""
+          className={cn(
+            "group -mx-2 inline-flex h-8 items-center gap-2 rounded-md px-2 text-left text-[13px] focus:outline-none",
+            editing
+              ? "min-w-[9.5rem] border border-brand-edge bg-card focus:border-brand"
+              : "border border-transparent hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50",
+            date || shown ? "text-foreground" : "text-muted-foreground/70",
+          )}
+        >
+          <CalendarDays
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground",
+              !editing && "opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100",
+            )}
+            aria-hidden
+          />
+          <span className="truncate">{display}</span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto p-0">
+        <Calendar
+          mode="single"
+          selected={date}
+          defaultMonth={date}
+          onSelect={(d) => {
+            if (d) {
+              onChange(toCellDate(d));
+              setOpen(false);
+            }
+          }}
+          autoFocus
+        />
+        <div className="flex items-center justify-between gap-2 border-t border-border p-2">
+          <button
+            type="button"
+            onClick={() => {
+              onChange("NUL");
+              setOpen(false);
+            }}
+            className="rounded px-2 py-1 text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            NUL (not set)
+          </button>
+          {shown && (
+            <button
+              type="button"
+              onClick={() => {
+                onChange("");
+                setOpen(false);
+              }}
+              className="rounded px-2 py-1 text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 /** The sheet's column letters, so a cell can be traced back to the workbook. */
 export function columnLetter(index: number): string {
@@ -263,6 +392,14 @@ export function RuleSheet({
                   const raw = row[i] ?? "";
                   const value = raw.replace(/\s*\n\s*/g, " ");
                   const numeric = NUMERIC.test(col) ? "" : undefined;
+                  /* A date column is edited with a picker, and its real dates are
+                     shown "15 Jan 2026" rather than as the stored yyyy-mm-dd. */
+                  const dateCol = DATE_COL.test(col) || addedColumn?.(col)?.typeLabel === "Date";
+                  const shown = dateCol
+                    ? fmtCellDate(value)
+                    : PERCENT_COL.test(col)
+                      ? fmtPercent(value)
+                      : value;
                   return (
                     <td
                       key={col + i}
@@ -274,7 +411,16 @@ export function RuleSheet({
                       )}
                       data-numeric={numeric}
                     >
-                      {editing ? (
+                      {dateCol ? (
+                        /* A date column is always a picker, open the row or not —
+                           so a date can be set straight from the table. */
+                        <DateCellEditor
+                          value={raw}
+                          label={`${col} ${name}`}
+                          editing={editing}
+                          onChange={(v) => onCellChange(r, i, v)}
+                        />
+                      ) : editing ? (
                         /* The field grows with its text and sits on the same
                            edge as the read-only value, so opening a row does
                            not shift its columns. */
@@ -288,8 +434,8 @@ export function RuleSheet({
                           className="-mx-2 h-8 min-w-12 max-w-[360px] rounded-md border border-brand-edge bg-card px-2 text-[13px] text-foreground [field-sizing:content] placeholder:text-muted-foreground/70 focus:border-brand focus:outline-none"
                         />
                       ) : (
-                        <span className="block max-w-[360px] truncate" title={value || undefined}>
-                          {value || "—"}
+                        <span className="block max-w-[360px] truncate" title={shown || undefined}>
+                          {shown || "—"}
                         </span>
                       )}
                     </td>

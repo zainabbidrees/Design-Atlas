@@ -1184,7 +1184,7 @@ export function BuildView({ country }: { country: Country }) {
           <div className="flex flex-col gap-4 py-1">
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium text-foreground">Rules for</span>
-              <NativeSelect value={upSheet} onChange={(e) => setUpSheet(e.target.value as SheetId)}>
+              <NativeSelect className="w-full" value={upSheet} onChange={(e) => setUpSheet(e.target.value as SheetId)}>
                 {SHEETS.map((s) => (
                   <NativeSelectOption key={s.id} value={s.id}>
                     {s.label}

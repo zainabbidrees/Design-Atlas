@@ -48,11 +48,15 @@ export function ReadOnlyFieldset({
       disabled={active}
       className={cn(
         "m-0 min-w-0 border-0 p-0",
-        // In review mode the whole step is inert and visibly read-only: nothing
-        // responds to a click, and every edit affordance (buttons, links, inputs,
-        // checkboxes, selects, pencils) greys out, while the data stays legible.
+        // In review mode the step is read-only: the native `disabled` fieldset
+        // makes every form control (buttons, inputs, checkboxes, selects) inert,
+        // and links are frozen too, while every edit affordance greys out and the
+        // data stays legible. We deliberately do NOT blanket `pointer-events-none`
+        // on the whole fieldset — that would also kill wheel/scrollbar scrolling,
+        // so the reviewer could never reach the off-screen columns of a wide
+        // table. Blocking only links keeps scroll containers scrollable.
         active &&
-          "pointer-events-none [&_a]:opacity-45 [&_button]:opacity-45 [&_input]:opacity-45 [&_textarea]:opacity-45 [&_[role=checkbox]]:opacity-45 [&_[role=switch]]:opacity-45",
+          "[&_a]:pointer-events-none [&_a]:opacity-45 [&_button]:opacity-45 [&_input]:opacity-45 [&_textarea]:opacity-45 [&_[role=checkbox]]:opacity-45 [&_[role=switch]]:opacity-45",
         className,
       )}
     >
