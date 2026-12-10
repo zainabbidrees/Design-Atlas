@@ -110,7 +110,7 @@ export type RetrievedForm = {
   // The source file's format. PDF is the human-readable output; XML/TXT/CSV are
   // machine submission files. Set on uploads; for retrieved forms it's derived
   // from the pages (a Schema page ⇒ XML submission) so fixtures need no change.
-  sourceType?: "PDF" | "XML" | "TXT" | "CSV";
+  sourceType?: "PDF" | "XLS" | "CSV" | "TXT" | "XML";
 };
 
 export type ReturnForm = {

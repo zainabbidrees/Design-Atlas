@@ -17,6 +17,7 @@ import {
   Maximize2,
   FileText,
   FileCode,
+  FileSpreadsheet,
   Layers,
   X,
 } from "lucide-react";
@@ -135,61 +136,59 @@ const MAX_FORMS_PER_RETURN = 5;
 // discards still ask for a written reason; the bulk "discard all" uses this).
 const NO_FORM_REASON = "No official form retrieved.";
 
-/* Returns a form from any published source, not just a PDF: many returns are filed
-   as a machine file (the Intrastat INSTAT XML, a VIES CSV/TXT), so the attach and
-   add-form pickers accept all of these. */
-type SourceType = "PDF" | "XML" | "TXT" | "CSV";
+/* Returns a form from any published source, not just a PDF: a return may be filed
+   as a spreadsheet or a machine file (XLS/CSV/TXT, or the Intrastat INSTAT XML), so
+   the attach and add-form pickers accept all of these. */
+type SourceType = "PDF" | "XLS" | "CSV" | "TXT" | "XML";
 const ATTACH_ACCEPT =
-  ".pdf,.xml,.xsd,.txt,.csv,application/pdf,application/xml,text/xml,text/plain,text/csv";
-const ATTACH_HINT = "PDF, XML, TXT or CSV · up to 20 MB.";
+  ".pdf,.xls,.xlsx,.csv,.txt,.xml,.xsd," +
+  "application/pdf,application/vnd.ms-excel," +
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet," +
+  "text/csv,text/plain,application/xml,text/xml";
+const ATTACH_HINT = "PDF, XLS, CSV, TXT or XML · up to 20 MB.";
 
 function sourceTypeFromName(fileName: string): SourceType {
   const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
-  if (ext === "xml" || ext === "xsd") return "XML";
-  if (ext === "txt") return "TXT";
+  if (ext === "xls" || ext === "xlsx") return "XLS";
   if (ext === "csv") return "CSV";
+  if (ext === "txt") return "TXT";
+  if (ext === "xml" || ext === "xsd") return "XML";
   return "PDF";
 }
 
 /* A source's file format. Set explicitly on uploads; for a retrieved form it's
-   derived — a Schema (XSD) page means the source is an XML submission file. */
+   derived — a Schema (XSD) page means the source is an XML file. */
 function sourceTypeOf(f: RetrievedForm): SourceType {
   if (f.sourceType) return f.sourceType;
   return (f.card?.pages ?? []).some((p) => p.kind === "Schema") ? "XML" : "PDF";
 }
 
-/* PDFs are the human-readable output; XML/TXT/CSV are the machine file filed with
-   the authority. */
-function isSubmission(f: RetrievedForm): boolean {
-  return sourceTypeOf(f) !== "PDF";
-}
-
 /* A blank page for a manually-added source. The upload isn't parsed in the
    prototype, so each page is a placeholder the expert can still select, keep, and
-   annotate in Step 4. A PDF reads as a few form pages; a submission file as one. */
+   annotate in Step 4. A PDF reads as a few form pages; another format as one. */
 function placeholderPages(type: SourceType): FormPage[] {
   const count = type === "PDF" ? 3 : 1;
   const note =
     type === "PDF"
       ? "Uploaded PDF — page content isn’t parsed in this prototype."
-      : `Uploaded ${type} submission file — its contents aren’t parsed in this prototype.`;
+      : `Uploaded ${type} file — its contents aren’t parsed in this prototype.`;
   return Array.from({ length: count }, (_, i): FormPage => ({
     n: i + 1,
     kind: "Form",
-    label: count > 1 ? `Page ${i + 1}` : "Submission file",
+    label: count > 1 ? `Page ${i + 1}` : `${type} file`,
     selected: true,
     agentNote: "",
     doc: { notes: { heading: "Added manually", paragraphs: [note] } },
   }));
 }
 
-/* A ready form built from a file the expert uploaded via "Add form": placeholder
-   pages and an "added manually" identity, tagged with its source type so Step 3
-   and Step 4 show whether it's the PDF output or a submission file. */
+/* A ready form built from a file the expert uploaded via "Add form" or "Attach the
+   form": placeholder pages and an "added manually" identity, tagged with its file
+   type so Step 3 and Step 4 show the format. */
 function makeAddedForm(fileName: string): RetrievedForm {
   const type = sourceTypeFromName(fileName);
   const title = fileName.replace(/\.[^.]+$/, "").trim() || "Uploaded file";
-  const kindLabel = type === "PDF" ? "PDF output" : `Submission file · ${type}`;
+  const kindLabel = `${type} file`;
   return {
     id: `added-form-${Date.now()}`,
     // No role — the "Added manually" badge identifies it, so the title (file name)
@@ -216,16 +215,13 @@ function makeAddedForm(fileName: string): RetrievedForm {
   };
 }
 
-/* The Output / Submission tag shown on each form block. */
-function ArtifactBadge({ f }: { f: RetrievedForm }) {
+/* The file-type tag shown on each form block (PDF / XLS / CSV / TXT / XML). */
+function FileTypeBadge({ f }: { f: RetrievedForm }) {
   const type = sourceTypeOf(f);
-  return isSubmission(f) ? (
+  const Icon = type === "XML" ? FileCode : type === "XLS" || type === "CSV" ? FileSpreadsheet : FileText;
+  return (
     <Badge variant="neutral" className="gap-1">
-      <FileCode className="size-3" aria-hidden /> Submission · {type}
-    </Badge>
-  ) : (
-    <Badge variant="neutral" className="gap-1">
-      <FileText className="size-3" aria-hidden /> PDF output
+      <Icon className="size-3" aria-hidden /> {type}
     </Badge>
   );
 }
@@ -1240,7 +1236,7 @@ function ReadyFormBlock({
                 {f.role && <FormKicker role={f.role} />}
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                   <span className="truncate font-medium text-foreground">{card.title}</span>
-                  <ArtifactBadge f={f} />
+                  <FileTypeBadge f={f} />
                   {f.addedManually && <Badge variant="neutral">Added manually</Badge>}
                   <FormDetails card={card} />
                 </div>
@@ -1249,7 +1245,7 @@ function ReadyFormBlock({
               <>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <h3 className="text-base font-semibold text-foreground">{name}</h3>
-                  <ArtifactBadge f={f} />
+                  <FileTypeBadge f={f} />
                   {f.addedManually && <Badge variant="neutral">Added manually</Badge>}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">

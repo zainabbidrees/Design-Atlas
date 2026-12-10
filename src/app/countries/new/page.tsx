@@ -401,6 +401,7 @@ function OnboardCountryInner() {
       else next.add(url);
       return next;
     });
+    invalidateOnSelectionChange();
   }
   // Header checkbox for the sources list: check or clear every source at once.
   function toggleAllSources(on: boolean) {
@@ -412,6 +413,20 @@ function OnboardCountryInner() {
       }
       return next;
     });
+    invalidateOnSelectionChange();
+  }
+  // Checking or unchecking a source changes the set the return types were drawn
+  // from, so the identified list is now stale: drop back to the sources pass (the
+  // return types clear) and nudge the expert to re-run Continue against the new
+  // selection. Only fires once per change — after it reverts, we're back in the
+  // sources pass where further toggles just adjust the selection.
+  function invalidateOnSelectionChange() {
+    if (phase === "done" || phase === "returns") {
+      invalidateReturns();
+      toast("Sources changed", {
+        description: "Press Continue to re-identify the return types from the new selection.",
+      });
+    }
   }
 
   function toggle(id: string, on: boolean) {

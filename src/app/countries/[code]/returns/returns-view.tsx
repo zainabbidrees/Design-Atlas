@@ -778,7 +778,7 @@ export function ReturnTypesView({ code }: { code: string }) {
               {/* Dashboard-style listing: clean 14px row rhythm, no hard row
                   dividers, white card with alternating gray rows. */}
               <StableHeight>
-              <Table className="w-full min-w-[1480px] [&_td]:whitespace-nowrap [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr]:bg-card [&_tbody_tr:nth-child(even)]:bg-muted/40 [&_tbody_tr:hover]:bg-muted [&_tbody_tr:hover_.rt-actions]:bg-muted">
+              <Table className="w-full min-w-[1640px] [&_td]:whitespace-nowrap [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr]:bg-card [&_tbody_tr:nth-child(even)]:bg-muted/40 [&_tbody_tr:hover]:bg-muted [&_tbody_tr:hover_.rt-actions]:bg-muted">
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-12 !px-2">
@@ -794,6 +794,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                     <TableHead className="w-[150px]">Start date</TableHead>
                     <TableHead className="w-[150px]">End date</TableHead>
                     <TableHead className="w-[150px] text-center">Deadline rule</TableHead>
+                    <TableHead className="w-[160px] text-center">Non-working day</TableHead>
                     <TableHead className="w-[160px]">Sources</TableHead>
                     <TableHead className="w-[120px]">
                       <span className="inline-flex items-center gap-1.5">
@@ -820,7 +821,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                 <TableBody>
                   {visible.length === 0 ? (
                     <TableRow className="hover:bg-transparent">
-                      <TableCell colSpan={11} className="p-0">
+                      <TableCell colSpan={12} className="p-0">
                         <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
                           <span className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
                             <Search className="size-5" />
@@ -937,6 +938,18 @@ export function ReturnTypesView({ code }: { code: string }) {
                           )}
                         </TableCell>
 
+                        {/* non-working day — what happens when the deadline lands on
+                            one; set in the Edit dialog, empty until chosen */}
+                        <TableCell className="text-center">
+                          {r.deadlineShift && DEADLINE_SHIFT_SHORT[r.deadlineShift] ? (
+                            <span className="text-sm text-foreground">
+                              {DEADLINE_SHIFT_SHORT[r.deadlineShift]}
+                            </span>
+                          ) : (
+                            <span className="text-sm text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+
                         {/* sources — the labels and working links live in the evidence
                             drawer. A hand-added row has no source attached, so there is
                             nothing to view: show the empty placeholder instead. */}
@@ -997,7 +1010,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                       </TableRow>
                       {r.concern && (
                         <TableRow className="!bg-attention-quiet/50 hover:!bg-attention-quiet/50">
-                          <TableCell colSpan={11} className="pt-0 pb-4">
+                          <TableCell colSpan={12} className="pt-0 pb-4">
                             <div className="flex items-start gap-3 text-attention-foreground">
                               <Fin
                                 state="needs-input"
@@ -1423,6 +1436,13 @@ const DEADLINE_SHIFT_RULES = [
   { value: "none", label: "No change" },
 ] as const;
 
+/* Compact label for the Non-working-day column. */
+const DEADLINE_SHIFT_SHORT: Record<string, string> = {
+  next: "Next business day",
+  previous: "Prev. business day",
+  none: "No change",
+};
+
 /* Offset cell — collapsed to the total "N days" with a chevron; clicking it
    reveals the per-stage breakdown (Data due · Prepare · Review · Approve ·
    Submit), the same values the Edit dialog holds. */
@@ -1544,18 +1564,21 @@ function RowDatePicker({
 /* Build the EOP offset string from a count of months and days, matching the
    researched deadline format: "EOP + 10 Days", "EOP + 1 Month + 3 Days". When
    there are no months, the months term is dropped entirely. */
-function formatEopOffset(months: number, days: number): string {
-  if (months === 0) return `EOP + ${days} Days`;
-  return `EOP + ${months} Month${months === 1 ? "" : "s"} + ${days} Days`;
+function formatEopOffset(months: number, days: number, before = false): string {
+  // `before` flips the leading sign: the deadline falls before the end of the
+  // period, e.g. "EOP - 11 Months + 10 Days" / "EOP - 5 Days".
+  const sign = before ? "-" : "+";
+  if (months === 0) return `EOP ${sign} ${days} Days`;
+  return `EOP ${sign} ${months} Month${months === 1 ? "" : "s"} + ${days} Days`;
 }
 
-/* Pull the month/day counts back out of a stored EOP offset string, so editing a
-   row shows the numbers it was built from. Anything that isn't an EOP offset
-   (e.g. an old picked date) comes back as empty boxes. */
-function parseEopOffset(value: string): { months: string; days: string } {
-  const m = value.match(/^EOP\s*\+\s*(?:(\d+)\s*Months?\s*\+\s*)?(\d+)\s*Days?\s*$/i);
-  if (!m) return { months: "", days: "" };
-  return { months: m[1] ?? "", days: m[2] ?? "" };
+/* Pull the month/day counts (and the before-EOP flag) back out of a stored EOP
+   offset string, so editing a row shows the numbers it was built from. Anything
+   that isn't an EOP offset (e.g. an old picked date) comes back as empty boxes. */
+function parseEopOffset(value: string): { months: string; days: string; before: boolean } {
+  const m = value.match(/^EOP\s*([+-])\s*(?:(\d+)\s*Months?\s*\+\s*)?(\d+)\s*Days?\s*$/i);
+  if (!m) return { months: "", days: "", before: false };
+  return { months: m[2] ?? "", days: m[3] ?? "", before: m[1] === "-" };
 }
 
 /* The filing-deadline input: the offset from the end of the reporting period,
@@ -1574,14 +1597,18 @@ function DeadlineOffsetInput({
   const seed = parseEopOffset(value);
   const [months, setMonths] = useState(seed.months);
   const [days, setDays] = useState(seed.days);
+  // "Before EOP" — when ticked, the offset counts backwards from the end of the
+  // period, so the stored value becomes "EOP - …".
+  const [before, setBefore] = useState(seed.before);
 
-  // Emit the EOP string whenever either box changes; blank when both are empty.
-  const emit = (m: string, d: string) => {
+  // Emit the EOP string whenever a box or the before flag changes; blank when
+  // both counts are empty.
+  const emit = (m: string, d: string, bef: boolean) => {
     if (m.trim() === "" && d.trim() === "") {
       onChange("");
       return;
     }
-    onChange(formatEopOffset(Number(m || "0"), Number(d || "0")));
+    onChange(formatEopOffset(Number(m || "0"), Number(d || "0"), bef));
   };
   // Clamp to a sensible range: at most 12 months, at most 30 days.
   const clamp = (raw: string, max: number) => {
@@ -1592,23 +1619,27 @@ function DeadlineOffsetInput({
   const onMonths = (raw: string) => {
     const s = clamp(raw, 12);
     setMonths(s);
-    emit(s, days);
+    emit(s, days, before);
   };
   const onDays = (raw: string) => {
     const s = clamp(raw, 30);
     setDays(s);
-    emit(months, s);
+    emit(months, s, before);
+  };
+  const onBefore = (checked: boolean) => {
+    setBefore(checked);
+    emit(months, days, checked);
   };
 
   const preview =
     months.trim() !== "" || days.trim() !== ""
-      ? formatEopOffset(Number(months || "0"), Number(days || "0"))
+      ? formatEopOffset(Number(months || "0"), Number(days || "0"), before)
       : null;
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
-        <span className="shrink-0 text-sm text-muted-foreground">EOP +</span>
+        <span className="shrink-0 text-sm text-muted-foreground">EOP {before ? "−" : "+"}</span>
         <Input
           id={`${idBase}-months`}
           inputMode="numeric"
@@ -1630,6 +1661,15 @@ function DeadlineOffsetInput({
         />
         <span className="shrink-0 text-sm text-muted-foreground">Days</span>
       </div>
+      {/* Before EOP — flips the offset to count backwards from the period end */}
+      <label className="flex w-fit items-center gap-2 text-sm text-foreground">
+        <Checkbox
+          id={`${idBase}-before`}
+          checked={before}
+          onCheckedChange={(v) => onBefore(v === true)}
+        />
+        Deadline falls before the end of the period
+      </label>
       {preview && (
         <p className="text-[13px] text-muted-foreground">
           Deadline:{" "}
