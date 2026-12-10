@@ -796,7 +796,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
                     variant="outline"
                     onClick={() => setPicked(allNoFormPicked ? new Set() : new Set(noFormReturns.map((r) => r.id)))}
                   >
-                    {allNoFormPicked ? "Deselect all" : "Select all"}
+                    {allNoFormPicked ? "Deselect all" : "Select all without a form"}
                   </Button>
                   <Button variant="destructive" onClick={discardPicked}>
                     <Trash2 /> Discard {pickedCount}
