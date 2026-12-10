@@ -453,7 +453,7 @@ export function RulesView({ country }: { country: Country }) {
                   country={country.name}
                 />
               )}
-              <ReadOnlyFieldset active={readOnly} className="flex flex-col gap-8">
+              <ReadOnlyFieldset active={readOnly} mode="explore" className="flex flex-col gap-8">
               <div className="flex flex-col gap-2">
                 <h2 className="text-xl font-semibold text-foreground">Form Annotations &amp; Return Boxes</h2>
               </div>
@@ -927,7 +927,7 @@ function PageViewer({
                 </div>
               )}
 
-              <Button variant="outline" size="sm" className="justify-center" onClick={onAddBox}>
+              <Button variant="outline" size="sm" className="justify-center" onClick={onAddBox} data-edit>
                 <Plus /> Add a box on this page
               </Button>
 
@@ -1752,16 +1752,16 @@ function BoxMappingCard({
                 hatch for large returns too big to edit row-by-row here. Field map
                 only. Opens the same Upload dialog as Step 5 (add or replace). */}
             {tab === "field-map" && (
-              <Button variant="outline" size="sm" onClick={openUpload}>
+              <Button variant="outline" size="sm" onClick={openUpload} data-edit>
                 <Upload /> Upload CSV
               </Button>
             )}
             {tab === "list-columns" && (
-              <Button variant="outline" size="sm" onClick={() => setAddingCol(true)}>
+              <Button variant="outline" size="sm" onClick={() => setAddingCol(true)} data-edit>
                 <Columns3 /> Add column
               </Button>
             )}
-            <Button size="sm" onClick={onAddBox}>
+            <Button size="sm" onClick={onAddBox} data-edit>
               <Plus /> Add box
             </Button>
           </div>

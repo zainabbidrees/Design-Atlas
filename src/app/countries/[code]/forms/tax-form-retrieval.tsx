@@ -688,7 +688,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
         <main className={`${PAGE_FRAME} flex-1 py-6`}>
           <div className="flex flex-col gap-6">
             {review && <ViewOnlyBanner code={country.code} />}
-            <ReadOnlyFieldset active={review} className="flex flex-col gap-6">
+            <ReadOnlyFieldset active={review} mode="explore" className="flex flex-col gap-6">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
               <div className="flex max-w-[65ch] flex-col gap-1.5">
                 <h2 className="text-xl font-semibold text-foreground">Tax return forms</h2>

@@ -659,7 +659,7 @@ export function BuildView({ country }: { country: Country }) {
                   country={country.name}
                 />
               )}
-              <ReadOnlyFieldset active={readOnly} className="flex flex-col gap-6">
+              <ReadOnlyFieldset active={readOnly} mode="explore" className="flex flex-col gap-6">
               <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-2">
                 <div className="min-w-0">
                   <h2 className="text-xl font-semibold text-foreground">Tax Rules Generation</h2>
@@ -713,14 +713,14 @@ export function BuildView({ country }: { country: Country }) {
                         </Button>
                       )}
                       {current.canAddColumn && (
-                        <Button variant="outline" size="sm" onClick={() => setAddingColumn(true)}>
+                        <Button variant="outline" size="sm" onClick={() => setAddingColumn(true)} data-edit>
                           <Columns3 /> Add column
                         </Button>
                       )}
-                    <Button variant="outline" size="sm" onClick={openUpload}>
+                    <Button variant="outline" size="sm" onClick={openUpload} data-edit>
                       <Upload /> Upload
                     </Button>
-                    <Button size="sm" onClick={addRow}>
+                    <Button size="sm" onClick={addRow} data-edit>
                       <Plus /> Add row
                     </Button>
                   </div>
@@ -755,7 +755,7 @@ export function BuildView({ country }: { country: Country }) {
                         <>No {current.label.toLowerCase()} rules yet.</>
                       )}
                     </p>
-                    <Button size="sm" onClick={addRow}>
+                    <Button size="sm" onClick={addRow} data-edit>
                       <Plus /> Add row
                     </Button>
                   </div>

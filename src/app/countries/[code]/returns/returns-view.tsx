@@ -724,7 +724,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                 country={country.name}
               />
             )}
-            <ReadOnlyFieldset active={review} className="flex flex-col gap-5">
+            <ReadOnlyFieldset active={review} mode="explore" className="flex flex-col gap-5">
             {/* Section head + the search / attach / add-row toolbar on one line,
                 so the toolbar aligns with the heading instead of sitting below it */}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -766,6 +766,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                   variant="outline"
                   className="shrink-0"
                   onClick={() => setAddOpen(true)}
+                  data-edit
                 >
                   <Plus /> Add row
                 </Button>

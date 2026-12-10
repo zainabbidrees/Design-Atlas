@@ -564,7 +564,7 @@ function OnboardCountryInner() {
                 </span>
               </div>
             )}
-            <ReadOnlyFieldset active={readOnly} className="flex flex-col gap-6">
+            <ReadOnlyFieldset active={readOnly} mode="explore" className="flex flex-col gap-6">
 
             {/* Pick a jurisdiction */}
             {phase === "pick" && (
