@@ -1357,6 +1357,23 @@ function DeadlineCell({
   nextDue?: string | null;
 }) {
   const [showNote, setShowNote] = useState(false);
+  // A return can carry more than one deadline (joined by " · "); show each on its
+  // own line rather than running them together.
+  const parts = deadline.split("·").map((p) => p.trim()).filter(Boolean);
+  const valueEl =
+    parts.length > 1 ? (
+      <span className="flex flex-col items-start gap-0.5">
+        {parts.map((p, i) => (
+          <span key={i} className="whitespace-nowrap" data-numeric>
+            {p}
+          </span>
+        ))}
+      </span>
+    ) : (
+      <span className="whitespace-nowrap" data-numeric>
+        {deadline}
+      </span>
+    );
   return (
     <div className="flex flex-col gap-0.5">
       <span className="flex items-center gap-2">
@@ -1368,16 +1385,14 @@ function DeadlineCell({
             aria-label={showNote ? `Hide deadline detail` : `Show deadline detail`}
             className="group -mx-1 inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
           >
-            <span className="whitespace-nowrap" data-numeric>{deadline}</span>
+            {valueEl}
             <ChevronRight
               className={`size-4 shrink-0 text-muted-foreground transition-transform group-hover:text-primary ${showNote ? "rotate-90" : ""}`}
               aria-hidden
             />
           </button>
         ) : (
-          <span className="whitespace-nowrap text-foreground" data-numeric>
-            {deadline}
-          </span>
+          <span className="text-foreground">{valueEl}</span>
         )}
       </span>
       {deadlineNote && showNote && (
@@ -1581,6 +1596,31 @@ function parseEopOffset(value: string): { months: string; days: string; before: 
   return { months: m[2] ?? "", days: m[3] ?? "", before: m[1] === "-" };
 }
 
+/* A return can carry more than one deadline (e.g. a payment offset and a filing
+   offset), so the stored value is one or more EOP expressions joined by " · ".
+   These two helpers build and read that list without disturbing the single-value
+   format — a lone deadline round-trips exactly as before. */
+const EOP_SEP = " · ";
+
+type EopEntry = { months: string; days: string; before: boolean };
+
+function formatEopList(entries: EopEntry[]): string {
+  return entries
+    .filter((e) => e.months.trim() !== "" || e.days.trim() !== "")
+    .map((e) => formatEopOffset(Number(e.months || "0"), Number(e.days || "0"), e.before))
+    .join(EOP_SEP);
+}
+
+function parseEopList(value: string): EopEntry[] {
+  const parts = value
+    .split("·")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const entries = parts.map(parseEopOffset).filter((e) => e.months !== "" || e.days !== "");
+  // Always edit from at least one (blank) row so there's a field to type into.
+  return entries.length > 0 ? entries : [{ months: "", days: "", before: false }];
+}
+
 /* The filing-deadline input: the offset from the end of the reporting period,
    entered by hand as a count of months and days. The value is stored as the EOP
    expression (e.g. "EOP + 1 Month + 3 Days"), the same shape a researched
@@ -1594,82 +1634,95 @@ function DeadlineOffsetInput({
   value: string;
   onChange: (next: string) => void;
 }) {
-  const seed = parseEopOffset(value);
-  const [months, setMonths] = useState(seed.months);
-  const [days, setDays] = useState(seed.days);
-  // "Before EOP" — when ticked, the offset counts backwards from the end of the
-  // period, so the stored value becomes "EOP - …".
-  const [before, setBefore] = useState(seed.before);
+  // One editor row per EOP deadline. A return can carry several, so this holds a
+  // list; the stored value is the list joined by " · " (see formatEopList).
+  const [entries, setEntries] = useState<EopEntry[]>(() => parseEopList(value));
 
-  // Emit the EOP string whenever a box or the before flag changes; blank when
-  // both counts are empty.
-  const emit = (m: string, d: string, bef: boolean) => {
-    if (m.trim() === "" && d.trim() === "") {
-      onChange("");
-      return;
-    }
-    onChange(formatEopOffset(Number(m || "0"), Number(d || "0"), bef));
-  };
   // Clamp to a sensible range: at most 12 months, at most 30 days.
   const clamp = (raw: string, max: number) => {
     const s = raw.replace(/[^0-9]/g, "");
     if (s === "") return "";
     return String(Math.min(parseInt(s, 10), max));
   };
-  const onMonths = (raw: string) => {
-    const s = clamp(raw, 12);
-    setMonths(s);
-    emit(s, days, before);
-  };
-  const onDays = (raw: string) => {
-    const s = clamp(raw, 30);
-    setDays(s);
-    emit(months, s, before);
-  };
-  const onBefore = (checked: boolean) => {
-    setBefore(checked);
-    emit(months, days, checked);
-  };
 
-  const preview =
-    months.trim() !== "" || days.trim() !== ""
-      ? formatEopOffset(Number(months || "0"), Number(days || "0"), before)
-      : null;
+  // Mutate one row, push the whole list back up as the joined EOP string.
+  const commit = (next: EopEntry[]) => {
+    setEntries(next);
+    onChange(formatEopList(next));
+  };
+  const setAt = (i: number, patch: Partial<EopEntry>) =>
+    commit(entries.map((e, idx) => (idx === i ? { ...e, ...patch } : e)));
+  const addEntry = () =>
+    commit([...entries, { months: "", days: "", before: false }]);
+  const removeAt = (i: number) =>
+    commit(entries.length > 1 ? entries.filter((_, idx) => idx !== i) : entries);
+
+  const preview = formatEopList(entries);
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-2">
-        <span className="shrink-0 text-sm text-muted-foreground">EOP {before ? "−" : "+"}</span>
-        <Input
-          id={`${idBase}-months`}
-          inputMode="numeric"
-          value={months}
-          placeholder="0"
-          onChange={(e) => onMonths(e.target.value)}
-          className="h-8 flex-1 text-sm"
-          aria-label="Months"
-        />
-        <span className="shrink-0 text-sm text-muted-foreground">Months</span>
-        <Input
-          id={`${idBase}-days`}
-          inputMode="numeric"
-          value={days}
-          placeholder="0"
-          onChange={(e) => onDays(e.target.value)}
-          className="h-8 flex-1 text-sm"
-          aria-label="Days"
-        />
-        <span className="shrink-0 text-sm text-muted-foreground">Days</span>
-      </div>
-      {/* Before EOP — flips the offset to count backwards from the period end */}
-      <label className="flex w-fit items-center gap-2 text-sm text-foreground">
-        <Checkbox
-          id={`${idBase}-before`}
-          checked={before}
-          onCheckedChange={(v) => onBefore(v === true)}
-        />
-        Deadline falls before the end of the period
-      </label>
+    <div className="flex flex-col gap-2.5">
+      {entries.map((e, i) => (
+        <div key={i} className="flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <span className="shrink-0 text-sm text-muted-foreground">
+              EOP {e.before ? "−" : "+"}
+            </span>
+            <Input
+              id={`${idBase}-${i}-months`}
+              inputMode="numeric"
+              value={e.months}
+              placeholder="0"
+              onChange={(ev) => setAt(i, { months: clamp(ev.target.value, 12) })}
+              className="h-8 flex-1 text-sm"
+              aria-label="Months"
+            />
+            <span className="shrink-0 text-sm text-muted-foreground">Months</span>
+            <Input
+              id={`${idBase}-${i}-days`}
+              inputMode="numeric"
+              value={e.days}
+              placeholder="0"
+              onChange={(ev) => setAt(i, { days: clamp(ev.target.value, 30) })}
+              className="h-8 flex-1 text-sm"
+              aria-label="Days"
+            />
+            <span className="shrink-0 text-sm text-muted-foreground">Days</span>
+            {/* Remove this deadline — only when there's more than one to remove */}
+            {entries.length > 1 ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => removeAt(i)}
+                aria-label={`Remove deadline ${i + 1}`}
+                className="size-8 shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+              >
+                <X className="size-4" />
+              </Button>
+            ) : null}
+          </div>
+          {/* Before EOP — flips this offset to count backwards from the period end */}
+          <label className="flex w-fit items-center gap-2 text-sm text-foreground">
+            <Checkbox
+              id={`${idBase}-${i}-before`}
+              checked={e.before}
+              onCheckedChange={(v) => setAt(i, { before: v === true })}
+            />
+            Deadline falls before the end of the period
+          </label>
+        </div>
+      ))}
+
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={addEntry}
+        className="h-8 w-fit gap-1.5 px-2 text-primary hover:bg-brand-quiet hover:text-primary"
+      >
+        <Plus className="size-4" /> Add another deadline
+      </Button>
+
       {preview && (
         <p className="text-[13px] text-muted-foreground">
           Deadline:{" "}
@@ -1759,9 +1812,9 @@ function AddRowDialog({
         </DialogHeader>
 
         <form id="add-row-form" className="py-1" onSubmit={submit}>
-          <FieldGroup className="grid grid-cols-1 gap-x-5 gap-y-7 sm:grid-cols-2">
+          <FieldGroup className="flex flex-col gap-7">
             {/* return type — the one required value */}
-            <Field className="sm:col-span-2">
+            <Field>
               <FieldLabel className="text-sm">
                 Return type <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
               </FieldLabel>
@@ -1783,70 +1836,77 @@ function AddRowDialog({
               />
             </Field>
 
-            {/* filing frequency */}
-            <Field>
-              <FieldLabel htmlFor="a-freq" className="text-sm">
-                Filing frequency <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-              </FieldLabel>
-              <Select value={freq} onValueChange={setFreq}>
-                <SelectTrigger id="a-freq" className="w-full text-sm">
-                  <SelectValue placeholder="Select a frequency" />
-                </SelectTrigger>
-                <SelectContent>
-                  {FREQUENCIES.map((f) => (
-                    <SelectItem key={f} value={f}>
-                      {f}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+            {/* Left column stacks frequency + the two working-day rules, so the
+                right column is free for the filing deadline — which grows as more
+                EOP deadlines are added. */}
+            <div className="grid grid-cols-1 gap-x-5 gap-y-7 sm:grid-cols-2">
+              <div className="flex flex-col gap-7">
+                {/* filing frequency */}
+                <Field>
+                  <FieldLabel htmlFor="a-freq" className="text-sm">
+                    Filing frequency <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+                  </FieldLabel>
+                  <Select value={freq} onValueChange={setFreq}>
+                    <SelectTrigger id="a-freq" className="w-full text-sm">
+                      <SelectValue placeholder="Select a frequency" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {FREQUENCIES.map((f) => (
+                        <SelectItem key={f} value={f}>
+                          {f}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
 
-            {/* filing deadline — the offset from the end of the reporting period */}
-            <Field>
-              <FieldLabel htmlFor="a-deadline-months" className="text-sm">
-                Filing deadline <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-              </FieldLabel>
-              <DeadlineOffsetInput idBase="a-deadline" value={deadline} onChange={setDeadline} />
-            </Field>
+                {/* deadline — workdays only: how weekends are counted */}
+                <Field>
+                  <FieldLabel htmlFor="a-weekend" className="text-sm">
+                    Deadline — workdays only <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+                  </FieldLabel>
+                  <Select value={weekendRule} onValueChange={setWeekendRule}>
+                    <SelectTrigger id="a-weekend" className="w-full text-sm">
+                      <SelectValue placeholder="Select a rule" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {WEEKEND_RULES.map((r) => (
+                        <SelectItem key={r.value} value={r.value}>
+                          {r.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
 
-            {/* deadline — workdays only: how weekends are counted */}
-            <Field>
-              <FieldLabel htmlFor="a-weekend" className="text-sm">
-                Deadline — workdays only <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-              </FieldLabel>
-              <Select value={weekendRule} onValueChange={setWeekendRule}>
-                <SelectTrigger id="a-weekend" className="w-full text-sm">
-                  <SelectValue placeholder="Select a rule" />
-                </SelectTrigger>
-                <SelectContent>
-                  {WEEKEND_RULES.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>
-                      {r.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+                {/* deadline on a non-working day: shift to next / previous business day */}
+                <Field>
+                  <FieldLabel htmlFor="a-shift" className="text-sm">
+                    If deadline is a non-working day <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+                  </FieldLabel>
+                  <Select value={deadlineShift} onValueChange={setDeadlineShift}>
+                    <SelectTrigger id="a-shift" className="w-full text-sm">
+                      <SelectValue placeholder="Select a rule" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {DEADLINE_SHIFT_RULES.map((r) => (
+                        <SelectItem key={r.value} value={r.value}>
+                          {r.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              </div>
 
-            {/* deadline on a non-working day: shift to next / previous business day */}
-            <Field>
-              <FieldLabel htmlFor="a-shift" className="text-sm">
-                If deadline is a non-working day <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-              </FieldLabel>
-              <Select value={deadlineShift} onValueChange={setDeadlineShift}>
-                <SelectTrigger id="a-shift" className="w-full text-sm">
-                  <SelectValue placeholder="Select a rule" />
-                </SelectTrigger>
-                <SelectContent>
-                  {DEADLINE_SHIFT_RULES.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>
-                      {r.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+              {/* filing deadline — the offset(s) from the end of the reporting period */}
+              <Field>
+                <FieldLabel htmlFor="a-deadline-0-months" className="text-sm">
+                  Filing deadline <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+                </FieldLabel>
+                <DeadlineOffsetInput idBase="a-deadline" value={deadline} onChange={setDeadline} />
+              </Field>
+            </div>
 
             {/* offset — the staged days before submission is due */}
             <Field>
@@ -2029,71 +2089,78 @@ function EditRowDialog({
         </DialogHeader>
 
         <form id="edit-row-form" className="py-1" onSubmit={submit}>
-          <FieldGroup className="grid grid-cols-1 gap-x-5 gap-y-7 sm:grid-cols-2">
-            {/* filing frequency */}
-            <Field>
-              <FieldLabel htmlFor="er-freq" className="text-sm">
-                Filing frequency <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-              </FieldLabel>
-              <Select value={freq} onValueChange={setFreq}>
-                <SelectTrigger id="er-freq" className="w-full text-sm">
-                  <SelectValue placeholder="Select a frequency" />
-                </SelectTrigger>
-                <SelectContent>
-                  {FREQUENCIES.map((f) => (
-                    <SelectItem key={f} value={f}>
-                      {f}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+          <FieldGroup className="flex flex-col gap-7">
+            {/* Left column stacks frequency + the two working-day rules, so the
+                right column is free for the filing deadline — which grows as more
+                EOP deadlines are added. */}
+            <div className="grid grid-cols-1 gap-x-5 gap-y-7 sm:grid-cols-2">
+              <div className="flex flex-col gap-7">
+                {/* filing frequency */}
+                <Field>
+                  <FieldLabel htmlFor="er-freq" className="text-sm">
+                    Filing frequency <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+                  </FieldLabel>
+                  <Select value={freq} onValueChange={setFreq}>
+                    <SelectTrigger id="er-freq" className="w-full text-sm">
+                      <SelectValue placeholder="Select a frequency" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {FREQUENCIES.map((f) => (
+                        <SelectItem key={f} value={f}>
+                          {f}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
 
-            {/* filing deadline — the offset from the end of the reporting period */}
-            <Field>
-              <FieldLabel htmlFor="er-deadline-months" className="text-sm">
-                Filing deadline <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-              </FieldLabel>
-              <DeadlineOffsetInput idBase="er-deadline" value={deadline} onChange={setDeadline} />
-            </Field>
+                {/* deadline — workdays only: how weekends are counted */}
+                <Field>
+                  <FieldLabel htmlFor="er-weekend" className="text-sm">
+                    Deadline — workdays only <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+                  </FieldLabel>
+                  <Select value={weekendRule} onValueChange={setWeekendRule}>
+                    <SelectTrigger id="er-weekend" className="w-full text-sm">
+                      <SelectValue placeholder="Select a rule" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {WEEKEND_RULES.map((r) => (
+                        <SelectItem key={r.value} value={r.value}>
+                          {r.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
 
-            {/* deadline — workdays only: how weekends are counted */}
-            <Field>
-              <FieldLabel htmlFor="er-weekend" className="text-sm">
-                Deadline — workdays only <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-              </FieldLabel>
-              <Select value={weekendRule} onValueChange={setWeekendRule}>
-                <SelectTrigger id="er-weekend" className="w-full text-sm">
-                  <SelectValue placeholder="Select a rule" />
-                </SelectTrigger>
-                <SelectContent>
-                  {WEEKEND_RULES.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>
-                      {r.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+                {/* deadline on a non-working day: shift to next / previous business day */}
+                <Field>
+                  <FieldLabel htmlFor="er-shift" className="text-sm">
+                    If deadline is a non-working day <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+                  </FieldLabel>
+                  <Select value={deadlineShift} onValueChange={setDeadlineShift}>
+                    <SelectTrigger id="er-shift" className="w-full text-sm">
+                      <SelectValue placeholder="Select a rule" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {DEADLINE_SHIFT_RULES.map((r) => (
+                        <SelectItem key={r.value} value={r.value}>
+                          {r.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              </div>
 
-            {/* deadline on a non-working day: shift to next / previous business day */}
-            <Field>
-              <FieldLabel htmlFor="er-shift" className="text-sm">
-                If deadline is a non-working day <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-              </FieldLabel>
-              <Select value={deadlineShift} onValueChange={setDeadlineShift}>
-                <SelectTrigger id="er-shift" className="w-full text-sm">
-                  <SelectValue placeholder="Select a rule" />
-                </SelectTrigger>
-                <SelectContent>
-                  {DEADLINE_SHIFT_RULES.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>
-                      {r.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+              {/* filing deadline — the offset(s) from the end of the reporting period */}
+              <Field>
+                <FieldLabel htmlFor="er-deadline-0-months" className="text-sm">
+                  Filing deadline <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+                </FieldLabel>
+                <DeadlineOffsetInput idBase="er-deadline" value={deadline} onChange={setDeadline} />
+              </Field>
+            </div>
 
             {/* offset — set by hand, so flagged Manual */}
             <Field>
