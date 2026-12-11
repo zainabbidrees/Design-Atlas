@@ -42,10 +42,12 @@ import {
   Minus,
   Wrench,
   ArrowLeft,
+  Mail,
 } from "lucide-react";
 import { Fin } from "@/components/brand/fin";
 import { PAGE_FRAME } from "@/lib/page-frame";
 import { useMaintenance, pendingMaintenanceApprovals } from "@/app/maintenance/maint-store";
+import { approveQueries, sendQueriesBack } from "@/app/query-builder/comply-store";
 import { runProgress, acceptedCount, fmtDateTime } from "@/app/maintenance/maint-data";
 import {
   type Role,
@@ -59,8 +61,11 @@ import {
   GROUP_LABEL,
   APPROVABLE_STEPS,
   onboardingApprovableSteps,
+  isOnboardingApproved,
+  screenHref,
   useRole,
   useApprovals,
+  loadApprovals,
   consultantCountries,
   decide,
   postMessage,
@@ -1000,7 +1005,7 @@ function ScreenQueueTable({
         <TableBody>
           {rows.map((screen, i) => {
             const badge = STATUS_BADGE[screen.status];
-            const viewHref = screen.viewHref ?? `/countries/${screen.code}/${screen.route}?view`;
+            const viewHref = screen.viewHref ?? screenHref(screen.code, screen.route, true);
             const dot =
               screen.status === "rejected"
                 ? "bg-risk"
@@ -1083,7 +1088,7 @@ function ScreenReview({
 }) {
   const me = ROLE_PERSON[role];
   const [note, setNote] = React.useState("");
-  const viewHref = screen.viewHref ?? `/countries/${screen.code}/${screen.route}?view`;
+  const viewHref = screen.viewHref ?? screenHref(screen.code, screen.route, true);
 
   function onApprove() {
     if (decide(screen.id, "approved", me, note)) {
@@ -1091,6 +1096,20 @@ function ScreenReview({
         description: `${screen.country} · ${screen.stepLabel}`,
         icon: <Check className="size-4 text-settled" />,
       });
+      // If that was the last onboarding screen, the editor who submitted it is
+      // notified the whole thing cleared — in-app (their bell) and by email. Read
+      // the store back fresh so the just-saved approval counts.
+      const isOnboardingStep = onboardingApprovableSteps().some((s) => s.step === screen.step);
+      if (isOnboardingStep && isOnboardingApproved(loadApprovals().requests, screen.code)) {
+        toast("Editor notified — app + email", {
+          description: `${screen.country} cleared approval. ${screen.submittedBy.name} has been emailed.`,
+          icon: <Mail className="size-4 text-primary" />,
+        });
+      }
+      // Approving the Query Builder (step 6) is a developer signing off the queries:
+      // move the country to "ready to publish" in the pipeline, so the Countries
+      // dashboard's row turns from "Queries in review" into Publish right away.
+      if (screen.step === 6) approveQueries(screen.code);
       setNote("");
       onDone?.();
     }
@@ -1108,6 +1127,9 @@ function ScreenReview({
         description: `${screen.country} · ${screen.stepLabel}`,
         icon: <CornerUpLeft className="size-4" />,
       });
+      // Sending the Query Builder back returns the country's queries to the editor
+      // in the pipeline, so the dashboard reflects "queries being built" again.
+      if (screen.step === 6) sendQueriesBack(screen.code, "developer", note);
       setNote("");
       onDone?.();
     }

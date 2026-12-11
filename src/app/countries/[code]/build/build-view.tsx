@@ -978,7 +978,9 @@ export function BuildView({ country }: { country: Country }) {
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button asChild>
-                      <Link href={`/query-builder?country=${country.code}`}>
+                      {/* The Query Builder opens on its country dashboard — pick the
+                          country there, rather than dropping into one table. */}
+                      <Link href="/query-builder">
                         Continue <ArrowRight />
                       </Link>
                     </Button>
@@ -1314,7 +1316,10 @@ export function BuildView({ country }: { country: Country }) {
               <input
                 ref={upFileRef}
                 type="file"
-                accept=".xlsx,.xls,.csv"
+                /* Extensions and MIME types both — some file pickers enable a
+                   file only when its type matches, so .xls / .xlsx are not greyed
+                   out next to .csv. */
+                accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
                 className="hidden"
                 onChange={(e) => {
                   setUpFile(e.target.files?.[0] ?? null);
@@ -1450,7 +1455,8 @@ export function BuildView({ country }: { country: Country }) {
                   Close
                 </Button>
                 <Button asChild>
-                  <Link href={`/query-builder?country=${country.code}`}>
+                  {/* Opens the Query Builder's country dashboard, not one table. */}
+                  <Link href="/query-builder">
                     Continue to Query Builder <ArrowRight />
                   </Link>
                 </Button>

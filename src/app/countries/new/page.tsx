@@ -65,9 +65,9 @@ import { PAGE_FRAME } from "@/lib/page-frame";
 import { returnTypeNamesForCountry } from "@/lib/country-returns";
 import { OnboardStepper } from "@/components/onboard-stepper";
 import { ReadOnlyFieldset, ViewOnlyBanner } from "@/components/read-only";
-import { useSearchParams } from "next/navigation";
+import { useSearchParams, useRouter } from "next/navigation";
 import { Fin, type FinState } from "@/components/brand/fin";
-import { useWizardData, loadOverlay } from "@/lib/wizard-data";
+import { useWizardData, loadOverlay, clearOverlay } from "@/lib/wizard-data";
 import { StableHeight } from "@/components/stable-height";
 import {
   ChevronLeft,
@@ -230,6 +230,7 @@ function OnboardCountryInner() {
   const resumeCode = params.get("resume") ?? "";
   const locked = !review && resumeCode !== "";
   const readOnly = review || locked;
+  const router = useRouter();
 
   const [code, setCode] = useState(review ? reviewCode : resumeCode || "");
   const [phase, setPhase] = useState<Phase>(review || resumeCode ? "done" : "pick");
@@ -378,6 +379,15 @@ function OnboardCountryInner() {
     }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [localReady, code, extra, removed, selected, extraSources, materials, phase, readOnly]);
+
+  // Leaving Step 1 abandons this onboarding. In the editable step (not a locked
+  // resume or an approver's review), discard this country's overlay so a later
+  // re-onboard — even of the same country — starts clean rather than silently
+  // resuming the abandoned draft. A locked/review visit keeps the real progress.
+  function backToCountries() {
+    if (!readOnly) clearOverlay(code);
+    router.push("/countries");
+  }
 
   function startResearch() {
     if (!code) return;
@@ -983,10 +993,8 @@ function OnboardCountryInner() {
             {/* py-4 matches the sidebar's user footer height, so the two bottom
                 bars sit on exactly the same line. */}
             <div className={`${PAGE_FRAME} flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between`}>
-              <Button variant="ghost" asChild>
-                <Link href="/countries">
-                  <ChevronLeft /> Back to Countries
-                </Link>
+              <Button variant="ghost" onClick={backToCountries}>
+                <ChevronLeft /> Back to Countries
               </Button>
               <div className="flex flex-wrap items-center gap-3">
                 {phase === "pick" || phase === "working" ? (

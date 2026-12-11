@@ -135,6 +135,16 @@ export function groupForStep(step: number): Group {
   return stepMeta(step)?.group ?? "tax_expert";
 }
 
+/* Where an approvable screen opens for its reviewer. Every onboarding screen is
+   its own step page under /countries/[code]; the Query Builder is the exception —
+   it moved out of the flow to its own /query-builder tool, so it never lives at
+   /countries/[code]/approval (that route no longer exists). Centralised here so a
+   screen that moves again is one edit, never a dead "Open" link in the queue. */
+export function screenHref(code: string, route: string, view = false): string {
+  if (route === "approval") return `/query-builder?country=${code}`;
+  return `/countries/${code}/${route}${view ? "?view" : ""}`;
+}
+
 /* ── Status & the comment thread ──────────────────────────────────────────────
    A screen with no request is a Draft (editable). Once submitted it's Pending
    (locked), then Approved (locked) or Rejected (editable, back to the consultant
@@ -188,7 +198,9 @@ type Store = { requests: ApprovalRequest[]; seeded: boolean };
 
 /* v3: screen-level model (one decision per screen) with a comment thread —
    replaces the earlier per-item shape, so the key bump drops any stale value. */
-const KEY = "atlas:approvals:v3";
+/* v4: drops any request cached with the Query Builder's old /countries/[code]/approval
+   link (that route is gone) so the queue reseeds with /query-builder links. */
+const KEY = "atlas:approvals:v4";
 const EVENT = "atlas:approvals:change";
 
 let msgSeq = 0;
@@ -234,8 +246,8 @@ function seedRequests(): ApprovalRequest[] {
       returnTypesCount,
       summary,
       messages: [msg(by, "submit", "", at)],
-      viewHref: `/countries/${code}/${meta.route}?view`,
-      returnHref: `/countries/${code}/${meta.route}`,
+      viewHref: screenHref(code, meta.route, true),
+      returnHref: screenHref(code, meta.route),
     };
   };
 
@@ -340,8 +352,10 @@ export function submitForApproval(input: SubmitInput): void {
       returnTypesCount: input.returnTypesCount,
       summary: input.summary,
       messages: [msg(input.submittedBy, "submit", "", now)],
-      viewHref: input.viewHref,
-      returnHref: input.returnHref,
+      // Fall back to the canonical route for this screen so a submission can never
+      // carry a dead link, even if the caller forgot to pass one.
+      viewHref: input.viewHref ?? screenHref(input.code, stepMeta(input.step)?.route ?? "", true),
+      returnHref: input.returnHref ?? screenHref(input.code, stepMeta(input.step)?.route ?? ""),
     };
     store.requests.unshift(full);
   }
@@ -444,6 +458,46 @@ export function isCountryOnboarded(requests: ApprovalRequest[], code: string): b
   return APPROVABLE_STEPS.every(
     (s) => requests.find((r) => r.id === `${code}:step${s.step}`)?.status === "approved",
   );
+}
+
+/* Every onboarding screen (Return Types, Form Annotations, Tax Rules) for a
+   country is approved. The Query Builder is signed off separately by the Developer
+   group and isn't part of this — so this is the moment the editor is told their
+   onboarding work has cleared approval, even if a Query Builder is still in review.
+   Distinct from `isCountryOnboarded`, which requires every approvable screen. */
+export function isOnboardingApproved(requests: ApprovalRequest[], code: string): boolean {
+  const steps = onboardingApprovableSteps();
+  return (
+    steps.length > 0 &&
+    steps.every(
+      (s) => requests.find((r) => r.id === `${code}:step${s.step}`)?.status === "approved",
+    )
+  );
+}
+
+/* The countries whose onboarding steps have all been approved — with the editor
+   who submitted them and when the last step cleared, so the editor's bell can tell
+   them (and the confirmation email can be addressed) the moment it's done. */
+export function onboardingApprovedCountries(
+  requests: ApprovalRequest[],
+): { code: string; country: string; submittedBy: Person; decidedAt: string }[] {
+  const codes = [...new Set(requests.map((r) => r.code))];
+  const steps = onboardingApprovableSteps();
+  return codes
+    .filter((code) => isOnboardingApproved(requests, code))
+    .map((code) => {
+      const reqs = steps
+        .map((s) => requests.find((r) => r.id === `${code}:step${s.step}`))
+        .filter((r): r is ApprovalRequest => !!r);
+      const country = reqs[0]?.country ?? code;
+      const submittedBy = reqs[0]?.submittedBy ?? CONSULTANT;
+      // The latest decision across the onboarding steps — when the whole set cleared.
+      const decidedAt =
+        reqs
+          .map((r) => r.decidedAt ?? r.submittedAt)
+          .sort((a, b) => b.localeCompare(a))[0] ?? new Date().toISOString();
+      return { code, country, submittedBy, decidedAt };
+    });
 }
 
 /* The countries a consultant has started the approval process for — any country

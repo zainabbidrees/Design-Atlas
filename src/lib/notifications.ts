@@ -1,7 +1,13 @@
 "use client";
 
 import * as React from "react";
-import type { Role } from "./approvals";
+import {
+  type Role,
+  type ApprovalRequest,
+  APPROVER,
+  fmtWhen,
+  onboardingApprovedCountries,
+} from "./approvals";
 
 /* ── Notifications store ───────────────────────────────────────────────────────
    The sidebar's bell: a short, role-aware feed so every seat sees what actually
@@ -26,7 +32,8 @@ export type NotifIcon =
   | "feature"
   | "system"
   | "country"
-  | "data";
+  | "data"
+  | "email";
 
 export type NotifTone = "settled" | "risk" | "attention" | "neutral" | "brand";
 
@@ -231,6 +238,40 @@ export const ROLE_NOTIFICATIONS: Record<Role, Notification[]> = {
     },
   ],
 };
+
+/* ── Live, derived notifications ──────────────────────────────────────────────
+   The editor's "your onboarding cleared approval" moment, read straight off the
+   approval store so it appears the instant the last onboarding step is approved
+   (and clears itself if that ever changes). Two rows per finished country — the
+   in-app approval notice and the confirmation-email record — both addressed to the
+   editor who submitted it. Only the editor seat sees these; merged ahead of the
+   fixtures by `useNotifications`, the same way maintenance events are. */
+export function approvalNotifications(requests: ApprovalRequest[], role: Role): Notification[] {
+  if (role !== "consultant") return [];
+  const out: Notification[] = [];
+  for (const c of onboardingApprovedCountries(requests)) {
+    const when = fmtWhen(c.decidedAt);
+    out.push({
+      id: `appr-${c.code}-done`,
+      title: `${c.country} fully approved`,
+      body: `${APPROVER.name} approved every onboarding step for ${c.country}. It's ready for the next stage.`,
+      time: when,
+      bucket: "today",
+      icon: "approved",
+      tone: "settled",
+    });
+    out.push({
+      id: `appr-${c.code}-email`,
+      title: "Confirmation emailed",
+      body: `A confirmation that ${c.country} cleared approval was emailed to ${c.submittedBy.email}.`,
+      time: when,
+      bucket: "today",
+      icon: "email",
+      tone: "neutral",
+    });
+  }
+  return out;
+}
 
 /* ── Read-state (shared, per notification id) ─────────────────────────────────── */
 

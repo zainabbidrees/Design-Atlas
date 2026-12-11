@@ -36,12 +36,18 @@ import { Fin } from "@/components/brand/fin";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { PAGE_FRAME } from "@/lib/page-frame";
 import { toast } from "sonner";
-import { useRole } from "@/lib/approvals";
+import { useRole, submitForApproval, ROLE_PERSON } from "@/lib/approvals";
 import { calcFlaggedBoxIds } from "@/app/maintenance/maint-store";
 import {
-  PUBLISHED_COUNTRIES,
+  loadComply,
+  setComplyStage,
+  approveQueries,
+  sendQueriesBack,
+} from "./comply-store";
+import {
   QB_STATUS_LABEL,
   QB_STATUS_TONE,
+  qbCountryName,
   qbFixture,
   returnTypesForCountry,
   rowsForCountry,
@@ -57,7 +63,7 @@ const PAGE_SIZE = 8;
    draft, and then publishes (developer) or sends for approval (anyone else). */
 
 export function QueryTable({ code, onBack }: { code: string; onBack: () => void }) {
-  const country = PUBLISHED_COUNTRIES.find((c) => c.code === code);
+  const countryName = qbCountryName(code);
   const fx = qbFixture(code);
   // A published maintenance run can flag a box's calculation as changed (R8).
   // Folded in from the maintenance store (which hydrates after mount), so the
@@ -99,6 +105,15 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
   const [selected, setSelected] = React.useState<ReadonlySet<string>>(new Set());
   const [generating, setGenerating] = React.useState<ReadonlySet<string>>(new Set());
   const [status, setStatus] = React.useState<QBStatus>(fx.status);
+  // The country's live stage is owned by the shared comply pipeline store (set when
+  // it was sent to Comply from the dashboard, and updated as it moves here). Seed
+  // from the store before the browser paints, so an already-advanced country (e.g.
+  // one waiting for approval) never flashes its editable state first. SSR renders
+  // fx.status; the client corrects to the stored stage ahead of paint.
+  React.useLayoutEffect(() => {
+    const stage = loadComply().stages[code.toLowerCase()];
+    if (stage) setStatus(stage);
+  }, [code]);
   const [filter, setFilter] = React.useState<string>(ALL);
   // Second filter — surface the boxes whose SQL is still empty, so they can be
   // selected and generated on their own without touching the ones already written.
@@ -145,7 +160,12 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
   const allHaveSql = rows.every((r) => (sql[r.id] ?? "").trim() !== "");
   // A flagged row stops blocking once its changed calculation has been reviewed.
   const changedCount = rows.filter((r) => r.calcChanged && !reviewed.has(r.id)).length;
-  const readOnly = status === "waiting-approval";
+  // Table cells are read-only once the queries leave the editor's hands: with a
+  // developer for approval (reviewing), approved and awaiting the dashboard Publish,
+  // or already published (locked).
+  const reviewing = status === "waiting-approval";
+  const locked = status === "ready-to-publish" || status === "published";
+  const readOnly = reviewing || locked;
 
   /* Warn before leaving with unsaved work (R5). */
   React.useEffect(() => {
@@ -245,20 +265,48 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
         ? "Your review counts as verified."
         : "Send for approval when you're ready.",
     });
-    if (status === "not-started") setStatus("in-progress");
-  }
-
-  function onPublish() {
-    setStatus("published");
-    toast.success(`${country?.name ?? "Country"} published`, {
-      description: `All ${rows.length} queries are live.`,
-    });
+    if (status === "not-started") {
+      setStatus("in-progress");
+      setComplyStage(code, "in-progress");
+    }
   }
 
   function onSendForApproval() {
     setStatus("waiting-approval");
+    setComplyStage(code, "waiting-approval");
+    // Record the submission so it reaches the Developer approval queue with a link
+    // back to this table (step 6 / Query Builder → /query-builder?country=code).
+    submitForApproval({
+      id: `${code}:step6`,
+      code,
+      country: countryName,
+      step: 6,
+      stepLabel: "Query Builder",
+      submittedBy: ROLE_PERSON[role],
+      returnTypesCount: returnTypes.length,
+      summary: `Query Builder SQL for ${countryName}'s ${returnTypes.length} return types`,
+    });
     toast.success("Sent for approval", {
-      description: `${country?.name ?? "Country"} · ${rows.length} queries to a developer.`,
+      description: `${countryName} · ${rows.length} queries to a developer.`,
+    });
+  }
+
+  // A developer approves the queries: the country becomes ready to publish, and the
+  // dashboard's Send to Comply turns into Publish (the consultant is notified).
+  function onApprove() {
+    setStatus("ready-to-publish");
+    approveQueries(code);
+    toast.success(`${countryName} queries approved`, {
+      description: "Ready to publish from the Countries dashboard.",
+    });
+  }
+
+  // A developer sends the queries back to the editor to rework.
+  function onSendBack() {
+    setStatus("in-progress");
+    sendQueriesBack(code);
+    toast("Queries sent back", {
+      description: `${countryName} returned to the editor to rework.`,
     });
   }
 
@@ -267,7 +315,7 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
     else onBack();
   }
 
-  // Why Publish / Send is blocked, as a short reason for the tooltip.
+  // Why Send is blocked, as a short reason for the tooltip.
   const blockReason = !allHaveSql
     ? "Every row needs SQL first."
     : changedCount > 0
@@ -275,8 +323,7 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
       : dirty
         ? "Save your changes first."
         : null;
-  const canPublish = isDeveloper && blockReason === null;
-  const canSend = !isDeveloper && allHaveSql && !dirty && changedCount === 0;
+  const canSend = allHaveSql && !dirty && changedCount === 0;
 
   return (
     <>
@@ -292,7 +339,7 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
         </button>
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">
-            {country?.name ?? code.toUpperCase()}
+            {countryName}
           </h1>
           <StatusBadge status={status} />
         </div>
@@ -397,7 +444,10 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
                 )}
                 <TableHead className="w-[15%] px-6">Return type</TableHead>
                 <TableHead className="w-[16%] px-6">Box name</TableHead>
-                <TableHead className="w-[30%] px-6">Calculation</TableHead>
+                {/* Box ID — the box's database id, for developers only (R: shown
+                    only here, only to the developer, nowhere else in the app). */}
+                {isDeveloper && <TableHead className="w-[11%] px-6">Box ID</TableHead>}
+                <TableHead className="w-[28%] px-6">Calculation</TableHead>
                 <TableHead className="px-6">SQL Query</TableHead>
               </TableRow>
             </TableHeader>
@@ -436,6 +486,17 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
                         </div>
                       )}
                     </TableCell>
+                    {isDeveloper && (
+                      <TableCell className="px-6 py-4 align-top">
+                        {r.boxIds.length ? (
+                          <span className="block whitespace-normal font-mono text-[12.5px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                            {r.boxIds.join(", ")}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                    )}
                     <TableCell className="px-6 py-4 align-top">
                       {readOnly ? (
                         <span className="text-[14px] text-muted-foreground">{calc[r.id] ?? r.english}</span>
@@ -490,7 +551,7 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
               {paged.length === 0 && (
                 <TableRow className="hover:bg-transparent">
                   <TableCell
-                    colSpan={readOnly ? 4 : 5}
+                    colSpan={(readOnly ? 4 : 5) + (isDeveloper ? 1 : 0)}
                     className="px-6 py-14 text-center text-sm text-muted-foreground"
                   >
                     {sqlFilter === "empty"
@@ -510,17 +571,28 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
         )}
       </div>
 
-      {readOnly && (
+      {/* With a developer for approval: the editor just waits; the developer gets
+          the approve/send-back bar below. */}
+      {reviewing && !isDeveloper && (
         <div className="flex items-center gap-2 rounded-xl border border-brand-edge bg-brand-quiet px-4 py-3 text-sm text-primary">
           <CircleAlert className="size-4 shrink-0" aria-hidden />
           Waiting for a developer to review and approve. The table is read-only until then.
         </div>
       )}
+      {/* Queries approved / published: done here — the rest happens on the dashboard. */}
+      {locked && (
+        <div className="flex items-center gap-2 rounded-xl border border-settled-edge bg-settled-quiet px-4 py-3 text-sm text-settled-foreground">
+          <CheckCheck className="size-4 shrink-0" aria-hidden />
+          {status === "published"
+            ? `Published — all ${rows.length} queries are live.`
+            : `Queries approved — publish ${countryName} from the Countries dashboard.`}
+        </div>
+      )}
       </main>
 
-      {/* Footer — Save plus Publish (developer) or Send for approval (others).
-          Same full-bleed sticky bar as the onboarding steps (Step 1's bottom bar):
-          border-t, translucent backdrop, PAGE_FRAME inner, py-4. */}
+      {/* Footer — a full-bleed sticky bar (same as the onboarding steps). The editor
+          gets Save + Send for approval; a reviewing developer gets Send back +
+          Approve. Publishing itself has moved to the Countries dashboard. */}
       {!readOnly && (
         <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
           <div className={`${PAGE_FRAME} flex items-center justify-end gap-3 py-4`}>
@@ -533,11 +605,20 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
             <Button variant="outline" onClick={onSave} disabled={!dirty}>
               Save changes
             </Button>
-            {isDeveloper ? (
-              <PublishButton canPublish={canPublish} reason={blockReason} onPublish={onPublish} />
-            ) : (
-              <SendButton canSend={canSend} reason={blockReason} onSend={onSendForApproval} />
-            )}
+            <SendButton canSend={canSend} reason={blockReason} onSend={onSendForApproval} />
+          </div>
+        </footer>
+      )}
+      {reviewing && isDeveloper && (
+        <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
+          <div className={`${PAGE_FRAME} flex items-center justify-end gap-3 py-4`}>
+            <span className="mr-auto text-[13px] text-muted-foreground">
+              Review the {rows.length} queries, then approve or send back.
+            </span>
+            <Button variant="outline" onClick={onSendBack}>
+              Send back
+            </Button>
+            <Button onClick={onApprove}>Approve queries</Button>
           </div>
         </footer>
       )}
@@ -600,33 +681,8 @@ function StatusBadge({ status }: { status: QBStatus }) {
   );
 }
 
-/* Publish / Send buttons wrap a disabled control in a tooltip that explains why
-   it's blocked — a disabled button alone never says what's missing. */
-function PublishButton({
-  canPublish,
-  reason,
-  onPublish,
-}: {
-  canPublish: boolean;
-  reason: string | null;
-  onPublish: () => void;
-}) {
-  const btn = (
-    <Button onClick={onPublish} disabled={!canPublish}>
-      Publish
-    </Button>
-  );
-  if (canPublish) return btn;
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span tabIndex={0}>{btn}</span>
-      </TooltipTrigger>
-      <TooltipContent>{reason}</TooltipContent>
-    </Tooltip>
-  );
-}
-
+/* The Send button wraps a disabled control in a tooltip that explains why it's
+   blocked — a disabled button alone never says what's missing. */
 function SendButton({
   canSend,
   reason,

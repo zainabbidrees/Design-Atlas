@@ -12,6 +12,7 @@ import {
   SlidersHorizontal,
   Globe,
   Database,
+  Mail,
 } from "lucide-react";
 import {
   Popover,
@@ -20,9 +21,10 @@ import {
 } from "@/components/ui/popover";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import type { Role } from "@/lib/approvals";
+import { type Role, useApprovals } from "@/lib/approvals";
 import {
   useNotifications,
+  approvalNotifications,
   BUCKET_ORDER,
   BUCKET_LABEL,
   type NotifIcon,
@@ -30,6 +32,7 @@ import {
   type ReadNotification,
 } from "@/lib/notifications";
 import { useMaintenance, maintenanceNotifications } from "@/app/maintenance/maint-store";
+import { useComply, complyNotifications } from "@/app/query-builder/comply-store";
 
 /* The notification bell + its pop-over feed. The bell sits in the sidebar header
    (beside the wordmark and the collapse toggle), not among the nav destinations,
@@ -48,6 +51,7 @@ const ICON: Record<NotifIcon, typeof Bell> = {
   system: SlidersHorizontal,
   country: Globe,
   data: Database,
+  email: Mail,
 };
 
 const TONE: Record<NotifTone, string> = {
@@ -61,7 +65,19 @@ const TONE: Record<NotifTone, string> = {
 export function NotificationsMenu({ role }: { role: Role }) {
   const maint = useMaintenance();
   const maintNotifs = React.useMemo(() => maintenanceNotifications(maint, role), [maint, role]);
-  const { items, unread, markRead, markAllRead } = useNotifications(role, maintNotifs);
+  // The editor's "onboarding cleared approval" notices, read live off the approval
+  // store, sit ahead of the maintenance events and the role fixtures.
+  const { requests } = useApprovals();
+  const apprNotifs = React.useMemo(() => approvalNotifications(requests, role), [requests, role]);
+  // The comply pipeline's own events — a country sent to Comply (developer), its
+  // queries approved (consultant) — sit alongside the approval and maintenance feeds.
+  const comply = useComply();
+  const complyNotifs = React.useMemo(() => complyNotifications(comply, role), [comply, role]);
+  const extra = React.useMemo(
+    () => [...complyNotifs, ...apprNotifs, ...maintNotifs],
+    [complyNotifs, apprNotifs, maintNotifs],
+  );
+  const { items, unread, markRead, markAllRead } = useNotifications(role, extra);
 
   return (
     <Popover>

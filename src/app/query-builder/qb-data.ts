@@ -25,7 +25,31 @@ export const PUBLISHED_COUNTRIES = COUNTRIES.filter((c) => c.status === "publish
   name: c.name,
 }));
 
+/* A country reaches the Query Builder once its 5 onboarding steps are approved —
+   that is, it has finished onboarding and is at the Query Builder stage or beyond
+   (stageDone >= 5): the ones still at the Query Builder stage (e.g. Italy), the
+   fully approved, and the already published. This is the list the dashboard shows. */
+export const QB_COUNTRIES = COUNTRIES.filter((c) => c.stageDone >= 5).map((c) => ({
+  code: c.code.toLowerCase(),
+  name: c.name,
+}));
+
 export type QBCountry = (typeof PUBLISHED_COUNTRIES)[number];
+
+/* The country list shows only published countries, but a direct link can point at
+   a country still at the Query Builder stage — e.g. a developer opening a pending
+   Query Builder submission from the Approvals queue. So resolve the display name
+   from the full country list, and let the table open any real country that carries
+   calculated boxes (not just published ones), never a 404. */
+export function qbCountryName(code: string): string {
+  const c = COUNTRIES.find((x) => x.code.toLowerCase() === code.toLowerCase());
+  return c?.name ?? code.toUpperCase();
+}
+
+export function canOpenInQueryBuilder(code: string): boolean {
+  const lc = code.toLowerCase();
+  return COUNTRIES.some((x) => x.code.toLowerCase() === lc) && formsForCountry(lc).length > 0;
+}
 
 /* ── The Query Builder's own per-country status ─────────────────────────────── */
 
@@ -67,7 +91,8 @@ type QBFixture = {
 /* One fixture per published country, chosen to show a different state in each.
    These are the values Zainab reviews and adjusts; nothing here is real data. */
 const QB_FIXTURE: Record<string, QBFixture> = {
-  be: { status: "published", version: "v1.0", lastUpdated: "18 Mar 2026", doneRatio: 1, calcChangedCount: 0 },
+  // Belgium left to the default (not-started, no seeded SQL) so it can be tested
+  // through the whole flow from scratch.
   pt: { status: "ready-to-publish", version: "v1.1 draft", lastUpdated: "2 Feb 2026", doneRatio: 1, calcChangedCount: 0 },
   at: { status: "in-progress", version: "v1.1 draft", lastUpdated: "12 Jun 2026", doneRatio: 0.6, calcChangedCount: 1 },
   au: { status: "not-started", version: "—", lastUpdated: "2 Apr 2026", doneRatio: 0, calcChangedCount: 0 },
@@ -131,6 +156,25 @@ export function describeCalculation(q: BoxQuery): string {
   return q.description || "Worked out from the return's own figures.";
 }
 
+/* The database box id(s) a calculated box reads, pulled from its own SQL — the
+   `return_box_id` it filters on (one for a direct box, the list for a sum row).
+   This is the box's real identifier in the filing database; it's shown ONLY on the
+   Query Builder and ONLY to a developer, never surfaced elsewhere in the product.
+   Empty when the SQL reads no box id (e.g. a box returning a VAT number or the
+   filing period). Derived from the box's canonical SQL, so it stays stable as the
+   developer edits the SQL cell. */
+export function boxIdsFromSql(sql: string): string[] {
+  const ids = new Set<string>();
+  for (const m of sql.matchAll(/return_box_id\s*=\s*(\d+)/gi)) ids.add(m[1]);
+  for (const m of sql.matchAll(/return_box_id\s+IN\s*\(([^)]+)\)/gi)) {
+    for (const part of m[1].split(",")) {
+      const n = part.trim();
+      if (/^\d+$/.test(n)) ids.add(n);
+    }
+  }
+  return [...ids];
+}
+
 /* ── Rows ───────────────────────────────────────────────────────────────────── */
 
 /** One Query Builder row — a calculated box plus its working state. */
@@ -138,6 +182,8 @@ export type QBRow = {
   id: string;
   returnType: string;
   boxName: string;
+  /** The box's database id(s), from its SQL — developer-only, Query Builder only. */
+  boxIds: string[];
   /** Plain-English calculation, read-only. */
   english: string;
   /** The box's own SQL — what Generate writes into the SQL Query cell. */
@@ -160,6 +206,7 @@ export function rowsForCountry(code: string): QBRow[] {
       id: q.id,
       returnType: q.returnType,
       boxName: q.boxName,
+      boxIds: boxIdsFromSql(q.query),
       english: describeCalculation(q),
       sql: q.query,
       seededSql: seeded ? q.query : "",
@@ -180,4 +227,63 @@ export function returnTypesForCountry(code: string): string[] {
 export function queriesDone(code: string): { done: number; total: number } {
   const rows = rowsForCountry(code);
   return { done: rows.filter((r) => r.seededSql !== "").length, total: rows.length };
+}
+
+/* ── Comply ID status ─────────────────────────────────────────────────────────
+   Before any query can be generated, each return box's ID must be provisioned in
+   Comply (the upstream data source) and its data delivered. The Query Builder's
+   landing screen reports, one row per return box ID, whether that data has arrived.
+   The statuses here are demo scaffolding — deterministic, not a live Comply feed —
+   so swap them for the real sync state when the pipeline is wired. */
+
+export type ComplyStatus = "received" | "pending" | "error";
+
+export const COMPLY_STATUS_LABEL: Record<ComplyStatus, string> = {
+  received: "Received",
+  pending: "Pending",
+  error: "Error",
+};
+
+export const COMPLY_STATUS_TONE: Record<ComplyStatus, string> = {
+  received: "bg-settled-quiet text-settled-foreground",
+  pending: "bg-attention-quiet text-attention-foreground",
+  error: "bg-risk-quiet text-risk-foreground",
+};
+
+export type ComplyRow = {
+  id: string; // stable row id (the box's query id)
+  code: string; // country code
+  country: string; // display name
+  returnType: string;
+  boxName: string;
+  complyId: string; // the return_box_id the box's SQL reads from
+  status: ComplyStatus;
+};
+
+/* One Comply row per calculated box in a country. The Comply ID is the box's own
+   return_box_id (read from its SQL) when it has one, else a stable derived id. */
+export function complyRowsForCountry(code: string): ComplyRow[] {
+  const country = qbCountryName(code);
+  const boxes: BoxQuery[] = formsForCountry(code).flatMap((f) =>
+    queriesForReturn(f.returnType, code),
+  );
+  return boxes.map((q) => {
+    const m = q.query.match(/return_box_id\s*=\s*(\d+)/i);
+    const complyId = m ? m[1] : String(4000 + Math.floor(hash01(`cid:${code}:${q.id}`) * 2000));
+    const h = hash01(`comply:${code}:${q.boxName}`);
+    const status: ComplyStatus = h < 0.8 ? "received" : h < 0.95 ? "pending" : "error";
+    return { id: q.id, code, country, returnType: q.returnType, boxName: q.boxName, complyId, status };
+  });
+}
+
+/** Comply rows across every country eligible for the Query Builder. */
+export function allComplyRows(): ComplyRow[] {
+  return QB_COUNTRIES.flatMap((c) => complyRowsForCountry(c.code));
+}
+
+/** Count of each Comply status in a set of rows, plus the total. */
+export function complySummary(rows: ComplyRow[]): Record<ComplyStatus, number> & { total: number } {
+  const n = { received: 0, pending: 0, error: 0, total: rows.length };
+  for (const r of rows) n[r.status]++;
+  return n;
 }

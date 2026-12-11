@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { AppSidebar } from "@/components/app-sidebar";
-import { useApprovals, onboardedCountries } from "@/lib/approvals";
+import { useApprovals, onboardedCountries, isOnboardingApproved } from "@/lib/approvals";
 import { useMaintenance, maintenanceCountryOverrides } from "../maintenance/maint-store";
 import {
   SidebarInset,
@@ -35,14 +35,23 @@ import {
   Plus,
   ArrowUp,
   ArrowDown,
+  ArrowUpRight,
   ChevronsUpDown,
   Check,
   Inbox,
   X,
   RotateCw,
   Upload,
+  Send,
   Clock,
 } from "lucide-react";
+import {
+  useComply,
+  sendToComply,
+  publishComply,
+  complyStageOf,
+  type ComplyStage,
+} from "../query-builder/comply-store";
 
 /* ───────────────────────────────────────────────────────────────────────────
    Countries index — Step 1A, the way into onboarding.
@@ -120,10 +129,18 @@ export function countryHref(c: Country): string {
   return `/countries/${code}/build?view=1`;
 }
 
+/* True while a country still sits on one of the five onboarding steps, so the
+   overview can offer "Continue" into that exact step (countryHref jumps there)
+   rather than a read-only "Open" of finished work. Stages past onboarding (Query
+   Builder / Approved / Published) are not in STAGE_ROUTE, so they read false. */
+export function isOnboardingStage(stage: string): boolean {
+  return stage in STAGE_ROUTE;
+}
+
 export const COUNTRIES: Country[] = [
   { code: "DE", name: "Germany", status: "in-progress", stage: "Return Types", stageDone: 1, stageTotal: 6, confirmed: 1, found: 5, review: 2, owner: "Annelies Vermeulen", activity: "Marco Rossi confirmed the VAT Return", activityAgo: "2 hours ago", recency: 16 },
   { code: "FR", name: "France", status: "in-progress", stage: "Form Annotations & Return Boxes", stageDone: 3, stageTotal: 6, confirmed: 3, found: 8, review: 1, owner: "Lucas Moreau", activity: "Agent drafted 12 box mappings", activityAgo: "3 hours ago", recency: 15 },
-  { code: "IT", name: "Italy", status: "awaiting", stage: "Query Builder", stageDone: 5, stageTotal: 6, confirmed: 4, found: 4, review: 1, owner: "Marco Rossi", activity: "Priya Shah applied SQL to test", activityAgo: "Yesterday", recency: 14 },
+  { code: "IT", name: "Italy", status: "awaiting", stage: "Query Builder", stageDone: 5, stageTotal: 6, confirmed: 4, found: 4, review: 1, owner: "Marco Rossi", activity: "Priya Shah applied SQL to test", activityAgo: "Yesterday", recency: 14, approved: true },
   { code: "ES", name: "Spain", status: "awaiting", stage: "Return Types", stageDone: 1, stageTotal: 6, confirmed: 2, found: 6, review: 2, owner: "Marco Rossi", activity: "Two reduced rates need your review", activityAgo: "Yesterday", recency: 13 },
   { code: "HU", name: "Hungary", status: "ready", stage: "Approved", stageDone: 6, stageTotal: 6, confirmed: 4, found: 4, review: 0, owner: "Teodora Ilić", activity: "Tax expert approved every step", activityAgo: "4 days ago", recency: 12, approved: true },
   { code: "CZ", name: "Czechia", status: "draft", stage: "Select Country", stageDone: 0, stageTotal: 6, confirmed: 0, found: 0, review: 0, owner: "Marta Kowalczyk", activity: "Draft created", activityAgo: "20 Oct 2026", recency: 11 },
@@ -135,7 +152,7 @@ export const COUNTRIES: Country[] = [
   { code: "DK", name: "Denmark", status: "in-test", stage: "Tax Rules Generation", stageDone: 4, stageTotal: 6, confirmed: 6, found: 6, review: 0, owner: "Priya Shah", activity: "SQL applied to test", activityAgo: "5 Oct 2026", recency: 5 },
   { code: "AT", name: "Austria", status: "published", stage: "Published", stageDone: 6, stageTotal: 6, confirmed: 4, found: 4, review: 0, owner: "Niamh Brennan", activity: "Niamh Brennan published v1.2", activityAgo: "12 Jun 2026", recency: 4 },
   { code: "AU", name: "Australia", status: "published", stage: "Published", stageDone: 6, stageTotal: 6, confirmed: 5, found: 5, review: 0, owner: "Niamh Brennan", activity: "Niamh Brennan published v1.2", activityAgo: "2 Apr 2026", recency: 3 },
-  { code: "BE", name: "Belgium", status: "published", stage: "Published", stageDone: 6, stageTotal: 6, confirmed: 4, found: 4, review: 0, owner: "Annelies Vermeulen", activity: "Annelies Vermeulen published v1.0", activityAgo: "18 Mar 2026", recency: 2 },
+  { code: "BE", name: "Belgium", status: "ready", stage: "Approved", stageDone: 6, stageTotal: 6, confirmed: 6, found: 6, review: 0, owner: "Marco Rossi", activity: "Tax expert approved every step", activityAgo: "11 Dec 2026", recency: 2, approved: true },
   { code: "PT", name: "Portugal", status: "published", stage: "Published", stageDone: 6, stageTotal: 6, confirmed: 5, found: 5, review: 0, owner: "Lucas Moreau", activity: "Lucas Moreau published v1.1", activityAgo: "2 Feb 2026", recency: 1 },
 ];
 
@@ -329,19 +346,40 @@ function TableSkeleton() {
   );
 }
 
-/* ── Publish: the consultant's gate ──────────────────────────────────────────
-   One button per row. A country can only be published once the tax expert has
-   approved every step (`approved`), so the button stays disabled — with a reason
-   on hover — until then. Already-published rows show a settled, non-action state
-   instead. No confidence badge here: publishing is a plain yes/no action. */
-function PublishButton({
+/* ── Row action: the post-onboarding pipeline, as one button ──────────────────
+   One button per row, walking the country through the whole after-onboarding
+   flow — the same slot shows the next move at each stage:
+
+     tax expert hasn't approved all 5 steps  → Send to Comply (disabled, why on hover)
+     approved, not sent                       → Send to Comply  (consultant sends it)
+     sent · queries being built               → In Query Builder (links into it)
+     queries sent for a developer's approval  → Queries in review (links into it)
+     developer approved the queries           → Publish          (consultant publishes)
+     published                                → Published        (settled, no action)
+
+   The middle stages read live off the comply store, so pressing Send to Comply —
+   or a developer approving the queries in the Query Builder — flips this button on
+   its own. No confidence badge: each step here is a plain yes/no action. */
+function RowAction({
   country,
+  stage,
+  onSend,
   onPublish,
 }: {
   country: Country;
+  stage: ComplyStage | undefined;
+  onSend: (code: string) => void;
   onPublish: (code: string) => void;
 }) {
-  if (country.status === "published") {
+  const code = country.code;
+  const qbHref = `/query-builder?country=${code.toLowerCase()}`;
+  const isPublished =
+    country.status === "published" ||
+    country.status === "maintenance-applied" ||
+    stage === "published";
+
+  // Published — settled, no action.
+  if (isPublished) {
     return (
       <Button
         variant="ghost"
@@ -354,25 +392,60 @@ function PublishButton({
       </Button>
     );
   }
-  if (country.approved) {
+
+  // Queries approved by a developer — the consultant can publish.
+  if (stage === "ready-to-publish") {
     return (
-      <Button size="sm" className="gap-1.5" onClick={() => onPublish(country.code)}>
+      <Button size="sm" className="gap-1.5" onClick={() => onPublish(code)}>
         <Upload /> Publish
       </Button>
     );
   }
+
+  // Queries with a developer for approval — a quiet status that links in.
+  if (stage === "waiting-approval") {
+    return (
+      <Button variant="ghost" size="sm" asChild className="gap-1.5 text-muted-foreground">
+        <Link href={qbHref} aria-label={`${country.name} queries in review — open in Query Builder`}>
+          <Clock /> Queries in review
+        </Link>
+      </Button>
+    );
+  }
+
+  // Sent to Comply, queries being built — link into the Query Builder.
+  if (stage === "not-started" || stage === "in-progress") {
+    return (
+      <Button variant="ghost" size="sm" asChild className="gap-1.5 text-muted-foreground">
+        <Link href={qbHref} aria-label={`Open ${country.name} in Query Builder`}>
+          <ArrowUpRight /> In Query Builder
+        </Link>
+      </Button>
+    );
+  }
+
+  // Tax expert approved all 5 steps, not sent yet — send it to Comply.
+  if (country.approved) {
+    return (
+      <Button size="sm" className="gap-1.5" onClick={() => onSend(code)}>
+        <Send /> Send to Comply
+      </Button>
+    );
+  }
+
+  // Still in onboarding approval — gated.
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         {/* Wrapper span keeps the tooltip reachable while the button is disabled. */}
         <span tabIndex={0} className="inline-flex rounded-md focus-visible:ring-2 focus-visible:ring-ring/50">
           <Button variant="outline" size="sm" disabled className="gap-1.5">
-            <Upload /> Publish
+            <Send /> Send to Comply
           </Button>
         </span>
       </TooltipTrigger>
       <TooltipContent side="top">
-        Every step must be approved by the tax expert before you can publish.
+        All five steps must be approved by the tax expert first.
       </TooltipContent>
     </Tooltip>
   );
@@ -389,6 +462,10 @@ export default function CountriesPage() {
 
   // The live list — publishing a country updates it in place.
   const [countries, setCountries] = useState<Country[]>(COUNTRIES);
+
+  // The post-onboarding pipeline stage per country (Send to Comply → queries →
+  // Publish), shared with the Query Builder so the row button stays in step.
+  const comply = useComply();
 
   // Countries freshly onboarded this session (every screen approved) join the
   // list as Published, newest first — alongside the pre-loaded fixtures.
@@ -417,17 +494,46 @@ export default function CountriesPage() {
     // changes applied" with its bumped version (R8).
     const overrides = maintenanceCountryOverrides(maint);
     const merged = [...extra, ...countries].map((c) => {
-      const ov = overrides[c.code.toLowerCase()];
+      const code = c.code.toLowerCase();
+      let out = c;
+
+      // Live approvals must reach the dashboard. Two bridges keep a pre-loaded
+      // row in step with decisions made in the Approvals screen, so the flow
+      // never stalls on a stale fixture:
+      //   • onboarding fully approved → the country is approved, shown done, and
+      //     its "Send to Comply" is enabled (never a disabled, stuck button);
+      //   • the Query Builder (step 6) approved → the comply stage is already
+      //     "ready-to-publish" (bridged at decision time), so drive the status
+      //     badge off that stage too, not the stale fixture status.
+      if (!out.approved && isOnboardingApproved(requests, code)) {
+        out = {
+          ...out,
+          approved: true,
+          stageDone: Math.max(out.stageDone, out.stageTotal - 1),
+          stage: isOnboardingStage(out.stage) ? "Approved" : out.stage,
+        };
+      }
+      const cs = comply.stages[code];
+      if (cs === "ready-to-publish") out = { ...out, status: "ready" as StatusKind };
+      else if (cs === "published")
+        out = {
+          ...out,
+          status: "published" as StatusKind,
+          stage: "Published",
+          stageDone: out.stageTotal,
+        };
+
+      const ov = overrides[code];
       return ov?.applied
         ? {
-            ...c,
+            ...out,
             status: "maintenance-applied" as StatusKind,
             activity: `Maintenance changes applied — ${ov.version}`,
           }
-        : c;
+        : out;
     });
     return merged;
-  }, [countries, requests, maint]);
+  }, [countries, requests, maint, comply]);
 
   // Live stats, from the live list — never a diverging fixture (§3.2).
   const stats = useMemo(() => {
@@ -459,9 +565,16 @@ export default function CountriesPage() {
     return sorted;
   }, [liveCountries, filter, query, sortKey, dir]);
 
-  // Consultant publishes an approved country: it goes live (and, as a published
-  // jurisdiction, becomes selectable in the Query Builder's country dropdown).
+  // Consultant sends an approved country to Comply — it enters the pipeline and
+  // appears in the Query Builder, where its queries get built and approved.
+  function sendCountry(code: string) {
+    sendToComply(code);
+  }
+
+  // Consultant publishes a country whose queries a developer has approved: it goes
+  // live (and, as a published jurisdiction, stays selectable in the Query Builder).
   function publishCountry(code: string) {
+    publishComply(code);
     setCountries((cs) =>
       cs.map((c) =>
         c.code === code
@@ -625,7 +738,7 @@ export default function CountriesPage() {
                         <TableHead className="w-[11%]" aria-sort={ariaSort("recency")}>
                           <SortHeader label="Last activity" k="recency" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
-                        <TableHead className="w-[13%] text-right">Publish</TableHead>
+                        <TableHead className="w-[13%] text-right">Action</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -720,7 +833,12 @@ export default function CountriesPage() {
                               </TableCell>
                               <TableCell>
                                 <div className="flex items-center justify-end">
-                                  <PublishButton country={c} onPublish={publishCountry} />
+                                  <RowAction
+                                    country={c}
+                                    stage={complyStageOf(comply, c.code)}
+                                    onSend={sendCountry}
+                                    onPublish={publishCountry}
+                                  />
                                 </div>
                               </TableCell>
                             </TableRow>

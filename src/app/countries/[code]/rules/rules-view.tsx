@@ -1551,6 +1551,18 @@ function BoxMappingCard({
     setDraft([...copy]);
     toast.success(`${nameOf(i)} duplicated`, { description: "Edit the copy, then save.", icon: finDone });
   }
+  /* Add a blank dropdown option at the top, open for editing — the Dropdown
+     Options tab's own "add", the counterpart to "Add box" on the field map. A new
+     row defaults to active; every other field is filled in before it's saved. */
+  function addDropdownOption() {
+    const blank = active.columns.map((_, ci) => (ci === isActiveIdx ? "1" : ""));
+    commit([blank, ...baseRows]);
+    setEditing(0);
+    setDraft([...blank]);
+    setPage(0);
+    setFilter("");
+    toast("New dropdown option added at the top", { icon: finDone });
+  }
   function confirmDelete() {
     if (deleteIdx === null) return;
     const name = nameOf(deleteIdx);
@@ -1759,9 +1771,15 @@ function BoxMappingCard({
                 <Columns3 /> Add column
               </Button>
             )}
-            <Button size="sm" onClick={onAddBox} data-edit>
-              <Plus /> Add box
-            </Button>
+            {tab === "dropdown" ? (
+              <Button size="sm" onClick={addDropdownOption} data-edit>
+                <Plus /> Add option
+              </Button>
+            ) : (
+              <Button size="sm" onClick={onAddBox} data-edit>
+                <Plus /> Add box
+              </Button>
+            )}
           </div>
         </div>
       </div>

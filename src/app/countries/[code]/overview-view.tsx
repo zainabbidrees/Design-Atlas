@@ -20,7 +20,7 @@ import { PAGE_FRAME } from "@/lib/page-frame";
 import { FlagChip } from "@/components/flag-chip";
 import { avatarUrl } from "@/lib/configuration";
 import { UnknownCountry } from "@/components/states/unknown-country";
-import { COUNTRIES, countryHref, type Country } from "../page";
+import { COUNTRIES, countryHref, isOnboardingStage, type Country } from "../page";
 import { useMaintenance, maintenanceAuditEntries } from "../../maintenance/maint-store";
 import {
   AUDIT_ENTRIES,
@@ -198,11 +198,22 @@ export function CountryOverview({ code }: { code: string }) {
               </span>
             </div>
           </div>
-          <Button asChild size="lg">
-            <Link href={countryHref(country)}>
-              Open {country.stage} <ArrowUpRight />
-            </Link>
-          </Button>
+          {/* Still mid-onboarding → a clear "Continue" that drops the editor back
+              into the exact step they left off (the Current step below names it).
+              Finished work keeps a read-only "Open". */}
+          {isOnboardingStage(country.stage) ? (
+            <Button asChild size="lg">
+              <Link href={countryHref(country)}>
+                Continue onboarding <ArrowRight />
+              </Link>
+            </Button>
+          ) : (
+            <Button asChild size="lg" variant="outline">
+              <Link href={countryHref(country)}>
+                Open {country.stage} <ArrowUpRight />
+              </Link>
+            </Button>
+          )}
         </header>
 
         {/* Summary strip */}

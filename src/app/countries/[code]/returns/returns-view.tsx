@@ -480,6 +480,9 @@ export function ReturnTypesView({ code }: { code: string }) {
   // Row selection — a checkbox per row plus a select-all / clear-all header box,
   // matching the other list screens. Every return type is selected by default.
   const [sel, setSel] = useState<Set<string>>(() => new Set(rows.map((r) => r.id)));
+  // Continue is a controlled confirm dialog so it can be gated: every return type
+  // must carry a start date before the step can move on (see handleContinue).
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   // Re-seed the table from the saved overlay once it has hydrated (before any
   // edits here), so return types added on Step 1 appear and the ones not carried
@@ -624,6 +627,27 @@ export function ReturnTypesView({ code }: { code: string }) {
   // Set a row's start / end date from the inline calendar pickers.
   function setRowDate(id: string, field: "startDate" | "endDate", iso: string | undefined) {
     setRows((p) => p.map((r) => (r.id === id ? { ...r, [field]: iso } : r)));
+  }
+
+  // The return types the user selected (checked) are the ones that carry forward,
+  // so only those need a start date before the step can move on. Continue is
+  // controlled: clicking it first checks the selected rows for a blank start date
+  // — if some are missing, it shows a pop-up naming them and blocks, rather than
+  // opening the send-for-approval confirm. Unselected rows are never a blocker.
+  function handleContinue() {
+    const missing = rows.filter((r) => sel.has(r.id) && !r.startDate);
+    if (missing.length > 0) {
+      const names = missing.map((r) => `${r.ret} (${r.freq})`);
+      const list =
+        names.length <= 3
+          ? names.join(", ")
+          : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+      toast.error("Add a start date first", {
+        description: `You haven't added a start date for ${list}. Add it before you continue.`,
+      });
+      return;
+    }
+    setConfirmOpen(true);
   }
 
   function saveRow(
@@ -1068,12 +1092,10 @@ export function ReturnTypesView({ code }: { code: string }) {
               >
                 Save changes
               </Button>
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button>
-                    Continue <ArrowRight />
-                  </Button>
-                </AlertDialogTrigger>
+              <Button onClick={handleContinue}>
+                Continue <ArrowRight />
+              </Button>
+              <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
                 <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
                   <AlertDialogHeader className="gap-3">
                     <div className="flex items-center gap-3">

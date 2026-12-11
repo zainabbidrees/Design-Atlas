@@ -95,6 +95,19 @@ export function loadOverlay(code: string): WizardOverlay {
   }
 }
 
+/* Discard a country's overlay entirely. Used when an onboarding is abandoned from
+   Step 1 (Back to Countries), so re-onboarding that country later starts clean
+   rather than silently resuming the abandoned draft. No-op on the server or when
+   storage is unavailable. */
+export function clearOverlay(code: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.removeItem(keyFor(code));
+  } catch {
+    /* ignore — nothing persisted, nothing to clear */
+  }
+}
+
 /* The wizard overlay as React state for a country: hydrates from sessionStorage
    after mount (so SSR and first paint show the canonical data, then additions
    appear), and writes back on every change. `update` takes a reducer over the
@@ -115,7 +128,9 @@ export function useWizardData(code: string) {
   }, [code]);
 
   React.useEffect(() => {
-    if (!loaded || state.code !== code) return;
+    // Never persist under an empty code — before a country is picked there is
+    // nothing to save, and writing `atlas:wizard:` would leave a stray key behind.
+    if (!loaded || state.code !== code || !code) return;
     try {
       sessionStorage.setItem(keyFor(code), JSON.stringify(state.data));
     } catch {

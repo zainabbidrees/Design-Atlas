@@ -52,6 +52,7 @@ import { AppSidebar } from "@/components/app-sidebar";
 import { OnboardStepper } from "@/components/onboard-stepper";
 import { PAGE_FRAME } from "@/lib/page-frame";
 import { useReviewMode, ReadOnlyFieldset, ViewOnlyBanner } from "@/components/read-only";
+import { useRouter } from "next/navigation";
 import { Fin } from "@/components/brand/fin";
 import { FinStatus } from "@/components/brand/fin-status";
 import {
@@ -424,6 +425,30 @@ function fmtValidity(iso?: string): string {
   return `${d} ${MONTH_ABBR[mo - 1]} ${y}`;
 }
 
+/* A compact validity read-out for the card header — the important dates surfaced
+   inline, so the consultant sees them without opening the details popover. Shows
+   the range when both dates are set, "still valid" when the end is open, and an
+   amber nudge when Valid from hasn't been set yet. The popover stays the place to
+   edit them. */
+function ValiditySummary({ card }: { card: FormCard }) {
+  const base = "inline-flex items-center gap-1 text-xs";
+  if (!card.validFrom) {
+    return (
+      <span className={`${base} text-attention-foreground`}>
+        <CalendarDays className="size-3.5" aria-hidden /> No valid-from set
+      </span>
+    );
+  }
+  return (
+    <span className={`${base} text-muted-foreground`} data-numeric>
+      <CalendarDays className="size-3.5 shrink-0" aria-hidden />
+      {card.validTo
+        ? `${fmtValidity(card.validFrom)} – ${fmtValidity(card.validTo)}`
+        : `From ${fmtValidity(card.validFrom)} · still valid`}
+    </span>
+  );
+}
+
 /* The edition's name without the leading "Edition " — for the overlap message. */
 const editionName = (label: string) => label.replace(/^Edition\s+/i, "");
 
@@ -462,6 +487,7 @@ const finError = <Fin state="error" size={18} decorative className="text-risk" /
 
 export function TaxFormRetrieval({ country }: { country: Country }) {
   const review = useReviewMode();
+  const router = useRouter();
   const [forms, setForms] = React.useState<ReturnForm[]>(() =>
     seedValidity(formsForCountry(country.code)),
   );
@@ -575,6 +601,28 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
     reviewCount > 0
       ? `Resolve the ${reviewCount} return ${reviewCount === 1 ? "type" : "types"} still to review`
       : "Select at least one page from a return type to continue";
+  // Every form carrying pages forward needs a Valid from (start date): the next
+  // step maps return boxes against a dated form, so a blank one can't continue.
+  const missingDateForms = readyForms.filter(
+    ({ f }) => f.card!.pages.some((p) => p.selected) && !f.card!.validFrom,
+  );
+
+  // Continue once the review/selection gate is clear: if any carried form has no
+  // start date, show a pop-up naming them and block; otherwise go to Tax Rules.
+  function handleContinue() {
+    if (missingDateForms.length > 0) {
+      const names = missingDateForms.map(({ r }) => r.name);
+      const list =
+        names.length <= 3
+          ? names.join(", ")
+          : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+      toast.error("Add a start date first", {
+        description: `You haven't set a Valid from (start date) for ${list}. Add it before you continue.`,
+      });
+      return;
+    }
+    router.push(`/countries/${country.code}/rules`);
+  }
 
   function updateForm(returnId: string, formId: string, fn: (f: RetrievedForm) => RetrievedForm) {
     setForms((prev) =>
@@ -1091,10 +1139,8 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
                 Save changes
               </Button>
               {allReady ? (
-                <Button asChild>
-                  <Link href={`/countries/${country.code}/rules`}>
-                    Continue <ArrowRight />
-                  </Link>
+                <Button onClick={handleContinue}>
+                  Continue <ArrowRight />
                 </Button>
               ) : (
                 <Tooltip>
@@ -1529,6 +1575,7 @@ function ReadyFormBlock({
                   <span className="truncate font-medium text-foreground">{card.title}</span>
                   <FileTypeBadge f={f} />
                   {f.addedManually && <Badge variant="neutral">Added manually</Badge>}
+                  <ValiditySummary card={card} />
                   <FormDetails card={card} onSetValidity={onSetValidity} />
                 </div>
               </>
@@ -1541,6 +1588,7 @@ function ReadyFormBlock({
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
                   <span className="truncate">{card.title}</span>
+                  <ValiditySummary card={card} />
                   <FormDetails card={card} onSetValidity={onSetValidity} />
                 </div>
               </>

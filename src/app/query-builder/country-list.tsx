@@ -2,6 +2,7 @@
 
 import { ChevronRight, Database } from "lucide-react";
 import { cn } from "cn";
+import { Button } from "@/components/ui/button";
 import { Fin } from "@/components/brand/fin";
 import { ROLE_PERSON, useRole } from "@/lib/approvals";
 import {
@@ -13,14 +14,15 @@ import {
   TableCell,
 } from "@/components/ui/table";
 import {
-  PUBLISHED_COUNTRIES,
   QB_STATUS_LABEL,
   QB_STATUS_TONE,
+  qbCountryName,
   qbFixture,
   queriesDone,
   returnTypesForCountry,
   type QBStatus,
 } from "./qb-data";
+import { useComply } from "./comply-store";
 
 /* R2 — the Query Builder country list. One row per published country, with how
    far its queries have got (done / total), its status and when it last moved.
@@ -40,24 +42,45 @@ function StatusBadge({ status }: { status: QBStatus }) {
   );
 }
 
-export function CountryList({ onOpen }: { onOpen: (code: string) => void }) {
-  const countries = PUBLISHED_COUNTRIES;
+export function CountryList({
+  onOpen,
+  onOpenComply,
+}: {
+  onOpen: (code: string) => void;
+  // Opens the Comply data-status view — kept reachable from the dashboard rather
+  // than gating it (the dashboard is the Query Builder's landing).
+  onOpenComply?: () => void;
+}) {
+  // Only countries sent to Comply from the dashboard reach the Query Builder; their
+  // stage is read live from the shared pipeline store.
+  const comply = useComply();
+  const countries = Object.keys(comply.stages)
+    .map((code) => ({ code, name: qbCountryName(code) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
   const [role] = useRole();
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Welcome header — same hero as Approvals: greets the current seat, Fin on top. */}
-      <div className="flex flex-col gap-3">
-        <Fin state="idle" size={52} title="Fin" className="text-primary" />
-        <div className="flex flex-col gap-1">
-          <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">
-            Welcome back, {ROLE_PERSON[role].name.split(" ")[0]}.
-          </h1>
-          <p className="text-[15px] text-muted-foreground">
-            Generate, check and publish the SQL for each calculated return box, one published
-            country at a time.
-          </p>
+      {/* Welcome header — same hero as Approvals: greets the current seat, Fin on
+          top. The Comply data-status view sits one click away, top-right. */}
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex flex-col gap-3">
+          <Fin state="idle" size={52} title="Fin" className="text-primary" />
+          <div className="flex flex-col gap-1">
+            <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">
+              Welcome back, {ROLE_PERSON[role].name.split(" ")[0]}.
+            </h1>
+            <p className="text-[15px] text-muted-foreground">
+              Generate, check and publish the SQL for each calculated return box, one approved
+              country at a time.
+            </p>
+          </div>
         </div>
+        {onOpenComply ? (
+          <Button variant="outline" size="sm" className="shrink-0" onClick={onOpenComply}>
+            <Database /> Comply data status
+          </Button>
+        ) : null}
       </div>
 
       {countries.length === 0 ? (
@@ -65,10 +88,10 @@ export function CountryList({ onOpen }: { onOpen: (code: string) => void }) {
           <span className="grid size-11 place-items-center rounded-full bg-muted text-muted-foreground">
             <Database className="size-5" aria-hidden />
           </span>
-          <p className="text-[15px] font-medium text-foreground">No published countries yet</p>
+          <p className="text-[15px] font-medium text-foreground">Nothing sent to Comply yet</p>
           <p className="max-w-sm text-sm text-muted-foreground">
-            A country appears here once its onboarding is published. Finish a country&rsquo;s
-            onboarding to start building its queries.
+            A country appears here once it&rsquo;s sent to Comply from the Countries dashboard —
+            press Send to Comply on an approved country to start building its queries.
           </p>
         </div>
       ) : (
@@ -121,7 +144,7 @@ export function CountryList({ onOpen }: { onOpen: (code: string) => void }) {
                         </span>
                       </TableCell>
                       <TableCell className="px-6 py-3.5">
-                        <StatusBadge status={fx.status} />
+                        <StatusBadge status={comply.stages[c.code]} />
                       </TableCell>
                       <TableCell className="px-6 py-3.5 text-muted-foreground">
                         {fx.lastUpdated}
