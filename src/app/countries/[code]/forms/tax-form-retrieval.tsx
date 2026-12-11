@@ -65,6 +65,8 @@ import {
   type DocSection,
   type DeSection,
   type SchemaNode,
+  type RecordGroup,
+  type RecordRow,
   type Country,
 } from "./forms-data";
 import { makeGermanyForms } from "./germany-data";
@@ -166,9 +168,152 @@ function sourceTypeOf(f: RetrievedForm): SourceType {
   return (f.card?.pages ?? []).some((p) => p.kind === "Schema") ? "XML" : "PDF";
 }
 
-/* A blank page for a manually-added source. The upload isn't parsed in the
-   prototype, so each page is a placeholder the expert can still select, keep, and
-   annotate in Step 4. A PDF reads as a few form pages; another format as one. */
+/* ── Reading what the expert uploaded ──────────────────────────────────────────
+   A text upload (XML / CSV / TXT) is read and shown verbatim, so the preview and
+   Step 4 carry the real content, not a "not parsed" placeholder. Binary formats
+   (PDF / XLS) can't be read as text here, so those keep placeholder pages.        */
+
+/* Identification elements worth surfacing from an ELSTER return, in reading order.
+   Everything else that isn't a Kennziffer is dropped as transport boilerplate. */
+/* Parse an XML upload into grouped key/value rows — the WHOLE file, nothing
+   dropped. Each element contributes a group (named by the element) of its direct
+   value children, then recurses into its sub-elements, so the document's own
+   sections (TransferHeader, Unternehmer, Umsatzsteuervoranmeldung …) each become a
+   group in document order. A Kennziffer row (Kz81 …) carries its code so Step 4 can
+   join it to its real box. The total is capped so a huge file can't run away. */
+function parseXmlDoc(text: string): RecordGroup[] | null {
+  if (typeof DOMParser === "undefined") return null;
+  let xml: Document;
+  try {
+    xml = new DOMParser().parseFromString(text, "application/xml");
+  } catch {
+    return null;
+  }
+  if (xml.getElementsByTagName("parsererror").length > 0 || !xml.documentElement) return null;
+
+  const groups: RecordGroup[] = [];
+  let budget = MAX_UPLOAD_ROWS;
+  const visit = (el: Element) => {
+    if (budget <= 0) return;
+    const rows: RecordRow[] = [];
+    const branches: Element[] = [];
+    for (const kid of Array.from(el.children)) {
+      if (kid.children.length === 0) {
+        const v = (kid.textContent ?? "").trim();
+        if (v && budget > 0) {
+          const m = kid.localName.match(/^Kz(\d+)$/i);
+          rows.push(m ? { label: `Kz ${m[1]}`, value: v, kz: m[1] } : { label: kid.localName, value: v });
+          budget--;
+        }
+      } else {
+        branches.push(kid);
+      }
+    }
+    if (rows.length > 0) groups.push({ heading: el.localName, rows });
+    branches.forEach(visit);
+  };
+  visit(xml.documentElement);
+  return groups.length > 0 ? groups : null;
+}
+
+/* Parse a CSV upload. A two-column file reads as one key/value group; a wider file
+   reads as one group per row (first cell names it, the header names each value). */
+function parseCsvDoc(text: string): RecordGroup[] | null {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length === 0) return null;
+  const split = (l: string) => l.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+  const header = split(lines[0]);
+  const dataLines = lines.slice(1);
+
+  if (header.length === 2 && dataLines.length > 0) {
+    return [
+      {
+        heading: `${header[0]} · ${header[1]}`,
+        rows: dataLines.slice(0, MAX_UPLOAD_ROWS).map((l) => {
+          const c = split(l);
+          return { label: c[0] ?? "", value: c[1] ?? "" };
+        }),
+      },
+    ];
+  }
+  if (dataLines.length > 0) {
+    return dataLines.slice(0, MAX_UPLOAD_ROWS).map((l, i) => {
+      const cells = split(l);
+      return { heading: cells[0] || `Row ${i + 1}`, rows: header.map((h, j) => ({ label: h, value: cells[j] ?? "" })) };
+    });
+  }
+  // Header-only file: show the columns so the upload still has content.
+  return [{ heading: "Columns", rows: header.map((h) => ({ label: h, value: "" })) }];
+}
+
+/* Caps so a huge upload can't spawn an unbounded run of pages. The rows are read
+   up to MAX_UPLOAD_ROWS, then split into pages of ROWS_PER_PAGE. */
+const MAX_UPLOAD_ROWS = 400;
+const ROWS_PER_PAGE = 22;
+
+/* Split the parsed groups into readable pages: rows are packed up to ROWS_PER_PAGE
+   per page (each heading counts as a line), a group that overflows continues on the
+   next page marked "(cont.)", and a heading never strands at the foot of a page. */
+function paginateGroups(groups: RecordGroup[]): RecordGroup[][] {
+  const pages: RecordGroup[][] = [];
+  let page: RecordGroup[] = [];
+  let used = 0;
+  const flush = () => {
+    if (page.length > 0) {
+      pages.push(page);
+      page = [];
+      used = 0;
+    }
+  };
+  for (const g of groups) {
+    let rows = g.rows;
+    let cont = false;
+    do {
+      if (page.length > 0 && ROWS_PER_PAGE - used < 4) flush(); // no stranded heading
+      const capacity = Math.max(1, ROWS_PER_PAGE - used - 1); // 1 line for the heading
+      const take = rows.slice(0, capacity);
+      page.push({ heading: cont ? `${g.heading} (cont.)` : g.heading, rows: take });
+      used += take.length + 1;
+      rows = rows.slice(capacity);
+      cont = true;
+      if (used >= ROWS_PER_PAGE) flush();
+    } while (rows.length > 0);
+  }
+  flush();
+  return pages;
+}
+
+/* Read a text upload into one or more preview pages of parsed records — a long file
+   paginates so each page stays a readable height (Previous/Next steps through them).
+   Returns null for a format we can't read as text (PDF / XLS), or when parsing
+   yields nothing. */
+function parseUploadPages(type: SourceType, fileName: string, text: string): FormPage[] | null {
+  let groups: RecordGroup[] | null = null;
+  if (type === "XML") groups = parseXmlDoc(text);
+  else if (type === "CSV") groups = parseCsvDoc(text);
+  else if (type === "TXT") {
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, MAX_UPLOAD_ROWS);
+    if (lines.length > 0) groups = [{ heading: "File contents", rows: lines.map((l, i) => ({ label: `Line ${i + 1}`, value: l })) }];
+  }
+  if (!groups || groups.length === 0) return null;
+  const chunks = paginateGroups(groups);
+  const total = chunks.length;
+  return chunks.map((grp, i): FormPage => ({
+    n: i + 1,
+    kind: "Form",
+    label: total > 1 ? `${type} file · page ${i + 1} of ${total}` : `${type} file`,
+    selected: true,
+    agentNote: "",
+    doc: {
+      records: grp,
+      recordNote: total > 1 ? `Parsed from ${fileName} · page ${i + 1} of ${total}` : `Parsed from ${fileName}`,
+    },
+  }));
+}
+
+/* A blank page for a manually-added source. Used only when the upload can't be
+   read as text (a PDF or XLS): each page is a placeholder the expert can still
+   select, keep, and annotate in Step 4. A PDF reads as a few form pages. */
 function placeholderPages(type: SourceType): FormPage[] {
   const count = type === "PDF" ? 3 : 1;
   const note =
@@ -188,10 +333,18 @@ function placeholderPages(type: SourceType): FormPage[] {
 /* A ready form built from a file the expert uploaded via "Add form" or "Attach the
    form": placeholder pages and an "added manually" identity, tagged with its file
    type so Step 3 and Step 4 show the format. */
-function makeAddedForm(fileName: string, validFrom?: string, validTo?: string): RetrievedForm {
+function makeAddedForm(
+  fileName: string,
+  validFrom?: string,
+  validTo?: string,
+  text?: string,
+): RetrievedForm {
   const type = sourceTypeFromName(fileName);
   const title = fileName.replace(/\.[^.]+$/, "").trim() || "Uploaded file";
   const kindLabel = `${type} file`;
+  // Read text uploads (XML / CSV / TXT) into real pages; fall back to placeholder
+  // pages only for a binary format we can't read here.
+  const parsed = text ? parseUploadPages(type, fileName, text) : null;
   return {
     id: `added-form-${Date.now()}`,
     // No role — the "Added manually" badge identifies it, so the title (file name)
@@ -215,7 +368,7 @@ function makeAddedForm(fileName: string, validFrom?: string, validTo?: string): 
         coverPublisher: "Uploaded by you",
         footerEdition: kindLabel,
       },
-      pages: placeholderPages(type),
+      pages: parsed ?? placeholderPages(type),
     },
   };
 }
@@ -584,7 +737,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
 
   // Add a form the expert uploaded to a return type. It appears straight away as
   // a ready, "added manually" form with blank pages (capped per return type).
-  function addForm(returnId: string, fileName: string, validFrom?: string, validTo?: string) {
+  function addForm(returnId: string, fileName: string, validFrom?: string, validTo?: string, text?: string) {
     const r = forms.find((x) => x.id === returnId);
     if (!r) return;
     const realForms = r.forms.filter((f) => f.status !== "not-found");
@@ -595,7 +748,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
       });
       return;
     }
-    const added = makeAddedForm(fileName, validFrom, validTo);
+    const added = makeAddedForm(fileName, validFrom, validTo, text);
     setForms((prev) =>
       prev.map((x) => {
         if (x.id !== returnId) return x;
@@ -882,7 +1035,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
                   onRetry={(formId) => retry(r.id, formId)}
                   onDiscard={(formId, name) => setDiscardForm({ returnId: r.id, formId, name })}
                   onDelete={(formId) => deleteForm(r.id, formId)}
-                  onAdd={(fileName, validFrom, validTo) => addForm(r.id, fileName, validFrom, validTo)}
+                  onAdd={(fileName, validFrom, validTo, text) => addForm(r.id, fileName, validFrom, validTo, text)}
                   onResume={(formId) => resumeRetrieval(r.id, formId)}
                   onReopenEditions={(formId) => reopenEditions(r.id, formId)}
                   onSetCardValidity={(formId, patch) => setCardValidity(r.id, formId, patch)}
@@ -1037,7 +1190,7 @@ function ReturnCard({
   onRetry: (formId: string) => void;
   onDiscard: (formId: string, name: string) => void;
   onDelete: (formId: string) => void;
-  onAdd: (fileName: string, validFrom: string, validTo: string) => void;
+  onAdd: (fileName: string, validFrom: string, validTo: string, text?: string) => void;
   onResume: (formId: string) => void;
   onReopenEditions: (formId: string) => void;
   onSetCardValidity: (formId: string, patch: ValidityPatch) => void;
@@ -1219,7 +1372,7 @@ function FormBlock({
   onRetry: () => void;
   onDiscard: () => void;
   onDelete: () => void;
-  onAdd: (fileName: string, validFrom: string, validTo: string) => void;
+  onAdd: (fileName: string, validFrom: string, validTo: string, text?: string) => void;
   canAdd: boolean;
   onResume: () => void;
   onReopenEditions: () => void;
@@ -1326,7 +1479,7 @@ function ReadyFormBlock({
   onOpenPage: (index: number) => void;
   onReopenEditions: () => void;
   onDelete: () => void;
-  onAdd: (fileName: string, validFrom: string, validTo: string) => void;
+  onAdd: (fileName: string, validFrom: string, validTo: string, text?: string) => void;
   canAdd: boolean;
   onSetValidity: (patch: ValidityPatch) => void;
 }) {
@@ -1488,7 +1641,7 @@ function EditionsFormBlock({
   onUseEdition: (editionId: string) => void;
   onKeepAllEditions: () => void;
   onDelete: () => void;
-  onAdd: (fileName: string, validFrom: string, validTo: string) => void;
+  onAdd: (fileName: string, validFrom: string, validTo: string, text?: string) => void;
   canAdd: boolean;
   onSetValidity: (editionId: string, patch: ValidityPatch) => void;
 }) {
@@ -1646,7 +1799,7 @@ function NotFoundFormBlock({
   retrying: boolean;
   onRetry: () => void;
   onDiscard: () => void;
-  onAdd: (fileName: string, validFrom: string, validTo: string) => void;
+  onAdd: (fileName: string, validFrom: string, validTo: string, text?: string) => void;
   selectable: boolean;
   picked: boolean;
   onPick: () => void;
@@ -2080,6 +2233,8 @@ function PaperPage({
       {/* body */}
       {doc.schema ? (
         <SchemaView node={doc.schema} sub={doc.schemaSub} />
+      ) : doc.records ? (
+        <RecordsView groups={doc.records} note={doc.recordNote} />
       ) : doc.notes ? (
         <div className="flex flex-col gap-[0.8em]">
           <SectionBar>{doc.notes.heading}</SectionBar>
@@ -2115,6 +2270,45 @@ function SectionBar({ children }: { children: React.ReactNode }) {
   return (
     <div className="bg-[#f1f1ef] px-[0.7em] py-[0.4em] text-[0.6em] font-semibold uppercase tracking-[0.06em] text-[#3a3a3a]">
       {children}
+    </div>
+  );
+}
+
+/* The body of a parsed upload: each group as a labelled block of key → value rows,
+   shown verbatim. A Kennziffer row carries its code as a small chip, so it reads
+   the same as the box it maps to in Step 4. */
+function RecordsView({ groups, note }: { groups: RecordGroup[]; note?: string }) {
+  return (
+    <div className="flex flex-col gap-[0.9em]">
+      {note && <p className="text-[0.56em] italic text-[#9a9a9a]">{note}</p>}
+      {groups.map((g, gi) => (
+        <div key={`${g.heading}-${gi}`} className="flex flex-col gap-[0.3em]">
+          <SectionBar>{g.heading}</SectionBar>
+          <div className="flex flex-col">
+            {g.rows.map((r, i) => (
+              <div
+                key={`${r.label}-${i}`}
+                className="flex items-baseline justify-between gap-[0.8em] border-b border-[#f0f0f0] py-[0.28em] last:border-b-0"
+              >
+                <span className="flex items-center gap-[0.4em] text-[0.6em] leading-[1.25] text-[#444]">
+                  {r.kz && (
+                    <span
+                      className="grid h-[1.4em] min-w-[2em] shrink-0 place-items-center rounded-[0.15em] bg-[#1b1b1b] px-[0.3em] text-[0.56em] font-bold text-white"
+                      data-numeric
+                    >
+                      {r.kz}
+                    </span>
+                  )}
+                  <span>{r.label}</span>
+                </span>
+                <span className="shrink-0 text-[0.62em] font-semibold text-[#1b1b1b]" data-numeric>
+                  {r.value || "—"}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -2501,23 +2695,27 @@ function UploadForm({
   children,
 }: {
   name: string;
-  onAdd: (fileName: string, validFrom: string, validTo: string) => void;
+  onAdd: (fileName: string, validFrom: string, validTo: string, text?: string) => void;
   children: (open: () => void) => React.ReactNode;
 }) {
   const ref = React.useRef<HTMLInputElement>(null);
   const [pending, setPending] = React.useState<string | null>(null);
+  // The uploaded file's text, read for formats we can parse (XML / CSV / TXT); left
+  // undefined for a binary format (PDF / XLS), which carries placeholder pages.
+  const [pendingText, setPendingText] = React.useState<string | undefined>(undefined);
   const [from, setFrom] = React.useState("");
   const [to, setTo] = React.useState("");
 
   function close() {
     setPending(null);
+    setPendingText(undefined);
     setFrom("");
     setTo("");
   }
   const toBeforeFrom = !!to && !!from && to < from;
   function confirm() {
     if (!pending || !from || toBeforeFrom) return;
-    onAdd(pending, from, to);
+    onAdd(pending, from, to, pendingText);
     close();
   }
 
@@ -2528,14 +2726,25 @@ function UploadForm({
         type="file"
         accept={ATTACH_ACCEPT}
         className="hidden"
-        onChange={(e) => {
+        onChange={async (e) => {
           const file = e.target.files?.[0];
-          if (file) {
-            setFrom("");
-            setTo("");
-            setPending(file.name);
-          }
           e.target.value = "";
+          if (!file) return;
+          setFrom("");
+          setTo("");
+          // Read the bytes now, while we have the File, so the dialog's "Add form"
+          // can hand the parsed content straight to onAdd.
+          const type = sourceTypeFromName(file.name);
+          let txt: string | undefined;
+          if (type === "XML" || type === "CSV" || type === "TXT") {
+            try {
+              txt = await file.text();
+            } catch {
+              txt = undefined;
+            }
+          }
+          setPendingText(txt);
+          setPending(file.name);
         }}
       />
       {children(() => ref.current?.click())}
@@ -2602,7 +2811,7 @@ function FormControls({
 }: {
   name: string;
   onDelete: () => void;
-  onAdd: (fileName: string, validFrom: string, validTo: string) => void;
+  onAdd: (fileName: string, validFrom: string, validTo: string, text?: string) => void;
   canAdd: boolean;
 }) {
   return (
@@ -2658,7 +2867,7 @@ function AttachButton({
   onAdd,
 }: {
   name: string;
-  onAdd: (fileName: string, validFrom: string, validTo: string) => void;
+  onAdd: (fileName: string, validFrom: string, validTo: string, text?: string) => void;
 }) {
   return (
     <UploadForm name={name} onAdd={onAdd}>

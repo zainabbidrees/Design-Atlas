@@ -103,6 +103,20 @@ function pageToAnnotated(p: FormPage, meta: FormMeta, boxes: Set<string>): AnnPa
     rows.push({ t: "sub", x: doc.notes.heading });
     doc.notes.paragraphs.forEach((para) => rows.push({ t: "note", x: para }));
   }
+  // A parsed upload (XML / CSV / TXT): each group as a section, each row as a line
+  // showing its value, and a Kennziffer row joined to its real box by KZ — so an
+  // uploaded ELSTER return maps the same way a retrieved form does.
+  doc.records?.forEach((g) => {
+    rows.push({ t: "sec", x: g.heading });
+    g.rows.forEach((r) => {
+      rows.push({
+        t: "line",
+        x: r.label,
+        sub: r.value || undefined,
+        right: r.kz ? [{ kz: r.kz, box: matchBox(r.kz, "net", boxes), kind: "amount" }] : undefined,
+      });
+    });
+  });
   if (doc.signature) rows.push({ t: "sig", x: doc.signature });
 
   // Every matched box is a real, confirmed box → "mapped".

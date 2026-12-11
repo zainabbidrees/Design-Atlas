@@ -36,10 +36,16 @@ export type SchemaNode = {
   children?: SchemaNode[];
 };
 
+/* One label→value pair read from an uploaded file. `kz` is set when the field is
+   a Kennziffer / box code (e.g. "81"), so Step 4 can join it to its real box. */
+export type RecordRow = { label: string; value: string; kz?: string };
+/* A labelled group of parsed rows (e.g. "Identification", "Return values"). */
+export type RecordGroup = { heading: string; rows: RecordRow[] };
+
 /* One page's document body. A page is one of: a notes page (heading + prose), a
    facsimile form page (cover, labelled sections, a line table, a signature), a
-   German form page (an identification block + lettered Kennziffer sections), or
-   a schema page (an XSD tree). */
+   German form page (an identification block + lettered Kennziffer sections), a
+   schema page (an XSD tree), or a parsed upload (grouped key/value records). */
 export type PaperDoc = {
   cover?: boolean;
   sections?: DocSection[];
@@ -53,6 +59,10 @@ export type PaperDoc = {
   // schema (XSD) pages
   schema?: SchemaNode;
   schemaSub?: string; // a line under the schema title (e.g. flow note)
+  // parsed from an uploaded file (CSV / XML / TXT) — the real content, shown
+  // verbatim as labelled key/value rows instead of a "not parsed" placeholder.
+  records?: RecordGroup[];
+  recordNote?: string; // a line under the title, e.g. "Parsed from UStVA_2023.xml"
 };
 
 export type FormMeta = {
