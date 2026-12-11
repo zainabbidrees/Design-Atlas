@@ -320,7 +320,7 @@ export default function ApprovalsPage() {
                   Expert group handles maintenance, so the switch is theirs.) */}
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                 <StatTile
-                  label="Awaiting review"
+                  label="Pending approval"
                   value={pendingN}
                   tone="attention"
                   icon={<Clock />}
@@ -335,7 +335,7 @@ export default function ApprovalsPage() {
                   onClick={group === "tax_expert" ? () => setShowMaintenance(true) : undefined}
                   active={group === "tax_expert" && showMaintenance}
                 />
-                <StatTile label="Sent back" value={rejectedN} tone="risk" icon={<RotateCcw />} />
+                <StatTile label="Rejected" value={rejectedN} tone="risk" icon={<RotateCcw />} />
                 <StatTile label="Approved" value={approvedN} tone="settled" icon={<Check />} />
               </div>
 
@@ -436,8 +436,8 @@ const CONSULTANT_STEP_STATE: Record<
   { label: string; variant: "outline" | "attention" | "risk" | "settled"; icon: React.ReactNode }
 > = {
   none: { label: "Not sent yet", variant: "outline", icon: <Minus /> },
-  pending: { label: "Waiting for review", variant: "attention", icon: <Clock /> },
-  rejected: { label: "Sent back", variant: "risk", icon: <RotateCcw /> },
+  pending: { label: "Pending approval", variant: "attention", icon: <Clock /> },
+  rejected: { label: "Rejected", variant: "risk", icon: <RotateCcw /> },
   edit_requested: { label: "Edit requested", variant: "attention", icon: <Clock /> },
   approved: { label: "Approved", variant: "settled", icon: <Check /> },
 };
@@ -476,8 +476,8 @@ function ConsultantApprovals({ role, requests }: { role: Role; requests: Approva
       ) : (
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatTile label="Awaiting review" value={awaiting} tone="attention" icon={<Clock />} />
-            <StatTile label="Sent back" value={sentBack} tone="risk" icon={<RotateCcw />} />
+            <StatTile label="Pending approval" value={awaiting} tone="attention" icon={<Clock />} />
+            <StatTile label="Rejected" value={sentBack} tone="risk" icon={<RotateCcw />} />
             <StatTile label="Approved" value={approved} tone="settled" icon={<Check />} />
           </div>
 
@@ -539,8 +539,8 @@ function AdminApprovals({ requests }: { requests: ApprovalRequest[] }) {
       ) : (
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatTile label="Awaiting review" value={awaiting} tone="attention" icon={<Clock />} />
-            <StatTile label="Sent back" value={sentBack} tone="risk" icon={<RotateCcw />} />
+            <StatTile label="Pending approval" value={awaiting} tone="attention" icon={<Clock />} />
+            <StatTile label="Rejected" value={sentBack} tone="risk" icon={<RotateCcw />} />
             <StatTile label="Approved" value={approved} tone="settled" icon={<Check />} />
           </div>
 

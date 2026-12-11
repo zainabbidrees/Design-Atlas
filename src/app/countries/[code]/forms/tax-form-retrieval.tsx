@@ -19,11 +19,13 @@ import {
   FileCode,
   FileSpreadsheet,
   Layers,
+  CalendarDays,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -57,6 +59,7 @@ import {
   type ReturnForm,
   type RetrievedForm,
   type FormCard,
+  type Edition,
   type FormMeta,
   type FormPage,
   type DocSection,
@@ -185,7 +188,7 @@ function placeholderPages(type: SourceType): FormPage[] {
 /* A ready form built from a file the expert uploaded via "Add form" or "Attach the
    form": placeholder pages and an "added manually" identity, tagged with its file
    type so Step 3 and Step 4 show the format. */
-function makeAddedForm(fileName: string): RetrievedForm {
+function makeAddedForm(fileName: string, validFrom?: string, validTo?: string): RetrievedForm {
   const type = sourceTypeFromName(fileName);
   const title = fileName.replace(/\.[^.]+$/, "").trim() || "Uploaded file";
   const kindLabel = `${type} file`;
@@ -203,6 +206,8 @@ function makeAddedForm(fileName: string): RetrievedForm {
       edition: kindLabel,
       publisher: "Uploaded by you",
       sourceUrl: "",
+      validFrom: validFrom || undefined,
+      validTo: validTo || undefined,
       meta: {
         authority: "Added manually",
         formNo: "—",
@@ -235,6 +240,66 @@ function FileTypeBadge({ f }: { f: RetrievedForm }) {
 const countWord = (n: number) => COUNT_WORDS[n] ?? String(n);
 const selectedOf = (c: FormCard) => c.pages.filter((p) => p.selected).length;
 
+/* ── Edition validity (Valid from / Valid to) ──────────────────────────────────
+   Each edition is valid over a date range. validFrom is required; validTo is
+   optional and empty means "still valid". Dates are stored ISO ("2026-01-01").   */
+const MONTHS: Record<string, number> = {
+  january: 0, february: 1, march: 2, april: 3, may: 4, june: 5,
+  july: 6, august: 7, september: 8, october: 9, november: 10, december: 11,
+};
+const MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+type ValidityPatch = { validFrom?: string; validTo?: string };
+
+/* An edition label carries a start date only when it names a full month + year
+   ("Edition January 2026", "Form 723 · March 2020"). A label with just a year or a
+   version string ("Vordruckmuster 2026", "Schema 6.3.1", "§ 18a UStG") carries
+   none — the consultant fills Valid from in by hand. */
+function periodFromEdition(label: string): string | undefined {
+  const m = label.match(
+    /\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{4})\b/i,
+  );
+  if (!m) return undefined;
+  return `${m[2]}-${String(MONTHS[m[1].toLowerCase()] + 1).padStart(2, "0")}-01`;
+}
+
+/* ISO "2026-01-01" → "1 Jan 2026" (the app's date style); "" when unset. */
+function fmtValidity(iso?: string): string {
+  if (!iso) return "";
+  const [y, mo, d] = iso.split("-").map(Number);
+  if (!y || !mo || !d) return "";
+  return `${d} ${MONTH_ABBR[mo - 1]} ${y}`;
+}
+
+/* The edition's name without the leading "Edition " — for the overlap message. */
+const editionName = (label: string) => label.replace(/^Edition\s+/i, "");
+
+/* Two editions overlap when their [from, to] ranges intersect; an empty validTo is
+   open-ended (still valid). Both need a validFrom to be comparable. */
+function rangesOverlap(aFrom: string, aTo: string, bFrom: string, bTo: string): boolean {
+  const aEnd = aTo || "9999-12-31";
+  const bEnd = bTo || "9999-12-31";
+  return aFrom <= bEnd && bFrom <= aEnd;
+}
+
+/* Prefill Valid from on every card and edition from its label where it isn't set,
+   so the dates are ready to confirm or adjust. Valid to is left open. Runs once on
+   the fixtures, so no fixture needs dates of its own. */
+function seedValidity(forms: ReturnForm[]): ReturnForm[] {
+  const seedCard = <T extends FormCard>(c: T): T => ({
+    ...c,
+    validFrom: c.validFrom ?? periodFromEdition(c.edition),
+  });
+  return forms.map((r) => ({
+    ...r,
+    forms: r.forms.map((f) => ({
+      ...f,
+      card: f.card ? seedCard(f.card) : f.card,
+      editions: f.editions?.map((e) => seedCard<Edition>(e)),
+    })),
+  }));
+}
+
 /* Fin carries every status it hands back — a done mark on success, an error
    state on failure — so the agent is always the voice of the toast. */
 const finDone = <Fin state="done" size={18} decorative className="text-settled" />;
@@ -244,7 +309,9 @@ const finError = <Fin state="error" size={18} decorative className="text-risk" /
 
 export function TaxFormRetrieval({ country }: { country: Country }) {
   const review = useReviewMode();
-  const [forms, setForms] = React.useState<ReturnForm[]>(() => formsForCountry(country.code));
+  const [forms, setForms] = React.useState<ReturnForm[]>(() =>
+    seedValidity(formsForCountry(country.code)),
+  );
   const [retrying, setRetrying] = React.useState<string | null>(null); // `${returnId}:${formId}`
 
   // the open page viewer: which return, which form, which edition (for an unchosen one), which page
@@ -364,6 +431,29 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
     );
   }
 
+  // Edit the validity dates on a ready / added-manually form's card.
+  function setCardValidity(
+    returnId: string,
+    formId: string,
+    patch: { validFrom?: string; validTo?: string },
+  ) {
+    updateForm(returnId, formId, (f) => (f.card ? { ...f, card: { ...f.card, ...patch } } : f));
+  }
+
+  // Edit one edition's validity dates while the edition is still being chosen.
+  function setEditionValidity(
+    returnId: string,
+    formId: string,
+    editionId: string,
+    patch: { validFrom?: string; validTo?: string },
+  ) {
+    updateForm(returnId, formId, (f) =>
+      f.editions
+        ? { ...f, editions: f.editions.map((e) => (e.id === editionId ? { ...e, ...patch } : e)) }
+        : f,
+    );
+  }
+
   function updateCard(returnId: string, formId: string, fn: (c: FormCard) => FormCard) {
     updateForm(returnId, formId, (f) => (f.card ? { ...f, card: fn(f.card) } : f));
   }
@@ -399,6 +489,8 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
           edition: ed.edition,
           publisher: ed.publisher,
           sourceUrl: ed.sourceUrl,
+          validFrom: ed.validFrom,
+          validTo: ed.validTo,
           meta: ed.meta,
           pages: ed.pages.map((p) => ({ ...p })),
         },
@@ -417,6 +509,31 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
      mapping on the next step — so both PDFs carry forward and are annotated apart,
      the same way a return's main form and its annexes do. */
   function keepAllEditions(returnId: string, formId: string) {
+    // Keeping every edition only makes sense when each has a Valid from and none of
+    // their date ranges overlap — otherwise two editions would both claim a period.
+    const r0 = forms.find((x) => x.id === returnId);
+    const eds = r0?.forms.find((x) => x.id === formId)?.editions ?? [];
+    const missing = eds.find((e) => !e.validFrom);
+    if (missing) {
+      toast.error("Set a Valid from date", {
+        description: `Each edition needs a Valid from before you can keep them all — ${editionName(missing.edition)} has none yet.`,
+        icon: finError,
+      });
+      return;
+    }
+    for (let i = 0; i < eds.length; i++) {
+      for (let j = i + 1; j < eds.length; j++) {
+        const a = eds[i];
+        const b = eds[j];
+        if (rangesOverlap(a.validFrom!, a.validTo ?? "", b.validFrom!, b.validTo ?? "")) {
+          toast.error("Editions overlap", {
+            description: `${editionName(a.edition)} and ${editionName(b.edition)} editions overlap. Adjust their dates.`,
+            icon: finError,
+          });
+          return;
+        }
+      }
+    }
     setForms((prev) =>
       prev.map((r) => {
         if (r.id !== returnId) return r;
@@ -436,6 +553,8 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
                   edition: ed.edition,
                   publisher: ed.publisher,
                   sourceUrl: ed.sourceUrl,
+                  validFrom: ed.validFrom,
+                  validTo: ed.validTo,
                   meta: ed.meta,
                   pages: ed.pages.map((p) => ({ ...p })),
                 },
@@ -465,7 +584,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
 
   // Add a form the expert uploaded to a return type. It appears straight away as
   // a ready, "added manually" form with blank pages (capped per return type).
-  function addForm(returnId: string, fileName: string) {
+  function addForm(returnId: string, fileName: string, validFrom?: string, validTo?: string) {
     const r = forms.find((x) => x.id === returnId);
     if (!r) return;
     const realForms = r.forms.filter((f) => f.status !== "not-found");
@@ -476,7 +595,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
       });
       return;
     }
-    const added = makeAddedForm(fileName);
+    const added = makeAddedForm(fileName, validFrom, validTo);
     setForms((prev) =>
       prev.map((x) => {
         if (x.id !== returnId) return x;
@@ -648,10 +767,10 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
     if (viewer.editionId) {
       const ed = f.editions?.find((e) => e.id === viewer.editionId);
       if (!ed) return null;
-      return { name: r.name, docTitle: ed.title, code: ed.code, edition: ed.edition, meta: ed.meta, pages: ed.pages, canCarry: false, returnId: r.id, formId: f.id };
+      return { name: r.name, docTitle: ed.title, code: ed.code, edition: ed.edition, validFrom: ed.validFrom, meta: ed.meta, pages: ed.pages, canCarry: false, returnId: r.id, formId: f.id };
     }
     if (f.card) {
-      return { name: r.name, docTitle: f.card.title, code: f.card.code, edition: f.card.edition, meta: f.card.meta, pages: f.card.pages, canCarry: f.included !== false, returnId: r.id, formId: f.id };
+      return { name: r.name, docTitle: f.card.title, code: f.card.code, edition: f.card.edition, validFrom: f.card.validFrom, meta: f.card.meta, pages: f.card.pages, canCarry: f.included !== false, returnId: r.id, formId: f.id };
     }
     return null;
   }, [viewer, forms]);
@@ -763,9 +882,13 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
                   onRetry={(formId) => retry(r.id, formId)}
                   onDiscard={(formId, name) => setDiscardForm({ returnId: r.id, formId, name })}
                   onDelete={(formId) => deleteForm(r.id, formId)}
-                  onAdd={(fileName) => addForm(r.id, fileName)}
+                  onAdd={(fileName, validFrom, validTo) => addForm(r.id, fileName, validFrom, validTo)}
                   onResume={(formId) => resumeRetrieval(r.id, formId)}
                   onReopenEditions={(formId) => reopenEditions(r.id, formId)}
+                  onSetCardValidity={(formId, patch) => setCardValidity(r.id, formId, patch)}
+                  onSetEditionValidity={(formId, editionId, patch) =>
+                    setEditionValidity(r.id, formId, editionId, patch)
+                  }
                   picked={picked.has(r.id)}
                   onPick={() => togglePick(r.id)}
                 />
@@ -846,6 +969,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
           docTitle={viewerData.docTitle}
           code={viewerData.code}
           edition={viewerData.edition}
+          validFrom={viewerData.validFrom}
           meta={viewerData.meta}
           pages={viewerData.pages}
           index={viewer.index}
@@ -897,6 +1021,8 @@ function ReturnCard({
   onAdd,
   onResume,
   onReopenEditions,
+  onSetCardValidity,
+  onSetEditionValidity,
   picked,
   onPick,
 }: {
@@ -911,9 +1037,11 @@ function ReturnCard({
   onRetry: (formId: string) => void;
   onDiscard: (formId: string, name: string) => void;
   onDelete: (formId: string) => void;
-  onAdd: (fileName: string) => void;
+  onAdd: (fileName: string, validFrom: string, validTo: string) => void;
   onResume: (formId: string) => void;
   onReopenEditions: (formId: string) => void;
+  onSetCardValidity: (formId: string, patch: ValidityPatch) => void;
+  onSetEditionValidity: (formId: string, editionId: string, patch: ValidityPatch) => void;
   picked: boolean;
   onPick: () => void;
 }) {
@@ -1020,6 +1148,8 @@ function ReturnCard({
             canAdd={canAdd}
             onResume={() => onResume(f.id)}
             onReopenEditions={() => onReopenEditions(f.id)}
+            onSetCardValidity={(patch) => onSetCardValidity(f.id, patch)}
+            onSetEditionValidity={(editionId, patch) => onSetEditionValidity(f.id, editionId, patch)}
             selectable={selectable}
             picked={picked}
             onPick={onPick}
@@ -1069,6 +1199,8 @@ function FormBlock({
   canAdd,
   onResume,
   onReopenEditions,
+  onSetCardValidity,
+  onSetEditionValidity,
   selectable,
   picked,
   onPick,
@@ -1087,10 +1219,12 @@ function FormBlock({
   onRetry: () => void;
   onDiscard: () => void;
   onDelete: () => void;
-  onAdd: (fileName: string) => void;
+  onAdd: (fileName: string, validFrom: string, validTo: string) => void;
   canAdd: boolean;
   onResume: () => void;
   onReopenEditions: () => void;
+  onSetCardValidity: (patch: ValidityPatch) => void;
+  onSetEditionValidity: (editionId: string, patch: ValidityPatch) => void;
   selectable: boolean;
   picked: boolean;
   onPick: () => void;
@@ -1113,6 +1247,7 @@ function FormBlock({
         onDelete={onDelete}
         onAdd={onAdd}
         canAdd={canAdd}
+        onSetValidity={onSetCardValidity}
       />
     );
   }
@@ -1135,6 +1270,7 @@ function FormBlock({
         onDelete={onDelete}
         onAdd={onAdd}
         canAdd={canAdd}
+        onSetValidity={onSetEditionValidity}
       />
     );
   }
@@ -1177,6 +1313,7 @@ function ReadyFormBlock({
   onDelete,
   onAdd,
   canAdd,
+  onSetValidity,
 }: {
   id: string;
   name: string;
@@ -1189,8 +1326,9 @@ function ReadyFormBlock({
   onOpenPage: (index: number) => void;
   onReopenEditions: () => void;
   onDelete: () => void;
-  onAdd: (fileName: string) => void;
+  onAdd: (fileName: string, validFrom: string, validTo: string) => void;
   canAdd: boolean;
+  onSetValidity: (patch: ValidityPatch) => void;
 }) {
   const [open, setOpen] = React.useState(defaultOpen);
   const selected = selectedOf(card);
@@ -1238,7 +1376,7 @@ function ReadyFormBlock({
                   <span className="truncate font-medium text-foreground">{card.title}</span>
                   <FileTypeBadge f={f} />
                   {f.addedManually && <Badge variant="neutral">Added manually</Badge>}
-                  <FormDetails card={card} />
+                  <FormDetails card={card} onSetValidity={onSetValidity} />
                 </div>
               </>
             ) : (
@@ -1250,7 +1388,7 @@ function ReadyFormBlock({
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
                   <span className="truncate">{card.title}</span>
-                  <FormDetails card={card} />
+                  <FormDetails card={card} onSetValidity={onSetValidity} />
                 </div>
               </>
             )}
@@ -1339,6 +1477,7 @@ function EditionsFormBlock({
   onDelete,
   onAdd,
   canAdd,
+  onSetValidity,
 }: {
   id: string;
   name: string;
@@ -1349,8 +1488,9 @@ function EditionsFormBlock({
   onUseEdition: (editionId: string) => void;
   onKeepAllEditions: () => void;
   onDelete: () => void;
-  onAdd: (fileName: string) => void;
+  onAdd: (fileName: string, validFrom: string, validTo: string) => void;
   canAdd: boolean;
+  onSetValidity: (editionId: string, patch: ValidityPatch) => void;
 }) {
   const label = multi ? f.role ?? name : name;
   return (
@@ -1398,6 +1538,55 @@ function EditionsFormBlock({
                 <span className="text-sm font-semibold text-foreground">{ed.edition}</span>
                 <span className="text-xs text-muted-foreground">{ed.subtitle}</span>
                 <p className="mt-1 text-sm text-muted-foreground">{ed.description}</p>
+              </div>
+
+              {/* Each edition's validity — shown so the choice is clear, and
+                  editable; required (and non-overlapping) before keeping them all. */}
+              <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/30 p-3">
+                <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  <CalendarDays className="size-3.5" aria-hidden /> Valid period
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <Label htmlFor={`${ed.id}-from`} className="text-xs text-muted-foreground">
+                      Valid from <span className="text-risk-foreground">*</span>
+                    </Label>
+                    <Input
+                      id={`${ed.id}-from`}
+                      type="date"
+                      value={ed.validFrom ?? ""}
+                      className="h-8"
+                      aria-invalid={!ed.validFrom}
+                      onChange={(e) => onSetValidity(ed.id, { validFrom: e.target.value || undefined })}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <Label htmlFor={`${ed.id}-to`} className="text-xs text-muted-foreground">
+                      Valid to
+                    </Label>
+                    <Input
+                      id={`${ed.id}-to`}
+                      type="date"
+                      value={ed.validTo ?? ""}
+                      min={ed.validFrom || undefined}
+                      className="h-8"
+                      onChange={(e) => onSetValidity(ed.id, { validTo: e.target.value || undefined })}
+                    />
+                  </div>
+                </div>
+                {!ed.validFrom ? (
+                  <p className="text-xs text-attention-foreground">
+                    Required before keeping all editions.
+                  </p>
+                ) : ed.validTo ? (
+                  <p className="text-xs text-muted-foreground">
+                    Valid {fmtValidity(ed.validFrom)} – {fmtValidity(ed.validTo)}
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    Valid from {fmtValidity(ed.validFrom)} — still valid
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -1457,7 +1646,7 @@ function NotFoundFormBlock({
   retrying: boolean;
   onRetry: () => void;
   onDiscard: () => void;
-  onAdd: (fileName: string) => void;
+  onAdd: (fileName: string, validFrom: string, validTo: string) => void;
   selectable: boolean;
   picked: boolean;
   onPick: () => void;
@@ -1675,6 +1864,7 @@ function PageViewer({
   docTitle,
   code,
   edition,
+  validFrom,
   meta,
   pages,
   index,
@@ -1687,6 +1877,7 @@ function PageViewer({
   docTitle: string;
   code: string;
   edition: string;
+  validFrom?: string;
   meta: FormMeta;
   pages: FormPage[];
   index: number;
@@ -1779,6 +1970,7 @@ function PageViewer({
               <span className="text-sm font-medium text-foreground">{docTitle}</span>
               <span className="text-sm text-muted-foreground">
                 {code} · {edition}
+                {validFrom ? ` · valid from ${fmtValidity(validFrom)}` : ""}
               </span>
             </div>
             <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close">
@@ -2299,6 +2491,109 @@ function DiscardFormDialog({
 
 /* A form's own controls: add another form to the return by uploading a PDF, or
    delete this one. "Add form" is capped per return type (canAdd). */
+/* Pick a file, then set the period it's valid for before it's added. The file
+   picker opens first; once a file is chosen a small dialog collects Valid from
+   (required) and Valid to (optional) so every uploaded form carries its dates,
+   the same as a retrieved one. The caller renders its own trigger via children. */
+function UploadForm({
+  name,
+  onAdd,
+  children,
+}: {
+  name: string;
+  onAdd: (fileName: string, validFrom: string, validTo: string) => void;
+  children: (open: () => void) => React.ReactNode;
+}) {
+  const ref = React.useRef<HTMLInputElement>(null);
+  const [pending, setPending] = React.useState<string | null>(null);
+  const [from, setFrom] = React.useState("");
+  const [to, setTo] = React.useState("");
+
+  function close() {
+    setPending(null);
+    setFrom("");
+    setTo("");
+  }
+  const toBeforeFrom = !!to && !!from && to < from;
+  function confirm() {
+    if (!pending || !from || toBeforeFrom) return;
+    onAdd(pending, from, to);
+    close();
+  }
+
+  return (
+    <>
+      <input
+        ref={ref}
+        type="file"
+        accept={ATTACH_ACCEPT}
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            setFrom("");
+            setTo("");
+            setPending(file.name);
+          }
+          e.target.value = "";
+        }}
+      />
+      {children(() => ref.current?.click())}
+      <Dialog open={pending !== null} onOpenChange={(o) => !o && close()}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Add form to {name}</DialogTitle>
+            <DialogDescription>
+              Set the period this form is valid for. Valid from is required; leave Valid to empty
+              while it&apos;s still valid.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-4 py-1">
+            <div className="flex items-center gap-2.5 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
+              <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="truncate font-medium text-foreground">{pending}</span>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="add-valid-from">
+                  Valid from <span className="text-risk-foreground">*</span>
+                </Label>
+                <Input
+                  id="add-valid-from"
+                  type="date"
+                  value={from}
+                  onChange={(e) => setFrom(e.target.value)}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="add-valid-to">Valid to</Label>
+                <Input
+                  id="add-valid-to"
+                  type="date"
+                  value={to}
+                  min={from || undefined}
+                  onChange={(e) => setTo(e.target.value)}
+                />
+              </div>
+            </div>
+            {toBeforeFrom && (
+              <p className="text-xs text-risk-foreground">Valid to can&apos;t be before Valid from.</p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={close}>
+              Cancel
+            </Button>
+            <Button onClick={confirm} disabled={!from || toBeforeFrom}>
+              Add form
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 function FormControls({
   name,
   onDelete,
@@ -2307,42 +2602,36 @@ function FormControls({
 }: {
   name: string;
   onDelete: () => void;
-  onAdd: (fileName: string) => void;
+  onAdd: (fileName: string, validFrom: string, validTo: string) => void;
   canAdd: boolean;
 }) {
-  const ref = React.useRef<HTMLInputElement>(null);
-  const addButton = (
-    <Button
-      variant="outline"
-      size="icon-sm"
-      disabled={!canAdd}
-      onClick={() => ref.current?.click()}
-      aria-label="Add form"
-    >
-      <Plus />
-    </Button>
-  );
   return (
     <div className="flex items-center gap-1.5">
-      <input
-        ref={ref}
-        type="file"
-        accept={ATTACH_ACCEPT}
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) onAdd(file.name);
-          e.target.value = "";
+      <UploadForm name={name} onAdd={onAdd}>
+        {(open) => {
+          const addButton = (
+            <Button
+              variant="outline"
+              size="icon-sm"
+              disabled={!canAdd}
+              onClick={open}
+              aria-label="Add form"
+            >
+              <Plus />
+            </Button>
+          );
+          return (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                {canAdd ? addButton : <span tabIndex={0}>{addButton}</span>}
+              </TooltipTrigger>
+              <TooltipContent>
+                {canAdd ? "Add form" : `Up to ${MAX_FORMS_PER_RETURN} forms per return type`}
+              </TooltipContent>
+            </Tooltip>
+          );
         }}
-      />
-      <Tooltip>
-        <TooltipTrigger asChild>
-          {canAdd ? addButton : <span tabIndex={0}>{addButton}</span>}
-        </TooltipTrigger>
-        <TooltipContent>
-          {canAdd ? "Add form" : `Up to ${MAX_FORMS_PER_RETURN} forms per return type`}
-        </TooltipContent>
-      </Tooltip>
+      </UploadForm>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
@@ -2364,25 +2653,21 @@ function FormControls({
 /* Attach a form to a return that came back empty. Adds the uploaded file as a real
    form (via onAdd → addForm), which replaces the not-found placeholder — so the
    attached file shows up in the card, rather than only firing a toast. */
-function AttachButton({ name, onAdd }: { name: string; onAdd: (fileName: string) => void }) {
-  const ref = React.useRef<HTMLInputElement>(null);
+function AttachButton({
+  name,
+  onAdd,
+}: {
+  name: string;
+  onAdd: (fileName: string, validFrom: string, validTo: string) => void;
+}) {
   return (
-    <>
-      <input
-        ref={ref}
-        type="file"
-        accept={ATTACH_ACCEPT}
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) onAdd(file.name);
-          e.target.value = "";
-        }}
-      />
-      <Button onClick={() => ref.current?.click()}>
-        <Paperclip /> Attach the form
-      </Button>
-    </>
+    <UploadForm name={name} onAdd={onAdd}>
+      {(open) => (
+        <Button onClick={open}>
+          <Paperclip /> Attach the form
+        </Button>
+      )}
+    </UploadForm>
   );
 }
 
@@ -2401,7 +2686,14 @@ function DetailRow({ label, value }: { label: string; value: string }) {
 /* The form's identity (code, document, edition, publisher) tucked behind a
    chevron: a small card with the document headlined and the rest as clean rows.
    The source link lives separately in the card's right-hand controls. */
-function FormDetails({ card }: { card: FormCard }) {
+function FormDetails({
+  card,
+  onSetValidity,
+}: {
+  card: FormCard;
+  onSetValidity: (patch: ValidityPatch) => void;
+}) {
+  const uid = React.useId();
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -2414,7 +2706,7 @@ function FormDetails({ card }: { card: FormCard }) {
           <ChevronDown className="size-4" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80 overflow-hidden p-0">
+      <PopoverContent align="start" className="w-[22rem] overflow-hidden p-0">
         <div className="flex items-start gap-3 border-b border-border px-4 py-3.5">
           <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-muted/50 text-muted-foreground">
             <FileText className="size-4" aria-hidden />
@@ -2430,6 +2722,57 @@ function FormDetails({ card }: { card: FormCard }) {
           <DetailRow label="Edition" value={card.edition} />
           <DetailRow label="Publisher" value={card.publisher} />
         </dl>
+        {/* Validity — editable by the consultant; the source link is the evidence. */}
+        <div className="flex flex-col gap-2.5 border-t border-border bg-muted/30 px-4 py-3.5">
+          <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <CalendarDays className="size-3.5" aria-hidden /> Validity
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1">
+              <Label htmlFor={`${uid}-from`} className="text-xs text-muted-foreground">
+                Valid from <span className="text-risk-foreground">*</span>
+              </Label>
+              <Input
+                id={`${uid}-from`}
+                type="date"
+                value={card.validFrom ?? ""}
+                className="h-8"
+                aria-invalid={!card.validFrom}
+                onChange={(e) => onSetValidity({ validFrom: e.target.value || undefined })}
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor={`${uid}-to`} className="text-xs text-muted-foreground">
+                Valid to
+              </Label>
+              <Input
+                id={`${uid}-to`}
+                type="date"
+                value={card.validTo ?? ""}
+                min={card.validFrom || undefined}
+                className="h-8"
+                onChange={(e) => onSetValidity({ validTo: e.target.value || undefined })}
+              />
+            </div>
+          </div>
+          {!card.validFrom ? (
+            <p className="text-xs text-attention-foreground">Set a Valid from date for this edition.</p>
+          ) : !card.validTo ? (
+            <p className="text-xs text-muted-foreground">No Valid to — still valid.</p>
+          ) : null}
+          {card.sourceUrl ? (
+            <a
+              href={card.sourceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex w-fit items-center gap-1 text-xs font-medium text-primary underline underline-offset-2"
+            >
+              Source as evidence <ExternalLink className="size-3" aria-hidden />
+            </a>
+          ) : (
+            <span className="text-xs text-muted-foreground">Uploaded form — no source link.</span>
+          )}
+        </div>
       </PopoverContent>
     </Popover>
   );

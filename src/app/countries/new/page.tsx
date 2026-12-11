@@ -171,6 +171,18 @@ function hostOf(url: string) {
   }
 }
 
+/* Canonical form for comparing two source URLs, so the same page added twice
+   (http vs https, with/without www or a trailing slash, different casing) counts
+   as a duplicate and is rejected. */
+function normalizeUrl(url: string): string {
+  return url
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/^www\./, "")
+    .replace(/\/+$/, "");
+}
+
 /* Return types page through the identified set so a long list (e.g. 17 for an EU
    country) stays scannable instead of one tall scroll. */
 const RETURNS_PAGE_SIZE = 8;
@@ -515,6 +527,12 @@ function OnboardCountryInner() {
     toast.success(`Added “${nm}”`, { description: "Carried forward to every step." });
   }
   function addSourceUrl(url: string) {
+    // Guard against adding the same page twice — the dialog blocks this inline,
+    // but keep the check here so the list can't hold duplicate sources.
+    if (sources.some((s) => normalizeUrl(s.url) === normalizeUrl(url))) {
+      toast.error("That source is already in the list.");
+      return;
+    }
     // Prepend so a just-added source sits at the top of the list, ready to see.
     setExtraSources((p) => [
       { label: hostOf(url), url, authority: "Added by you", updated: "today", byHand: true },
@@ -985,7 +1003,7 @@ function OnboardCountryInner() {
                   // The bar stays put while the second pass runs; Continue just
                   // waits (disabled) until the return types are in.
                   <>
-                    <AddUrlDialog onAdd={addSourceUrl} />
+                    <AddUrlDialog onAdd={addSourceUrl} existingUrls={sources.map((s) => s.url)} />
                     <Button onClick={continueToReturns} disabled={phase === "returns"}>
                       Continue <ArrowRight />
                     </Button>
@@ -1003,7 +1021,7 @@ function OnboardCountryInner() {
                   // required, and the genuine first arrival runs Step 2's research).
                   // Review (approver) stays read-only.
                   <>
-                    {!review && <AddUrlDialog onAdd={addSourceUrl} />}
+                    {!review && <AddUrlDialog onAdd={addSourceUrl} existingUrls={sources.map((s) => s.url)} />}
                     <ReadOnlyFieldset active={review} className="flex">
                       {selectedCount > 0 ? (
                         // Confirm before leaving — Step 1 locks once you move on,
@@ -1202,11 +1220,27 @@ function DeleteButton({
 }
 
 /* ── Add URL — hand the agent a source of your own ──────────────────────────── */
-function AddUrlDialog({ onAdd }: { onAdd: (url: string) => void }) {
+function AddUrlDialog({
+  onAdd,
+  existingUrls = [],
+}: {
+  onAdd: (url: string) => void;
+  existingUrls?: string[];
+}) {
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [touched, setTouched] = useState(false);
   const bad = !/^https?:\/\/\S+\.\S+/.test(url.trim());
+  // A page already in the sources list can't be added again.
+  const duplicate =
+    !bad && existingUrls.some((u) => normalizeUrl(u) === normalizeUrl(url));
+  const error = touched
+    ? bad
+      ? "Enter a valid URL."
+      : duplicate
+        ? "That source is already in the list."
+        : undefined
+    : undefined;
 
   return (
     <Dialog
@@ -1235,17 +1269,17 @@ function AddUrlDialog({ onAdd }: { onAdd: (url: string) => void }) {
             carried forward.
           </DialogDescription>
         </DialogHeader>
-        <Field data-invalid={touched && bad}>
+        <Field data-invalid={!!error}>
           <FieldLabel htmlFor="add-url">URL</FieldLabel>
           <Input
             id="add-url"
             inputMode="url"
             value={url}
             placeholder="https://vero.fi/…"
-            aria-invalid={touched && bad}
+            aria-invalid={!!error}
             onChange={(e) => setUrl(e.target.value)}
           />
-          <FieldError>{touched && bad ? "Enter a valid URL." : undefined}</FieldError>
+          <FieldError>{error}</FieldError>
         </Field>
         <DialogFooter>
           <DialogClose asChild>
@@ -1254,8 +1288,10 @@ function AddUrlDialog({ onAdd }: { onAdd: (url: string) => void }) {
           <Button
             onClick={() => {
               setTouched(true);
-              if (bad) return;
+              if (bad || duplicate) return;
               onAdd(url.trim());
+              setUrl("");
+              setTouched(false);
               setOpen(false);
             }}
           >
