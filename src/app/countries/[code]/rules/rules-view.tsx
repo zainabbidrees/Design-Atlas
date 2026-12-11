@@ -1775,11 +1775,13 @@ function BoxMappingCard({
               <Button size="sm" onClick={addDropdownOption} data-edit>
                 <Plus /> Add option
               </Button>
-            ) : (
+            ) : tab === "field-map" ? (
+              // Add box builds a field-map box — only the field map takes one.
+              // List Columns adds columns; Mandatory fields takes no row add.
               <Button size="sm" onClick={onAddBox} data-edit>
                 <Plus /> Add box
               </Button>
-            )}
+            ) : null}
           </div>
         </div>
       </div>

@@ -1602,18 +1602,20 @@ function RowDatePicker({
    researched deadline format: "EOP + 10 Days", "EOP + 1 Month + 3 Days". When
    there are no months, the months term is dropped entirely. */
 function formatEopOffset(months: number, days: number, before = false): string {
-  // `before` flips the leading sign: the deadline falls before the end of the
-  // period, e.g. "EOP - 11 Months + 10 Days" / "EOP - 5 Days".
+  // `before` flips the sign on BOTH terms: the whole offset falls before the end
+  // of the period, e.g. "EOP - 11 Months - 10 Days" / "EOP - 5 Days".
   const sign = before ? "-" : "+";
   if (months === 0) return `EOP ${sign} ${days} Days`;
-  return `EOP ${sign} ${months} Month${months === 1 ? "" : "s"} + ${days} Days`;
+  return `EOP ${sign} ${months} Month${months === 1 ? "" : "s"} ${sign} ${days} Days`;
 }
 
 /* Pull the month/day counts (and the before-EOP flag) back out of a stored EOP
    offset string, so editing a row shows the numbers it was built from. Anything
    that isn't an EOP offset (e.g. an old picked date) comes back as empty boxes. */
 function parseEopOffset(value: string): { months: string; days: string; before: boolean } {
-  const m = value.match(/^EOP\s*([+-])\s*(?:(\d+)\s*Months?\s*\+\s*)?(\d+)\s*Days?\s*$/i);
+  // The connector between the months and days terms may be + or - (a "before"
+  // offset carries the sign through to the days), so accept either.
+  const m = value.match(/^EOP\s*([+-])\s*(?:(\d+)\s*Months?\s*[+-]\s*)?(\d+)\s*Days?\s*$/i);
   if (!m) return { months: "", days: "", before: false };
   return { months: m[2] ?? "", days: m[3] ?? "", before: m[1] === "-" };
 }

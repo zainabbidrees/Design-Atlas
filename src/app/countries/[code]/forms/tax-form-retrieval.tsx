@@ -435,7 +435,7 @@ function ValiditySummary({ card }: { card: FormCard }) {
   if (!card.validFrom) {
     return (
       <span className={`${base} text-attention-foreground`}>
-        <CalendarDays className="size-3.5" aria-hidden /> No valid-from set
+        <CalendarDays className="size-3.5" aria-hidden /> No start date set
       </span>
     );
   }
@@ -617,7 +617,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
           ? names.join(", ")
           : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
       toast.error("Add a start date first", {
-        description: `You haven't set a Valid from (start date) for ${list}. Add it before you continue.`,
+        description: `You haven't set a start date for ${list}. Add it before you continue.`,
       });
       return;
     }
@@ -716,8 +716,8 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
     const eds = r0?.forms.find((x) => x.id === formId)?.editions ?? [];
     const missing = eds.find((e) => !e.validFrom);
     if (missing) {
-      toast.error("Set a Valid from date", {
-        description: `Each edition needs a Valid from before you can keep them all — ${editionName(missing.edition)} has none yet.`,
+      toast.error("Set a start date", {
+        description: `Each edition needs a start date before you can keep them all — ${editionName(missing.edition)} has none yet.`,
         icon: finError,
       });
       return;
@@ -1745,12 +1745,12 @@ function EditionsFormBlock({
                   editable; required (and non-overlapping) before keeping them all. */}
               <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/30 p-3">
                 <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  <CalendarDays className="size-3.5" aria-hidden /> Valid period
+                  <CalendarDays className="size-3.5" aria-hidden /> Validity
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="flex flex-col gap-1">
                     <Label htmlFor={`${ed.id}-from`} className="text-xs text-muted-foreground">
-                      Valid from <span className="text-risk-foreground">*</span>
+                      Start date <span className="text-risk-foreground">*</span>
                     </Label>
                     <Input
                       id={`${ed.id}-from`}
@@ -1763,7 +1763,7 @@ function EditionsFormBlock({
                   </div>
                   <div className="flex flex-col gap-1">
                     <Label htmlFor={`${ed.id}-to`} className="text-xs text-muted-foreground">
-                      Valid to
+                      End date
                     </Label>
                     <Input
                       id={`${ed.id}-to`}
@@ -1785,7 +1785,7 @@ function EditionsFormBlock({
                   </p>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    Valid from {fmtValidity(ed.validFrom)} — still valid
+                    From {fmtValidity(ed.validFrom)} — still valid
                   </p>
                 )}
               </div>
@@ -2171,7 +2171,7 @@ function PageViewer({
               <span className="text-sm font-medium text-foreground">{docTitle}</span>
               <span className="text-sm text-muted-foreground">
                 {code} · {edition}
-                {validFrom ? ` · valid from ${fmtValidity(validFrom)}` : ""}
+                {validFrom ? ` · from ${fmtValidity(validFrom)}` : ""}
               </span>
             </div>
             <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close">
@@ -2801,7 +2801,7 @@ function UploadForm({
           <DialogHeader>
             <DialogTitle>Add form to {name}</DialogTitle>
             <DialogDescription>
-              Set the period this form is valid for. Valid from is required; leave Valid to empty
+              Set the period this form is valid for. Start date is required; leave End date empty
               while it&apos;s still valid.
             </DialogDescription>
           </DialogHeader>
@@ -2813,7 +2813,7 @@ function UploadForm({
             <div className="grid grid-cols-2 gap-3">
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="add-valid-from">
-                  Valid from <span className="text-risk-foreground">*</span>
+                  Start date <span className="text-risk-foreground">*</span>
                 </Label>
                 <Input
                   id="add-valid-from"
@@ -2823,7 +2823,7 @@ function UploadForm({
                 />
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="add-valid-to">Valid to</Label>
+                <Label htmlFor="add-valid-to">End date</Label>
                 <Input
                   id="add-valid-to"
                   type="date"
@@ -2834,7 +2834,7 @@ function UploadForm({
               </div>
             </div>
             {toBeforeFrom && (
-              <p className="text-xs text-risk-foreground">Valid to can&apos;t be before Valid from.</p>
+              <p className="text-xs text-risk-foreground">End date can&apos;t be before start date.</p>
             )}
           </div>
           <DialogFooter>
@@ -2987,7 +2987,7 @@ function FormDetails({
           <div className="grid grid-cols-2 gap-3">
             <div className="flex flex-col gap-1">
               <Label htmlFor={`${uid}-from`} className="text-xs text-muted-foreground">
-                Valid from <span className="text-risk-foreground">*</span>
+                Start date <span className="text-risk-foreground">*</span>
               </Label>
               <Input
                 id={`${uid}-from`}
@@ -3000,7 +3000,7 @@ function FormDetails({
             </div>
             <div className="flex flex-col gap-1">
               <Label htmlFor={`${uid}-to`} className="text-xs text-muted-foreground">
-                Valid to
+                End date
               </Label>
               <Input
                 id={`${uid}-to`}
@@ -3013,9 +3013,9 @@ function FormDetails({
             </div>
           </div>
           {!card.validFrom ? (
-            <p className="text-xs text-attention-foreground">Set a Valid from date for this edition.</p>
+            <p className="text-xs text-attention-foreground">Set a start date for this edition.</p>
           ) : !card.validTo ? (
-            <p className="text-xs text-muted-foreground">No Valid to — still valid.</p>
+            <p className="text-xs text-muted-foreground">No end date — still valid.</p>
           ) : null}
           {card.sourceUrl ? (
             <a
