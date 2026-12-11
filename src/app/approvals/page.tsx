@@ -503,66 +503,223 @@ function ConsultantApprovals({ role, requests }: { role: Role; requests: Approva
    approval process — all screens, both groups — read-only. Step names open the
    screen read-only (no edit, no decision); the decision stays with the owning
    group. It's the Configuration seat's window onto where everything stands. */
+type CountryOverall = "approved" | "rejected" | "pending" | "progress";
+
+const COUNTRY_OVERALL: Record<
+  CountryOverall,
+  { label: string; variant: "attention" | "risk" | "settled" | "neutral"; icon: React.ReactNode }
+> = {
+  approved: { label: "Approved", variant: "settled", icon: <Check /> },
+  rejected: { label: "Rejected", variant: "risk", icon: <RotateCcw /> },
+  pending: { label: "Pending approval", variant: "attention", icon: <Clock /> },
+  progress: { label: "In progress", variant: "neutral", icon: <Minus /> },
+};
+
+/* One country's roll-up across its approvable steps — the numbers the overview
+   table needs, plus a single derived status so the admin can read the whole
+   programme at a glance. */
+function countryRollup(code: string, country: string, requests: ApprovalRequest[]) {
+  // Count the Query Builder step only where that country actually has one.
+  const hasQueryBuilder = requests.some((r) => r.id === `${code}:step6`);
+  const steps = hasQueryBuilder ? APPROVABLE_STEPS : onboardingApprovableSteps();
+  const rows = steps.map((s) => requests.find((r) => r.id === `${code}:step${s.step}`));
+  const total = steps.length;
+  const approved = rows.filter((r) => r?.status === "approved").length;
+  const pending = rows.filter((r) => r?.status === "pending").length;
+  const rejected = rows.filter((r) => r?.status === "rejected").length;
+  const lastSent = rows
+    .filter((r): r is ApprovalRequest => !!r)
+    .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))[0];
+  // One status for the whole country: everything approved reads settled; anything
+  // sent back needs attention first; then anything still pending; otherwise it's
+  // partway through with nothing waiting on the approver.
+  const overall: CountryOverall =
+    total > 0 && approved === total
+      ? "approved"
+      : rejected > 0
+        ? "rejected"
+        : pending > 0
+          ? "pending"
+          : "progress";
+  return { code, country, steps, total, approved, pending, rejected, lastSent, overall };
+}
+
+type CountryRollup = ReturnType<typeof countryRollup>;
+
 function AdminApprovals({ requests }: { requests: ApprovalRequest[] }) {
   const me = ROLE_PERSON.admin;
   // Every country with any submitted screen, A–Z.
-  const countries = [...new Map(requests.map((r) => [r.code, r.country] as const))]
-    .map(([code, country]) => ({ code, country }))
-    .sort((a, b) => a.country.localeCompare(b.country));
+  const countries = [...new Map(requests.map((r) => [r.code, r.country] as const))].map(
+    ([code, country]) => ({ code, country }),
+  );
   const awaiting = requests.filter((r) => r.status === "pending").length;
   const approved = requests.filter((r) => r.status === "approved").length;
   const sentBack = requests.filter((r) => r.status === "rejected").length;
 
+  // The overview reads as a priority list: countries needing attention first
+  // (sent back, then pending), the finished ones last, A–Z within each.
+  const overallRank: Record<CountryOverall, number> = {
+    rejected: 0,
+    pending: 1,
+    progress: 2,
+    approved: 3,
+  };
+  const rollups = countries
+    .map((c) => countryRollup(c.code, c.country, requests))
+    .sort(
+      (a, b) =>
+        overallRank[a.overall] - overallRank[b.overall] || a.country.localeCompare(b.country),
+    );
+
+  // Two levels: the country overview (null), or one country drilled open. The
+  // overview is the admin's dashboard; a row opens that country's full table.
+  const [selected, setSelected] = React.useState<string | null>(null);
+  const current = selected ? (rollups.find((r) => r.code === selected) ?? null) : null;
+
   return (
     <div className="flex flex-col gap-8">
-      {/* Welcome header */}
-      <div className="flex flex-col gap-3">
-        <Fin state="idle" size={52} title="Fin" className="text-primary" />
-        <div className="flex flex-col gap-1">
-          <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">
-            Welcome back, {me.name.split(" ")[0]}.
-          </h1>
-          <p className="text-[15px] text-muted-foreground">
-            Every country in the approval process, across the Approver and Developer groups.
-          </p>
-        </div>
-      </div>
-
-      {countries.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-20 text-center">
-          <Inbox className="size-8 text-muted-foreground" />
-          <p className="max-w-[46ch] text-sm text-muted-foreground">
-            No screens have been submitted for approval yet. Once a consultant sends a step for
-            review, it&rsquo;ll show up here.
-          </p>
+      {current ? (
+        /* Drill-in — one country's full approval table, read-only, with a way back
+           to the overview. CountryApprovalSection carries its own country heading. */
+        <div className="flex flex-col gap-5">
+          <button
+            type="button"
+            onClick={() => setSelected(null)}
+            className="inline-flex w-fit items-center gap-1.5 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            <ArrowLeft className="size-4" /> All countries
+          </button>
+          <CountryApprovalSection
+            code={current.code}
+            country={current.country}
+            requests={requests}
+            steps={current.steps}
+            readOnly
+          />
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatTile label="Pending approval" value={awaiting} tone="attention" icon={<Clock />} />
-            <StatTile label="Rejected" value={sentBack} tone="risk" icon={<RotateCcw />} />
-            <StatTile label="Approved" value={approved} tone="settled" icon={<Check />} />
+          {/* Welcome header */}
+          <div className="flex flex-col gap-3">
+            <Fin state="idle" size={52} title="Fin" className="text-primary" />
+            <div className="flex flex-col gap-1">
+              <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">
+                Welcome back, {me.name.split(" ")[0]}.
+              </h1>
+              <p className="text-[15px] text-muted-foreground">
+                Every country in the approval process, across the Approver and Developer groups.
+                Open a country to see where each step stands.
+              </p>
+            </div>
           </div>
 
-          <div className="flex flex-col gap-10">
-            {countries.map((c) => {
-              // Show the Query Builder row only where that country actually has one.
-              const hasQueryBuilder = requests.some((r) => r.id === `${c.code}:step6`);
-              const steps = hasQueryBuilder ? APPROVABLE_STEPS : onboardingApprovableSteps();
-              return (
-                <CountryApprovalSection
-                  key={c.code}
-                  code={c.code}
-                  country={c.country}
-                  requests={requests}
-                  steps={steps}
-                  readOnly
+          {countries.length === 0 ? (
+            <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-20 text-center">
+              <Inbox className="size-8 text-muted-foreground" />
+              <p className="max-w-[46ch] text-sm text-muted-foreground">
+                No screens have been submitted for approval yet. Once a consultant sends a step for
+                review, it&rsquo;ll show up here.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <StatTile
+                  label="Pending approval"
+                  value={awaiting}
+                  tone="attention"
+                  icon={<Clock />}
                 />
-              );
-            })}
-          </div>
+                <StatTile label="Rejected" value={sentBack} tone="risk" icon={<RotateCcw />} />
+                <StatTile label="Approved" value={approved} tone="settled" icon={<Check />} />
+              </div>
+
+              <CountryOverviewTable rows={rollups} onOpen={setSelected} />
+            </>
+          )}
         </>
       )}
+    </div>
+  );
+}
+
+/* The admin's country overview — one row per country, its rolled-up status, how
+   far approval has got, and when it last moved. The whole row opens that country.
+   Same table shape as the rest of the approvals area, so it reads one way. */
+function CountryOverviewTable({
+  rows,
+  onOpen,
+}: {
+  rows: CountryRollup[];
+  onOpen: (code: string) => void;
+}) {
+  return (
+    <div className="overflow-x-auto rounded-xl border border-border">
+      <Table className="[&_td]:px-4 [&_td]:py-4 [&_th]:px-4 [&_th]:py-3.5">
+        <TableHeader>
+          <TableRow className="border-b border-border hover:bg-transparent">
+            <TableHead>Country</TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead>Progress</TableHead>
+            <TableHead>Last update</TableHead>
+            <TableHead className="w-10" />
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map((c, i) => {
+            const meta = COUNTRY_OVERALL[c.overall];
+            const pct = c.total ? Math.round((c.approved / c.total) * 100) : 0;
+            // Open items worth calling out beneath the status badge.
+            const open: string[] = [];
+            if (c.pending) open.push(`${c.pending} pending`);
+            if (c.rejected) open.push(`${c.rejected} sent back`);
+            const zebra = i % 2 === 0 ? "bg-muted/50" : "";
+            return (
+              <TableRow
+                key={c.code}
+                onClick={() => onOpen(c.code)}
+                className={`group cursor-pointer border-b border-border transition-colors hover:bg-brand-quiet/40 ${zebra}`}
+              >
+                <TableCell>
+                  <span className="font-medium text-foreground group-hover:text-primary">
+                    {c.country}
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <div className="flex flex-col gap-1">
+                    <Badge variant={meta.variant} className="w-fit">
+                      {meta.icon}
+                      {meta.label}
+                    </Badge>
+                    {open.length ? (
+                      <span className="text-xs text-muted-foreground">{open.join(" · ")}</span>
+                    ) : null}
+                  </div>
+                </TableCell>
+                <TableCell>
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-sm font-medium text-foreground" data-numeric>
+                      {c.approved} of {c.total} approved
+                    </span>
+                    <div className="h-1.5 w-40 overflow-hidden rounded-full bg-muted">
+                      <div
+                        className="h-full rounded-full bg-settled transition-[width] duration-500"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                </TableCell>
+                <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
+                  {c.lastSent ? fmtWhen(c.lastSent.submittedAt) : "—"}
+                </TableCell>
+                <TableCell>
+                  <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
     </div>
   );
 }
