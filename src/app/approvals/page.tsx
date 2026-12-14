@@ -2,16 +2,20 @@
 
 import * as React from "react";
 import Link from "next/link";
-import {
-  SidebarInset,
-  SidebarProvider,
-  SidebarTrigger,
-} from "@/components/ui/sidebar";
+import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "@/components/ui/select";
 import {
   Table,
   TableHeader,
@@ -30,7 +34,6 @@ import {
 import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
 import {
-  ClipboardCheck,
   ChevronRight,
   Check,
   Clock,
@@ -43,6 +46,8 @@ import {
   Wrench,
   ArrowLeft,
   Mail,
+  Search,
+  X,
 } from "lucide-react";
 import { Fin } from "@/components/brand/fin";
 import { PAGE_FRAME } from "@/lib/page-frame";
@@ -66,7 +71,6 @@ import {
   useRole,
   useApprovals,
   loadApprovals,
-  consultantCountries,
   decide,
   postMessage,
   fmtWhen,
@@ -167,89 +171,14 @@ function StatTile({
   );
 }
 
-/* A country filter pill for the dashboard. */
-function FilterChip({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 ${
-        active
-          ? "bg-brand-quiet font-medium text-primary"
-          : "text-muted-foreground hover:bg-muted hover:text-foreground"
-      }`}
-    >
-      {children}
-    </button>
-  );
-}
-
-function ChipCount({ children }: { children: React.ReactNode }) {
-  return (
-    <span className="text-xs text-muted-foreground" data-numeric>
-      {children}
-    </span>
-  );
-}
-
 export default function ApprovalsPage() {
   const [role] = useRole();
   const { requests } = useApprovals();
 
-  // Only an approver has a queue here. The group IS the role for approvers.
-  const group: Group | null = role === "consultant" || role === "admin" ? null : role;
-
-  // Every screen for this group, across all countries — the to-do first (pending,
-  // then sent-back), then the ones already approved, so nothing is hidden. Within
-  // a status the longest-waiting screen sorts to the top: oldest first is the
-  // review order, so the table reads as a priority list from the top down.
-  const statusRank = (s: ScreenStatus) => (s === "approved" ? 2 : s === "rejected" ? 1 : 0);
-  const queue = group
-    ? requests
-        .filter((r) => r.group === group)
-        .sort(
-          (a, b) =>
-            statusRank(a.status) - statusRank(b.status) ||
-            a.submittedAt.localeCompare(b.submittedAt),
-        )
-    : [];
-  const queueCountries = [...new Map(queue.map((r) => [r.code, r.country] as const))].map(
-    ([code, country]) => ({ code, country }),
-  );
-
-  // An optional country filter narrows the list; "All" (null) is the default.
-  const [countryFilter, setCountryFilter] = React.useState<string | null>(null);
-  const activeFilter =
-    countryFilter && queueCountries.some((c) => c.code === countryFilter) ? countryFilter : null;
-  const shown = activeFilter ? queue.filter((r) => r.code === activeFilter) : queue;
-
-  // Overview tallies for the group.
-  const groupReqs = group ? requests.filter((r) => r.group === group) : [];
-  const pendingN = groupReqs.filter((r) => r.status === "pending").length;
-  const rejectedN = groupReqs.filter((r) => r.status === "rejected").length;
-  const approvedN = groupReqs.filter((r) => r.status === "approved").length;
-
-  // Maintenance runs are a Tax Expert task (R8). They're their own thing, not a
-  // screen status, so the dashboard keeps them behind their own tile: clicking it
-  // swaps the body to the maintenance list and back.
-  const maint = useMaintenance();
-  const maintPending = group === "tax_expert" ? pendingMaintenanceApprovals(maint) : [];
-  const maintN = maintPending.length;
-  const [showMaintenance, setShowMaintenance] = React.useState(false);
-
   // The screen opened for full review (thread + decision) in a focused dialog —
-  // keeps the dashboard itself to compact summary cards.
+  // shared by every seat's drill-in, reached from the review queue.
   const [reviewingId, setReviewingId] = React.useState<string | null>(null);
-  const reviewing = queue.find((r) => r.id === reviewingId) ?? null;
+  const reviewing = requests.find((r) => r.id === reviewingId) ?? null;
 
   return (
     <SidebarProvider>
@@ -257,153 +186,10 @@ export default function ApprovalsPage() {
       <SidebarInset className="bg-card">
         <Toaster />
 
-        {/* Header — only the consultant's own tracker keeps the Pending Approvals
-            chrome bar. The approver dashboards (Tax Expert, Developer) and the
-            admin overview read as clean pages, their own welcome header standing
-            in; the sidebar carries its own trigger and rail. */}
-        {role === "consultant" ? (
-          <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
-            <div className={`${PAGE_FRAME} flex items-center justify-between gap-4 py-4`}>
-              <div className="flex items-center gap-3">
-                <SidebarTrigger className="text-muted-foreground [&_svg]:size-5!" />
-                <nav className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                    <ClipboardCheck className="size-4 text-primary" /> Pending Approvals
-                  </span>
-                  {group && activeFilter ? (
-                    <>
-                      <ChevronRight className="size-3.5" />
-                      <span className="text-foreground">
-                        {queueCountries.find((c) => c.code === activeFilter)?.country}
-                      </span>
-                    </>
-                  ) : null}
-                </nav>
-              </div>
-              {group ? (
-                <div className="hidden items-center gap-2.5 rounded-full border border-brand-edge bg-brand-quiet px-3 py-1.5 sm:flex">
-                  <Avatar person={ROLE_PERSON[role]} className="size-7" />
-                  <div className="leading-tight">
-                    <div className="text-xs font-medium text-foreground">
-                      Reviewing as {ROLE_PERSON[role].name}
-                    </div>
-                    <div className="text-[11px] text-muted-foreground">{GROUP_LABEL[group]} group</div>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          </header>
-        ) : null}
-
-        {/* Body */}
+        {/* Body — one role-aware dashboard for every seat: the country overview
+            (search + per-column filters), drilling into that country's data. */}
         <main className={`${PAGE_FRAME} flex-1 py-6`}>
-          {!group ? (
-            role === "admin" ? (
-              <AdminApprovals requests={requests} />
-            ) : (
-              <ConsultantApprovals role={role} requests={requests} />
-            )
-          ) : (
-            <div className="flex flex-col gap-8">
-              {/* Welcome header — greets the approver, Fin on top */}
-              <div className="flex flex-col gap-3">
-                <Fin state="idle" size={52} title="Fin" className="text-primary" />
-                <div className="flex flex-col gap-1">
-                  <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">
-                    Welcome back, {ROLE_PERSON[role].name.split(" ")[0]}.
-                  </h1>
-                  <p className="text-[15px] text-muted-foreground">
-                    Review the screens assigned to the {GROUP_LABEL[group]} group, then approve them
-                    or send them back with a note.
-                  </p>
-                </div>
-              </div>
-
-              {/* Overview tiles. The first two also switch the view: "Awaiting
-                  review" shows the screen queue, "Maintenance" shows the runs —
-                  maintenance is its own task, not a screen status. (Only the Tax
-                  Expert group handles maintenance, so the switch is theirs.) */}
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                <StatTile
-                  label="Pending approval"
-                  value={pendingN}
-                  tone="attention"
-                  icon={<Clock />}
-                  onClick={group === "tax_expert" ? () => setShowMaintenance(false) : undefined}
-                  active={group === "tax_expert" && !showMaintenance}
-                />
-                <StatTile
-                  label="Maintenance"
-                  value={maintN}
-                  tone="neutral"
-                  icon={<Wrench />}
-                  onClick={group === "tax_expert" ? () => setShowMaintenance(true) : undefined}
-                  active={group === "tax_expert" && showMaintenance}
-                />
-                <StatTile label="Rejected" value={rejectedN} tone="risk" icon={<RotateCcw />} />
-                <StatTile label="Approved" value={approvedN} tone="settled" icon={<Check />} />
-              </div>
-
-              {/* The body switches between the two tasks, driven by the tiles:
-                  the screen review queue, or the maintenance runs on their own. */}
-              {showMaintenance ? (
-                <section className="flex flex-col gap-4">
-                  <button
-                    type="button"
-                    onClick={() => setShowMaintenance(false)}
-                    className="inline-flex w-fit items-center gap-1.5 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-                  >
-                    <ArrowLeft className="size-4" /> Back to review queue
-                  </button>
-                  {maintN > 0 ? (
-                    <MaintenanceApprovalSection />
-                  ) : (
-                    <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
-                      <Inbox className="size-8 text-muted-foreground" />
-                      <p className="text-sm text-muted-foreground">
-                        No maintenance runs are awaiting approval right now.
-                      </p>
-                    </div>
-                  )}
-                </section>
-              ) : (
-                <section className="flex flex-col gap-3">
-                  <h2 className="text-lg font-semibold text-foreground">Screens awaiting review</h2>
-                  {queue.length === 0 ? (
-                    <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
-                      <Inbox className="size-8 text-muted-foreground" />
-                      <p className="text-sm text-muted-foreground">
-                        Nothing is waiting for the {GROUP_LABEL[group]} group right now.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="flex flex-col gap-4">
-                      {/* Country filter chips — "All" is the default dashboard view */}
-                      {queueCountries.length > 1 ? (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <FilterChip active={!activeFilter} onClick={() => setCountryFilter(null)}>
-                            All <ChipCount>{queue.length}</ChipCount>
-                          </FilterChip>
-                          {queueCountries.map((c) => (
-                            <FilterChip
-                              key={c.code}
-                              active={activeFilter === c.code}
-                              onClick={() => setCountryFilter(c.code)}
-                            >
-                              {c.country}{" "}
-                              <ChipCount>{queue.filter((r) => r.code === c.code).length}</ChipCount>
-                            </FilterChip>
-                          ))}
-                        </div>
-                      ) : null}
-
-                      <ScreenQueueTable rows={shown} onReview={setReviewingId} />
-                    </div>
-                  )}
-                </section>
-              )}
-            </div>
-          )}
+          <RoleApprovals role={role} requests={requests} onReview={setReviewingId} />
         </main>
 
         {/* Focused review — the thread and the decision live here, off the grid */}
@@ -447,61 +233,6 @@ const CONSULTANT_STEP_STATE: Record<
   approved: { label: "Approved", variant: "settled", icon: <Check /> },
 };
 
-function ConsultantApprovals({ role, requests }: { role: Role; requests: ApprovalRequest[] }) {
-  const me = ROLE_PERSON[role];
-  const countries = consultantCountries(requests, me);
-  const mine = requests.filter((r) => r.submittedBy.email === me.email);
-  const awaiting = mine.filter((r) => r.status === "pending").length;
-  const approved = mine.filter((r) => r.status === "approved").length;
-  const sentBack = mine.filter((r) => r.status === "rejected").length;
-
-  return (
-    <div className="flex flex-col gap-8">
-      {/* Welcome header */}
-      <div className="flex flex-col gap-3">
-        <Fin state="idle" size={52} title="Fin" className="text-primary" />
-        <div className="flex flex-col gap-1">
-          <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">
-            Welcome back, {me.name.split(" ")[0]}.
-          </h1>
-          <p className="text-[15px] text-muted-foreground">
-            The countries you&rsquo;ve submitted for approval, and where each step stands.
-          </p>
-        </div>
-      </div>
-
-      {countries.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-20 text-center">
-          <Inbox className="size-8 text-muted-foreground" />
-          <p className="max-w-[46ch] text-sm text-muted-foreground">
-            You haven&rsquo;t sent any screens for approval yet. Open a country from Countries and
-            submit a step to track its status here.
-          </p>
-        </div>
-      ) : (
-        <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatTile label="Pending approval" value={awaiting} tone="attention" icon={<Clock />} />
-            <StatTile label="Rejected" value={sentBack} tone="risk" icon={<RotateCcw />} />
-            <StatTile label="Approved" value={approved} tone="settled" icon={<Check />} />
-          </div>
-
-          <div className="flex flex-col gap-10">
-            {countries.map((c) => (
-              <CountryApprovalSection
-                key={c.code}
-                code={c.code}
-                country={c.country}
-                requests={requests}
-              />
-            ))}
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
 /* The administrator's side of the approvals screen: an observer's overview of the
    whole programme. Where the consultant sees only the countries they submitted and
    each approver sees only their group's queue, the admin sees every country in the
@@ -520,13 +251,17 @@ const COUNTRY_OVERALL: Record<
   progress: { label: "In progress", variant: "neutral", icon: <Minus /> },
 };
 
-/* One country's roll-up across its approvable steps — the numbers the overview
-   table needs, plus a single derived status so the admin can read the whole
-   programme at a glance. */
-function countryRollup(code: string, country: string, requests: ApprovalRequest[]) {
-  // Count the Query Builder step only where that country actually has one.
-  const hasQueryBuilder = requests.some((r) => r.id === `${code}:step6`);
-  const steps = hasQueryBuilder ? APPROVABLE_STEPS : onboardingApprovableSteps();
+/* One country's roll-up across a given set of approvable steps — the numbers the
+   overview table needs, plus a single derived status so a seat can read its slice
+   of the programme at a glance. The caller passes the steps that matter to that
+   seat (an approver's own group screens, the editor's onboarding steps, or every
+   step for the admin), so the status and progress reflect that seat's view. */
+function countryRollup(
+  code: string,
+  country: string,
+  requests: ApprovalRequest[],
+  steps: { step: number; label: string; route: string }[],
+) {
   const rows = steps.map((s) => requests.find((r) => r.id === `${code}:step${s.step}`));
   const total = steps.length;
   const approved = rows.filter((r) => r?.status === "approved").length;
@@ -551,15 +286,43 @@ function countryRollup(code: string, country: string, requests: ApprovalRequest[
 
 type CountryRollup = ReturnType<typeof countryRollup>;
 
-function AdminApprovals({ requests }: { requests: ApprovalRequest[] }) {
-  const me = ROLE_PERSON.admin;
-  // Every country with any submitted screen, A–Z.
-  const countries = [...new Map(requests.map((r) => [r.code, r.country] as const))].map(
+function RoleApprovals({
+  role,
+  requests,
+  onReview,
+}: {
+  role: Role;
+  requests: ApprovalRequest[];
+  onReview: (id: string) => void;
+}) {
+  const me = ROLE_PERSON[role];
+  const group: Group | null = role === "tax_expert" || role === "developer" ? role : null;
+
+  // Which approvable steps this seat's roll-up and drill-in cover: an approver's
+  // own group screens, the editor's onboarding steps, or every step for the admin.
+  const groupSteps = group ? APPROVABLE_STEPS.filter((s) => s.group === group) : null;
+  const stepsFor = (code: string) => {
+    if (groupSteps) return groupSteps;
+    if (role === "consultant") return onboardingApprovableSteps();
+    const hasQB = requests.some((r) => r.id === `${code}:step6`);
+    return hasQB ? APPROVABLE_STEPS : onboardingApprovableSteps();
+  };
+
+  // The requests that belong to this seat — the tallies and which countries show.
+  const scoped =
+    role === "admin"
+      ? requests
+      : role === "consultant"
+        ? requests.filter((r) => r.submittedBy.email === me.email)
+        : requests.filter((r) => r.group === group);
+
+  // Every country this seat sees, A–Z before the priority sort below.
+  const countries = [...new Map(scoped.map((r) => [r.code, r.country] as const))].map(
     ([code, country]) => ({ code, country }),
   );
-  const awaiting = requests.filter((r) => r.status === "pending").length;
-  const approved = requests.filter((r) => r.status === "approved").length;
-  const sentBack = requests.filter((r) => r.status === "rejected").length;
+  const awaiting = scoped.filter((r) => r.status === "pending").length;
+  const sentBack = scoped.filter((r) => r.status === "rejected").length;
+  const approved = scoped.filter((r) => r.status === "approved").length;
 
   // The overview reads as a priority list: countries needing attention first
   // (sent back, then pending), the finished ones last, A–Z within each.
@@ -570,37 +333,133 @@ function AdminApprovals({ requests }: { requests: ApprovalRequest[] }) {
     approved: 3,
   };
   const rollups = countries
-    .map((c) => countryRollup(c.code, c.country, requests))
+    .map((c) => countryRollup(c.code, c.country, requests, stepsFor(c.code)))
     .sort(
       (a, b) =>
         overallRank[a.overall] - overallRank[b.overall] || a.country.localeCompare(b.country),
     );
 
-  // Two levels: the country overview (null), or one country drilled open. The
-  // overview is the admin's dashboard; a row opens that country's full table.
+  // Two levels: the country overview (null), or one country drilled open. A row
+  // opens that country's data for this seat.
   const [selected, setSelected] = React.useState<string | null>(null);
   const current = selected ? (rollups.find((r) => r.code === selected) ?? null) : null;
+
+  // Maintenance is a Tax Expert task (R8) — its own tile, swapping the body in.
+  const maint = useMaintenance();
+  const maintN = group === "tax_expert" ? pendingMaintenanceApprovals(maint).length : 0;
+  const [showMaintenance, setShowMaintenance] = React.useState(false);
+
+  // For an approver/developer drill-in, that country's screens for their group —
+  // the to-do first (pending, then sent-back), oldest within a status.
+  const statusRank = (s: ScreenStatus) => (s === "approved" ? 2 : s === "rejected" ? 1 : 0);
+  const countryScreens =
+    group && current
+      ? scoped
+          .filter((r) => r.code === current.code)
+          .sort(
+            (a, b) =>
+              statusRank(a.status) - statusRank(b.status) ||
+              a.submittedAt.localeCompare(b.submittedAt),
+          )
+      : [];
+
+  const subtitle =
+    role === "admin"
+      ? "Every country in the approval process, across the Approver and Developer groups. Open a country to see where each step stands."
+      : role === "consultant"
+        ? "The countries you’ve submitted for approval. Open one to see where each step stands."
+        : `Countries with screens for the ${GROUP_LABEL[group!]} group. Open a country to review its screens.`;
+  const emptyText =
+    role === "consultant"
+      ? "You haven’t sent any screens for approval yet. Open a country from Countries and submit a step to track its status here."
+      : role === "admin"
+        ? "No screens have been submitted for approval yet. Once a consultant sends a step for review, it’ll show up here."
+        : `Nothing is waiting for the ${GROUP_LABEL[group!]} group right now.`;
+
+  // Search + a filter per column so a large programme stays findable: text over
+  // Country, and a dropdown each for Status, Progress and Last update.
+  const [search, setSearch] = React.useState("");
+  const [statusFilter, setStatusFilter] = React.useState<"all" | CountryOverall>("all");
+  const [progressFilter, setProgressFilter] = React.useState<"all" | "complete" | "partial" | "none">(
+    "all",
+  );
+  const [dateFilter, setDateFilter] = React.useState<"all" | "today" | "week" | "earlier">("all");
+  const filtersActive =
+    search.trim() !== "" ||
+    statusFilter !== "all" ||
+    progressFilter !== "all" ||
+    dateFilter !== "all";
+  const clearFilters = () => {
+    setSearch("");
+    setStatusFilter("all");
+    setProgressFilter("all");
+    setDateFilter("all");
+  };
+
+  const filtered = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const DAY = 86_400_000;
+    // Read the clock only when a date filter is active, and only on the client —
+    // Date.now() during the prerender is flagged under cacheComponents.
+    const now = dateFilter !== "all" ? Date.now() : 0;
+    return rollups.filter((c) => {
+      if (q && !c.country.toLowerCase().includes(q)) return false;
+      if (statusFilter !== "all" && c.overall !== statusFilter) return false;
+      if (progressFilter !== "all") {
+        const complete = c.total > 0 && c.approved === c.total;
+        const none = c.approved === 0;
+        if (progressFilter === "complete" && !complete) return false;
+        if (progressFilter === "none" && !none) return false;
+        if (progressFilter === "partial" && (complete || none)) return false;
+      }
+      if (dateFilter !== "all") {
+        if (!c.lastSent) return false;
+        const age = now - new Date(c.lastSent.submittedAt).getTime();
+        if (dateFilter === "today" && age >= DAY) return false;
+        if (dateFilter === "week" && age >= 7 * DAY) return false;
+        if (dateFilter === "earlier" && age < 7 * DAY) return false;
+      }
+      return true;
+    });
+  }, [rollups, search, statusFilter, progressFilter, dateFilter]);
 
   return (
     <div className="flex flex-col gap-8">
       {current ? (
-        /* Drill-in — one country's full approval table, read-only, with a way back
-           to the overview. CountryApprovalSection carries its own country heading. */
+        /* Drill-in — one country's data for this seat, with a way back to the
+           overview. Approver/developer see that country's screens to review; the
+           admin (read-only) and editor (editable) see its full step table. */
         <div className="flex flex-col gap-5">
           <button
             type="button"
             onClick={() => setSelected(null)}
             className="inline-flex w-fit items-center gap-1.5 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
           >
-            <ArrowLeft className="size-4" /> All countries
+            <ArrowLeft className="size-4" /> Back
           </button>
-          <CountryApprovalSection
-            code={current.code}
-            country={current.country}
-            requests={requests}
-            steps={current.steps}
-            readOnly
-          />
+          {group ? (
+            <section className="flex flex-col gap-3">
+              <h2 className="text-lg font-semibold text-foreground">{current.country}</h2>
+              {countryScreens.length ? (
+                <ScreenQueueTable rows={countryScreens} onReview={onReview} />
+              ) : (
+                <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
+                  <Inbox className="size-8 text-muted-foreground" />
+                  <p className="text-sm text-muted-foreground">
+                    No screens for {current.country} right now.
+                  </p>
+                </div>
+              )}
+            </section>
+          ) : (
+            <CountryApprovalSection
+              code={current.code}
+              country={current.country}
+              requests={requests}
+              steps={current.steps}
+              readOnly={role === "admin"}
+            />
+          )}
         </div>
       ) : (
         <>
@@ -611,35 +470,148 @@ function AdminApprovals({ requests }: { requests: ApprovalRequest[] }) {
               <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">
                 Welcome back, {me.name.split(" ")[0]}.
               </h1>
-              <p className="text-[15px] text-muted-foreground">
-                Every country in the approval process, across the Approver and Developer groups.
-                Open a country to see where each step stands.
-              </p>
+              <p className="text-[15px] text-muted-foreground">{subtitle}</p>
             </div>
           </div>
 
-          {countries.length === 0 ? (
+          {countries.length === 0 && maintN === 0 ? (
             <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-20 text-center">
               <Inbox className="size-8 text-muted-foreground" />
-              <p className="max-w-[46ch] text-sm text-muted-foreground">
-                No screens have been submitted for approval yet. Once a consultant sends a step for
-                review, it&rsquo;ll show up here.
-              </p>
+              <p className="max-w-[46ch] text-sm text-muted-foreground">{emptyText}</p>
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              {/* Overview tiles. For the Tax Expert, a Maintenance tile swaps the
+                  body to the maintenance runs (R8) — its own task, not a status. */}
+              <div
+                className={`grid grid-cols-2 gap-4 ${group === "tax_expert" ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}
+              >
                 <StatTile
                   label="Pending approval"
                   value={awaiting}
                   tone="attention"
                   icon={<Clock />}
+                  onClick={group === "tax_expert" ? () => setShowMaintenance(false) : undefined}
+                  active={group === "tax_expert" && !showMaintenance}
                 />
+                {group === "tax_expert" ? (
+                  <StatTile
+                    label="Maintenance"
+                    value={maintN}
+                    tone="neutral"
+                    icon={<Wrench />}
+                    onClick={() => setShowMaintenance(true)}
+                    active={showMaintenance}
+                  />
+                ) : null}
                 <StatTile label="Rejected" value={sentBack} tone="risk" icon={<RotateCcw />} />
                 <StatTile label="Approved" value={approved} tone="settled" icon={<Check />} />
               </div>
 
-              <CountryOverviewTable rows={rollups} onOpen={setSelected} />
+              {group === "tax_expert" && showMaintenance ? (
+                <section className="flex flex-col gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setShowMaintenance(false)}
+                    className="inline-flex w-fit items-center gap-1.5 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                  >
+                    <ArrowLeft className="size-4" /> Back to countries
+                  </button>
+                  {maintN > 0 ? (
+                    <MaintenanceApprovalSection />
+                  ) : (
+                    <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
+                      <Inbox className="size-8 text-muted-foreground" />
+                      <p className="text-sm text-muted-foreground">
+                        No maintenance runs are awaiting approval right now.
+                      </p>
+                    </div>
+                  )}
+                </section>
+              ) : countries.length === 0 ? (
+                <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
+                  <Inbox className="size-8 text-muted-foreground" />
+                  <p className="text-sm text-muted-foreground">{emptyText}</p>
+                </div>
+              ) : (
+                <>
+              {/* Search + a filter per column. */}
+              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+                <div className="relative sm:min-w-[15rem] sm:flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search countries…"
+                    aria-label="Search countries"
+                    className="pl-9"
+                  />
+                </div>
+                <Select
+                  value={statusFilter}
+                  onValueChange={(v) => setStatusFilter(v as typeof statusFilter)}
+                >
+                  <SelectTrigger className="h-9 w-full sm:w-[11.5rem]" aria-label="Filter by status">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All statuses</SelectItem>
+                    <SelectItem value="pending">Pending approval</SelectItem>
+                    <SelectItem value="rejected">Rejected</SelectItem>
+                    <SelectItem value="progress">In progress</SelectItem>
+                    <SelectItem value="approved">Approved</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Select
+                  value={progressFilter}
+                  onValueChange={(v) => setProgressFilter(v as typeof progressFilter)}
+                >
+                  <SelectTrigger className="h-9 w-full sm:w-[11.5rem]" aria-label="Filter by progress">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Any progress</SelectItem>
+                    <SelectItem value="complete">Fully approved</SelectItem>
+                    <SelectItem value="partial">Partially approved</SelectItem>
+                    <SelectItem value="none">None approved</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Select
+                  value={dateFilter}
+                  onValueChange={(v) => setDateFilter(v as typeof dateFilter)}
+                >
+                  <SelectTrigger className="h-9 w-full sm:w-[11.5rem]" aria-label="Filter by last update">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Any time</SelectItem>
+                    <SelectItem value="today">Today</SelectItem>
+                    <SelectItem value="week">Past 7 days</SelectItem>
+                    <SelectItem value="earlier">Older</SelectItem>
+                  </SelectContent>
+                </Select>
+                {filtersActive ? (
+                  <Button variant="ghost" size="sm" onClick={clearFilters} className="gap-1.5">
+                    <X className="size-4" /> Clear
+                  </Button>
+                ) : null}
+              </div>
+
+              {filtered.length === 0 ? (
+                <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
+                  <Inbox className="size-8 text-muted-foreground" />
+                  <p className="text-sm text-muted-foreground">
+                    No countries match your search and filters.
+                  </p>
+                  <Button variant="outline" size="sm" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                </div>
+              ) : (
+                <CountryOverviewTable rows={filtered} onOpen={setSelected} />
+              )}
+                </>
+              )}
             </>
           )}
         </>

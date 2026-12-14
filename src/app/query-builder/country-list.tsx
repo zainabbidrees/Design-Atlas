@@ -2,7 +2,6 @@
 
 import { ChevronRight, Database } from "lucide-react";
 import { cn } from "cn";
-import { Button } from "@/components/ui/button";
 import { Fin } from "@/components/brand/fin";
 import { ROLE_PERSON, useRole } from "@/lib/approvals";
 import {
@@ -16,11 +15,15 @@ import {
 import {
   QB_STATUS_LABEL,
   QB_STATUS_TONE,
+  COMPLY_STATUS_TONE,
   qbCountryName,
   qbFixture,
   queriesDone,
   returnTypesForCountry,
+  complyRowsForCountry,
+  complySummary,
   type QBStatus,
+  type ComplyStatus,
 } from "./qb-data";
 import { useComply } from "./comply-store";
 
@@ -42,15 +45,29 @@ function StatusBadge({ status }: { status: QBStatus }) {
   );
 }
 
-export function CountryList({
-  onOpen,
-  onOpenComply,
-}: {
-  onOpen: (code: string) => void;
-  // Opens the Comply data-status view — kept reachable from the dashboard rather
-  // than gating it (the dashboard is the Query Builder's landing).
-  onOpenComply?: () => void;
-}) {
+/* Per-country Comply data status — how many of the country's return-box IDs have
+   had their data arrive from Comply. Shows received-of-total so progress is clear;
+   the tone flags the worst state present (errors red, else pending amber, else all
+   received green). */
+function ComplyBadge({ code }: { code: string }) {
+  const s = complySummary(complyRowsForCountry(code));
+  const allIn = s.received === s.total;
+  const status: ComplyStatus = s.error > 0 ? "error" : s.pending > 0 ? "pending" : "received";
+  const label = allIn ? "All received" : `${s.received}/${s.total} received`;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[13px] font-medium",
+        COMPLY_STATUS_TONE[status],
+      )}
+    >
+      <span className="size-1.5 rounded-full bg-current opacity-70" aria-hidden />
+      {label}
+    </span>
+  );
+}
+
+export function CountryList({ onOpen }: { onOpen: (code: string) => void }) {
   // Only countries sent to Comply from the dashboard reach the Query Builder; their
   // stage is read live from the shared pipeline store.
   const comply = useComply();
@@ -61,26 +78,19 @@ export function CountryList({
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Welcome header — same hero as Approvals: greets the current seat, Fin on
-          top. The Comply data-status view sits one click away, top-right. */}
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex flex-col gap-3">
-          <Fin state="idle" size={52} title="Fin" className="text-primary" />
-          <div className="flex flex-col gap-1">
-            <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">
-              Welcome back, {ROLE_PERSON[role].name.split(" ")[0]}.
-            </h1>
-            <p className="text-[15px] text-muted-foreground">
-              Generate, check and publish the SQL for each calculated return box, one approved
-              country at a time.
-            </p>
-          </div>
+      {/* Welcome header — same hero as Approvals: greets the current seat, Fin on top.
+          Comply data status is a per-country column in the table below, not a button. */}
+      <div className="flex flex-col gap-3">
+        <Fin state="idle" size={52} title="Fin" className="text-primary" />
+        <div className="flex flex-col gap-1">
+          <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">
+            Welcome back, {ROLE_PERSON[role].name.split(" ")[0]}.
+          </h1>
+          <p className="text-[15px] text-muted-foreground">
+            Generate, check and publish the SQL for each calculated return box, one approved
+            country at a time.
+          </p>
         </div>
-        {onOpenComply ? (
-          <Button variant="outline" size="sm" className="shrink-0" onClick={onOpenComply}>
-            <Database /> Comply data status
-          </Button>
-        ) : null}
       </div>
 
       {countries.length === 0 ? (
@@ -97,13 +107,14 @@ export function CountryList({
       ) : (
         <div className="overflow-hidden rounded-xl border border-border bg-card">
           <div className="overflow-x-auto">
-            <Table className="w-full min-w-[720px]">
+            <Table className="w-full min-w-[880px]">
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="px-6">Country</TableHead>
                   <TableHead className="px-6">Return types</TableHead>
                   <TableHead className="px-6">Unfinished queries</TableHead>
-                  <TableHead className="px-6">Status</TableHead>
+                  <TableHead className="px-6">Comply data</TableHead>
+                  <TableHead className="px-6">Query status</TableHead>
                   <TableHead className="px-6">Last updated</TableHead>
                   <TableHead className="w-12 px-6" />
                 </TableRow>
@@ -142,6 +153,9 @@ export function CountryList({
                         >
                           {unfinished}
                         </span>
+                      </TableCell>
+                      <TableCell className="px-6 py-3.5">
+                        <ComplyBadge code={c.code} />
                       </TableCell>
                       <TableCell className="px-6 py-3.5">
                         <StatusBadge status={comply.stages[c.code]} />

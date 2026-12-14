@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { AppSidebar } from "@/components/app-sidebar";
-import { useApprovals, onboardedCountries, isOnboardingApproved } from "@/lib/approvals";
+import { useApprovals, onboardingApprovedCountries, isOnboardingApproved } from "@/lib/approvals";
 import { useMaintenance, maintenanceCountryOverrides } from "../maintenance/maint-store";
 import {
   SidebarInset,
@@ -467,29 +467,42 @@ export default function CountriesPage() {
   // Publish), shared with the Query Builder so the row button stays in step.
   const comply = useComply();
 
-  // Countries freshly onboarded this session (every screen approved) join the
-  // list as Published, newest first — alongside the pre-loaded fixtures.
+  // Countries freshly onboarded this session (every screen approved by the tax
+  // expert) join the list newest first — NOT as published, but as approved and
+  // ready: they show the Send to Comply button, the real start of the pipeline.
+  // Publishing only happens later, after a developer approves their queries.
   const { requests } = useApprovals();
   const maint = useMaintenance();
   const liveCountries = useMemo(() => {
     const existing = new Set(countries.map((c) => c.code.toLowerCase()));
-    const extra: Country[] = onboardedCountries(requests)
+    // A country appears here the moment its onboarding steps (Return Types, Form
+    // Annotations, Tax Rules) are approved — NOT only after the Query Builder is
+    // signed off. The Query Builder is what Send to Comply *starts*, so gating the
+    // row on it would hide the very country you need to send. Newest approval first,
+    // with a recency above every fixture so it lands at the top of the list.
+    const approved = onboardingApprovedCountries(requests)
       .filter((o) => !existing.has(o.code.toLowerCase()))
-      .map((o) => ({
+      .sort((a, b) => b.decidedAt.localeCompare(a.decidedAt));
+    const extra: Country[] = approved.map((o, i) => {
+      const returnTypesCount =
+        requests.find((r) => r.code === o.code && r.returnTypesCount)?.returnTypesCount ?? 0;
+      return {
         code: o.code.toUpperCase(),
-        name: o.name,
-        status: "published",
-        stage: "Published",
+        name: o.country,
+        status: "ready",
+        stage: "Approved",
         stageDone: 6,
         stageTotal: 6,
-        confirmed: o.returnTypesCount,
-        found: o.returnTypesCount,
+        confirmed: returnTypesCount,
+        found: returnTypesCount,
         review: 0,
-        owner: "Marco Rossi",
-        activity: "Onboarding completed — all screens approved",
+        owner: o.submittedBy?.name ?? "Marco Rossi",
+        activity: "Onboarding approved — ready to send to Comply",
         activityAgo: "Just now",
-        recency: 100,
-      }));
+        recency: 1000 - i,
+        approved: true,
+      };
+    });
     // A country whose latest maintenance run was published shows "Maintenance
     // changes applied" with its bumped version (R8).
     const overrides = maintenanceCountryOverrides(maint);
@@ -720,25 +733,30 @@ export default function CountriesPage() {
               <div className="flex flex-col gap-3">
                 <div className="overflow-x-auto rounded-xl border border-border">
                   <StableHeight>
-                  <Table className="w-full table-fixed [&_td]:overflow-hidden [&_td]:px-5 [&_td]:py-5 [&_th]:px-5 [&_th]:py-4 [&_tbody_tr:last-child]:border-0">
+                  {/* min-w keeps the eight columns at their design widths and lets the
+                      wrapper scroll on a narrow pane, instead of squeezing a column
+                      below its content (which clipped the Action button). No per-cell
+                      overflow-hidden: the text cells self-truncate, and the buttons
+                      now have room, so nothing gets cut off. */}
+                  <Table className="w-full min-w-[1120px] table-fixed [&_td]:px-5 [&_td]:py-5 [&_th]:px-5 [&_th]:py-4 [&_tbody_tr:last-child]:border-0">
                     <TableHeader>
                       <TableRow className="border-b border-border hover:bg-transparent">
                         <TableHead className="w-[12%]" aria-sort={ariaSort("name")}>
                           <SortHeader label="Country" k="name" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
                         <TableHead className="w-[15%] text-center">Status</TableHead>
-                        <TableHead className="w-[15%]" aria-sort={ariaSort("stageDone")}>
+                        <TableHead className="w-[14%]" aria-sort={ariaSort("stageDone")}>
                           <SortHeader label="Step" k="stageDone" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
-                        <TableHead className="w-[11%] text-center">Return types</TableHead>
-                        <TableHead className="w-[11%] text-center" aria-sort={ariaSort("review")}>
+                        <TableHead className="w-[10%] text-center">Return types</TableHead>
+                        <TableHead className="w-[8%] text-center" aria-sort={ariaSort("review")}>
                           <SortHeader label="Review" k="review" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
                         <TableHead className="w-[12%]">Owner</TableHead>
-                        <TableHead className="w-[11%]" aria-sort={ariaSort("recency")}>
+                        <TableHead className="w-[12%]" aria-sort={ariaSort("recency")}>
                           <SortHeader label="Last activity" k="recency" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
-                        <TableHead className="w-[13%] text-right">Action</TableHead>
+                        <TableHead className="w-[17%] text-right">Action</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>

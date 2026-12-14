@@ -1563,6 +1563,26 @@ function BoxMappingCard({
     setFilter("");
     toast("New dropdown option added at the top", { icon: finDone });
   }
+  /* Add a blank box at the top of the field map, open for editing — like Step 5's
+     "Add row": the fields are filled in inline, not in a popup. The contextual
+     columns default (country, return type, active); the rest are filled before
+     saving. Filters and search clear so the new row is visible at the top. */
+  function addBoxInline() {
+    const blank = active.columns.map((col, ci) => {
+      if (ci === isActiveIdx) return "1";
+      if (col === "iso_code") return iso;
+      if (col === "return_type") return returnType;
+      return "";
+    });
+    commit([blank, ...baseRows]);
+    setEditing(0);
+    setDraft([...blank]);
+    setPage(0);
+    setFilter("");
+    setConfLevels(new Set());
+    setColFilters({});
+    toast("New box added at the top", { description: "Fill in its fields, then save.", icon: finDone });
+  }
   function confirmDelete() {
     if (deleteIdx === null) return;
     const name = nameOf(deleteIdx);
@@ -1777,8 +1797,9 @@ function BoxMappingCard({
               </Button>
             ) : tab === "field-map" ? (
               // Add box builds a field-map box — only the field map takes one.
+              // Adds a blank row inline (like Step 5's Add row), not a popup.
               // List Columns adds columns; Mandatory fields takes no row add.
-              <Button size="sm" onClick={onAddBox} data-edit>
+              <Button size="sm" onClick={addBoxInline} data-edit>
                 <Plus /> Add box
               </Button>
             ) : null}

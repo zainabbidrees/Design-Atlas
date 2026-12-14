@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ChevronLeft,
   ArrowRight,
@@ -141,6 +142,7 @@ function TimelineItem({ entry }: { entry: AuditEntry }) {
 export function CountryOverview({ code }: { code: string }) {
   const cc = code.toLowerCase();
   const country = COUNTRIES.find((c) => c.code.toLowerCase() === cc);
+  const router = useRouter();
 
   // The history reads locale-formatted timestamps and the (client-only)
   // maintenance store, so gate it behind mount to keep the first client render
@@ -167,13 +169,14 @@ export function CountryOverview({ code }: { code: string }) {
   return (
     <Chrome>
       <main className={`${PAGE_FRAME} flex flex-col gap-6 py-6`}>
-        {/* Back to the list */}
-        <Link
-          href="/countries"
+        {/* Back to the previous page (browser history), not a fixed destination. */}
+        <button
+          type="button"
+          onClick={() => router.back()}
           className="inline-flex w-fit items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
         >
-          <ChevronLeft className="size-3.5" /> All countries
-        </Link>
+          <ChevronLeft className="size-3.5" /> Back
+        </button>
 
         {/* Header — flag, name, status, owner, and the way into the workspace */}
         <header className="flex flex-wrap items-start justify-between gap-4">

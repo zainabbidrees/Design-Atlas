@@ -409,7 +409,7 @@ function BackLink({ onBack }: { onBack: () => void }) {
       onClick={onBack}
       className="inline-flex w-fit items-center gap-1.5 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
     >
-      <ChevronLeft className="size-4" /> All countries
+      <ChevronLeft className="size-4" /> Back
     </button>
   );
 }

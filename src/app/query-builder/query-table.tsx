@@ -335,7 +335,7 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
           onClick={handleBack}
           className="inline-flex w-fit items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
         >
-          <ChevronLeft className="size-3.5" /> All countries
+          <ChevronLeft className="size-3.5" /> Back
         </button>
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[1.75rem] font-semibold tracking-tight text-foreground">

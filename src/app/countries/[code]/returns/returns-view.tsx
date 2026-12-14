@@ -630,20 +630,40 @@ export function ReturnTypesView({ code }: { code: string }) {
   }
 
   // The return types the user selected (checked) are the ones that carry forward,
-  // so only those need a start date before the step can move on. Continue is
-  // controlled: clicking it first checks the selected rows for a blank start date
-  // — if some are missing, it shows a pop-up naming them and blocks, rather than
-  // opening the send-for-approval confirm. Unselected rows are never a blocker.
+  // so only those must be complete before the step can move on. Continue is
+  // controlled: clicking it first checks the selected rows, and if any are
+  // unfinished it shows a pop-up naming them and blocks, rather than opening the
+  // send-for-approval confirm. Unselected rows are never a blocker.
+  const nameList = (names: string[]) =>
+    names.length <= 3
+      ? names.join(", ")
+      : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+
   function handleContinue() {
-    const missing = rows.filter((r) => sel.has(r.id) && !r.startDate);
+    const selected = rows.filter((r) => sel.has(r.id));
+
+    // Every selected row must carry the full schedule set in the Edit pop-up —
+    // frequency, filing deadline, the working-day rule and the non-working-day
+    // rule. A researched row lands without the two rules, so it stays blocked
+    // until the user opens the pop-up and fills them.
+    const unfinished = selected.filter(
+      (r) => !r.freq || !r.deadline || !r.weekendRule || !r.deadlineShift,
+    );
+    if (unfinished.length > 0) {
+      toast.error("Finish each selected return first", {
+        description: `Open the edit pop-up and fill the filing deadline and the two working-day rules for ${nameList(
+          unfinished.map((r) => r.ret),
+        )}.`,
+      });
+      return;
+    }
+
+    const missing = selected.filter((r) => !r.startDate);
     if (missing.length > 0) {
-      const names = missing.map((r) => `${r.ret} (${r.freq})`);
-      const list =
-        names.length <= 3
-          ? names.join(", ")
-          : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
       toast.error("Add a start date first", {
-        description: `You haven't added a start date for ${list}. Add it before you continue.`,
+        description: `You haven't added a start date for ${nameList(
+          missing.map((r) => `${r.ret} (${r.freq})`),
+        )}. Add it before you continue.`,
       });
       return;
     }
@@ -1698,6 +1718,16 @@ function DeadlineOffsetInput({
             : null;
         return (
           <div key={i} className="flex flex-col gap-2">
+            {/* The first deadline is the default; the rest are alternatives. Because
+                removeAt reindexes the list, deleting the default promotes the next
+                one, which then shows this badge. */}
+            <span
+              className={`w-fit rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                i === 0 ? "bg-muted text-foreground" : "text-muted-foreground"
+              }`}
+            >
+              {i === 0 ? "Default" : `Alternative ${i}`}
+            </span>
             <div className="flex items-center gap-2">
               <span className="shrink-0 text-sm text-muted-foreground">
                 EOP {e.before ? "−" : "+"}
@@ -1768,6 +1798,13 @@ function DeadlineOffsetInput({
         >
           <Plus className="size-4" /> Add another deadline
         </Button>
+      )}
+
+      {/* Spell out the ordering rule once there's more than one deadline. */}
+      {entries.length > 1 && (
+        <p className="text-[13px] text-muted-foreground">
+          The first deadline is the default. Delete it and the next one becomes the default.
+        </p>
       )}
     </div>
   );

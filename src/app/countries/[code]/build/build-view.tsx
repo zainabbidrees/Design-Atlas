@@ -354,7 +354,14 @@ export function BuildView({ country }: { country: Country }) {
   // note and can act on it. Never in read-only review mode.
   React.useEffect(() => {
     if (review) return;
-    if (status === "rejected") setDecisionOpen(true);
+    // Once the approver has signed off (or sent it back), surface the verdict and
+    // close the "waiting on approval" gate — we're no longer waiting. On approval
+    // this is the "all steps approved" pop-up that sends the editor to the
+    // Countries dashboard, where Send to Comply picks the pipeline back up.
+    if (status === "approved" || status === "rejected") {
+      setDecisionOpen(true);
+      setGateOpen(false);
+    }
   }, [status, review]);
 
   // The "Go to approvals" button surfaces a beat after the gate opens — the
@@ -787,11 +794,6 @@ export function BuildView({ country }: { country: Country }) {
                           <Rows3 /> Apply to all filtered
                         </Button>
                       )}
-                      {current.canAddColumn && (
-                        <Button variant="outline" size="sm" onClick={() => setAddingColumn(true)} data-edit>
-                          <Columns3 /> Add column
-                        </Button>
-                      )}
                     <Button variant="outline" size="sm" onClick={openUpload} data-edit>
                       <Upload /> Upload
                     </Button>
@@ -974,18 +976,17 @@ export function BuildView({ country }: { country: Country }) {
                   {status === "approved" ? "Continue" : "Send for approval"} <ArrowRight />
                 </Button>
               ) : status === "approved" ? (
-                // Signed off — Continue goes straight through to the Query Builder.
+                // Signed off — approval is done, so head back to the Countries
+                // dashboard, where Send to Comply starts the next stage.
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button asChild>
-                      {/* The Query Builder opens on its country dashboard — pick the
-                          country there, rather than dropping into one table. */}
-                      <Link href="/query-builder">
-                        Continue <ArrowRight />
+                      <Link href="/countries">
+                        Take me to all countries <ArrowRight />
                       </Link>
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent>On to the Query Builder</TooltipContent>
+                  <TooltipContent>Back to the Countries dashboard</TooltipContent>
                 </Tooltip>
               ) : status === "pending" ? (
                 // Submitted and waiting — the button reopens the "who we're waiting
@@ -1440,11 +1441,11 @@ export function BuildView({ country }: { country: Country }) {
                   <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-settled-quiet text-settled-foreground">
                     <Check className="size-5" />
                   </span>
-                  <DialogTitle className="text-xl">Approved — you&rsquo;re clear to continue</DialogTitle>
+                  <DialogTitle className="text-xl">All steps have been approved</DialogTitle>
                 </div>
                 <DialogDescription className="text-[15px] leading-relaxed">
-                  {APPROVER.name} approved {country.name}&rsquo;s tax rules. You can move on to the
-                  Query Builder.
+                  {APPROVER.name} approved every step of {country.name}&rsquo;s onboarding. It&rsquo;s
+                  now on the Countries dashboard, ready to send to Comply.
                 </DialogDescription>
               </DialogHeader>
 
@@ -1455,9 +1456,9 @@ export function BuildView({ country }: { country: Country }) {
                   Close
                 </Button>
                 <Button asChild>
-                  {/* Opens the Query Builder's country dashboard, not one table. */}
-                  <Link href="/query-builder">
-                    Continue to Query Builder <ArrowRight />
+                  {/* Back to the main dashboard — Send to Comply picks it up there. */}
+                  <Link href="/countries">
+                    Take me to all countries <ArrowRight />
                   </Link>
                 </Button>
               </DialogFooter>
