@@ -16,7 +16,6 @@ import {
   Search,
   Download,
   Upload,
-  Columns3,
   Maximize2,
   Check,
   X,
@@ -56,7 +55,6 @@ import {
   DialogFooter,
   DialogClose,
 } from "@/components/ui/dialog";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -130,19 +128,8 @@ import {
   DROPDOWN_COLUMNS,
   DROPDOWN_ROWS,
 } from "./tables-data";
-import { columnLetter } from "../build/rule-sheet";
-import type { ColumnType } from "../build/use-rule-edits";
 
 type Country = { code: string; name: string };
-
-/* What a column the expert adds holds — shown under its name so a reader knows
-   what Comply will store there. Mirrors the Step-5 "Add column" dialog. */
-const TYPE_LABELS: Record<ColumnType, string> = {
-  text: "Text",
-  number: "Number",
-  boolean: "True / false",
-  date: "Date",
-};
 
 /* The return types this step covers, in the order the dropdown lists them. The
    Annual VAT Return carries the fully annotated facsimile; every return type
@@ -452,8 +439,11 @@ export function RulesView({ country }: { country: Country }) {
                 />
               )}
               <ReadOnlyFieldset active={readOnly} mode="explore" className="flex flex-col gap-8">
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-1.5">
                 <h2 className="text-xl font-semibold text-foreground">Form Annotations &amp; Return Boxes</h2>
+                <p className="max-w-[65ch] text-sm text-muted-foreground">
+                  Each return type&apos;s form, with every field mapped to its box on the return.
+                </p>
               </div>
 
               {/* Return type picker */}
@@ -1370,15 +1360,6 @@ function BoxMappingCard({
   const [upMode, setUpMode] = React.useState<"add" | "replace">("add");
   const [upFile, setUpFile] = React.useState<File | null>(null);
   const upFileRef = React.useRef<HTMLInputElement>(null);
-  // Columns the expert adds on the List Columns tab — name, type, and the value
-  // every row gets. Keyed by return type; only the List Columns tab can add them.
-  const [addedCols, setAddedCols] = React.useState<
-    Record<string, { name: string; type: ColumnType; value: string }[]>
-  >({});
-  const [addingCol, setAddingCol] = React.useState(false);
-  const [colName, setColName] = React.useState("");
-  const [colType, setColType] = React.useState<ColumnType>("text");
-  const [colValue, setColValue] = React.useState("");
 
   const counts: Record<TabKey, number> = {
     "field-map": (FIELD_MAP_BY_RETURN[returnType] ?? []).length,
@@ -1409,12 +1390,9 @@ function BoxMappingCard({
     if (tab === "list-columns") {
       const allRows = LIST_COLUMNS_ROWS[returnType] ?? [];
       const keepIdx = keptColumnIdx(LIST_COLUMNS_COLUMNS, true);
-      // Columns the expert added land at the end, each with its given value in
-      // every row — the same shape the saved overrides carry (see addColumnNow).
-      const extra = addedCols[returnType] ?? [];
       return {
-        columns: [...keepIdx.map((i) => LIST_COLUMNS_COLUMNS[i]), ...extra.map((c) => c.name)],
-        rows: allRows.map((r) => [...keepIdx.map((i) => r[i]), ...extra.map((c) => c.value)]),
+        columns: keepIdx.map((i) => LIST_COLUMNS_COLUMNS[i]),
+        rows: allRows.map((r) => keepIdx.map((i) => r[i])),
         blurb: allRows.length
           ? `${allRows.length} list columns for ${returnType} — the columns a return's list rows carry.`
           : `No list columns for ${returnType}. Add one if this return needs a list.`,
@@ -1674,28 +1652,6 @@ function BoxMappingCard({
     setUpFile(null);
   }
 
-  /* Adds a column to the List Columns table — the same flow as Step 5: it lands
-     at the end with the value given in every row, and the developer is alerted
-     since Comply's database needs the column before rules can use it. */
-  function addColumnNow() {
-    const name = colName.trim();
-    if (!name) return;
-    const letter = columnLetter(active.columns.length);
-    const extra = addedCols[returnType] ?? [];
-    setAddedCols((m) => ({ ...m, [returnType]: [...extra, { name, type: colType, value: colValue }] }));
-    // Widen any saved edits for this view so their cell count keeps matching the
-    // columns (unedited rows get the new cell from `active` on the next render).
-    setOverrides((o) => (key in o ? { ...o, [key]: o[key].map((r) => [...r, colValue]) } : o));
-    toast(`${name} added as column ${letter}`, {
-      description: `Developer alerted to add ${name} to the List Columns sheet. Comply's database needs the column before rules can use it.`,
-      icon: finDone,
-    });
-    setAddingCol(false);
-    setColName("");
-    setColType("text");
-    setColValue("");
-  }
-
   // Row selection (Mandatory fields tab).
   function toggleSelected(i: number, on: boolean) {
     setSelected((s) => {
@@ -1784,11 +1740,6 @@ function BoxMappingCard({
             {tab === "field-map" && (
               <Button variant="outline" size="sm" onClick={openUpload} data-edit>
                 <Upload /> Upload CSV
-              </Button>
-            )}
-            {tab === "list-columns" && (
-              <Button variant="outline" size="sm" onClick={() => setAddingCol(true)} data-edit>
-                <Columns3 /> Add column
               </Button>
             )}
             {tab === "dropdown" ? (
@@ -2059,69 +2010,6 @@ function BoxMappingCard({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      {/* Add a column to the List Columns table — the same dialog as Step 5. */}
-      <Dialog
-        open={addingCol}
-        onOpenChange={(open) => {
-          setAddingCol(open);
-          if (!open) {
-            setColName("");
-            setColType("text");
-            setColValue("");
-          }
-        }}
-      >
-        <DialogContent className="gap-6 p-6 sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle>Add a column to the List Columns table</DialogTitle>
-            <DialogDescription>
-              It lands as column {columnLetter(active.columns.length)} with the value you give in
-              every row. Adding it alerts the developer — Comply&rsquo;s database needs the column
-              before rules can use it.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-4 py-1">
-            <label className="flex flex-col gap-1.5 text-sm">
-              <span className="font-medium text-foreground">Column name</span>
-              <Input
-                value={colName}
-                onChange={(e) => setColName(e.target.value)}
-                placeholder="e.g. Reporting note"
-                autoFocus
-              />
-            </label>
-            <label className="flex flex-col gap-1.5 text-sm">
-              <span className="font-medium text-foreground">Type</span>
-              <NativeSelect value={colType} onChange={(e) => setColType(e.target.value as ColumnType)}>
-                {(Object.keys(TYPE_LABELS) as ColumnType[]).map((t) => (
-                  <NativeSelectOption key={t} value={t}>
-                    {TYPE_LABELS[t]}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
-            </label>
-            <label className="flex flex-col gap-1.5 text-sm">
-              <span className="font-medium text-foreground">
-                Value for every row <span className="text-muted-foreground">(optional)</span>
-              </span>
-              <Input
-                value={colValue}
-                onChange={(e) => setColValue(e.target.value)}
-                placeholder="Left blank if empty"
-              />
-            </label>
-          </div>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="ghost">Cancel</Button>
-            </DialogClose>
-            <Button onClick={addColumnNow} disabled={!colName.trim()}>
-              Add column
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* Uploading a file back into a tab — the same dialog as Step 5's Upload
           rules. The prototype doesn't parse the file. */}

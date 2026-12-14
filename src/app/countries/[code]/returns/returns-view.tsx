@@ -712,6 +712,32 @@ export function ReturnTypesView({ code }: { code: string }) {
     (r) => r.id !== editRowId && offsetTotal(r.offsetStages) === 0,
   ).length;
 
+  // One return type can hold several *different* frequencies (VAT Return monthly
+  // AND quarterly), but never the same frequency twice — that's a duplicate row.
+  // These sets feed the dialogs so a frequency already in use can't be re-picked.
+  // Add: every (return type + frequency) pair already on the list, as one key.
+  const freqKey = (ret: string, freq: string) =>
+    `${ret.trim().toLowerCase()}||${freq.trim().toLowerCase()}`;
+  const takenCombos = new Set(
+    rows
+      .filter((r) => r.freq && r.freq !== "Not set")
+      .map((r) => freqKey(r.ret, r.freq)),
+  );
+  // Edit: the frequencies other rows of *this same* return type already use.
+  const editTakenFreqs = new Set(
+    editingRow
+      ? rows
+          .filter(
+            (r) =>
+              r.id !== editingRow.id &&
+              r.ret === editingRow.ret &&
+              r.freq &&
+              r.freq !== "Not set",
+          )
+          .map((r) => r.freq.trim().toLowerCase())
+      : [],
+  );
+
   return (
     <SidebarProvider>
       <AppSidebar active="countries" />
@@ -858,7 +884,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                     {/* actions — pinned to the right so edit / delete stay in view
                         while the rest of the columns scroll horizontally */}
                     <TableHead className="sticky right-0 z-20 w-[104px] !px-3 text-right bg-card border-l border-border">
-                      <span className="sr-only">Row actions</span>
+                      Actions
                     </TableHead>
                   </TableRow>
                 </TableHeader>
@@ -1169,6 +1195,7 @@ export function ReturnTypesView({ code }: { code: string }) {
         key={addOpen ? "add-open" : "add-closed"}
         open={addOpen}
         options={carriedForward(code, overlay)}
+        takenCombos={takenCombos}
         onClose={() => setAddOpen(false)}
         onAdd={(data) => {
           addRow(data);
@@ -1179,6 +1206,7 @@ export function ReturnTypesView({ code }: { code: string }) {
         key={editingRow?.id ?? "none-edit"}
         row={editingRow}
         otherZeroCount={otherZeroCount}
+        takenFreqs={editTakenFreqs}
         onClose={() => setEditRowId(null)}
         onSave={(data) => {
           if (editingRow) saveRow(editingRow.id, data);
@@ -1685,11 +1713,14 @@ function DeadlineOffsetInput({
   // list; the stored value is the list joined by " · " (see formatEopList).
   const [entries, setEntries] = useState<EopEntry[]>(() => parseEopList(value));
 
-  // Clamp to a sensible range: at most 12 months, at most 30 days.
-  const clamp = (raw: string, max: number) => {
+  // Sanitize to a non-negative integer. Months are uncapped — a filing deadline
+  // can run many months past the period end (e.g. an annual return due the
+  // following year, 17 or 24 months out). Days take an optional max.
+  const clamp = (raw: string, max?: number) => {
     const s = raw.replace(/[^0-9]/g, "");
     if (s === "") return "";
-    return String(Math.min(parseInt(s, 10), max));
+    const n = parseInt(s, 10);
+    return String(max === undefined ? n : Math.min(n, max));
   };
 
   // Mutate one row, push the whole list back up as the joined EOP string.
@@ -1737,7 +1768,7 @@ function DeadlineOffsetInput({
                 inputMode="numeric"
                 value={e.months}
                 placeholder="0"
-                onChange={(ev) => setAt(i, { months: clamp(ev.target.value, 12) })}
+                onChange={(ev) => setAt(i, { months: clamp(ev.target.value) })}
                 className="h-8 flex-1 text-sm"
                 aria-label="Months"
               />
@@ -1817,12 +1848,16 @@ function DeadlineOffsetInput({
 function AddRowDialog({
   open,
   options,
+  takenCombos,
   onClose,
   onAdd,
 }: {
   open: boolean;
   /** The return types to offer — the ones carried forward from Step 1. */
   options: string[];
+  /** Every (return type + frequency) pair already on the list, as a lowercase
+   *  "ret||freq" key, so the same pair can't be added twice. */
+  takenCombos: Set<string>;
   onClose: () => void;
   onAdd: (data: NewReturn) => void;
 }) {
@@ -1846,11 +1881,18 @@ function AddRowDialog({
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
 
+  // Reject a (return type + frequency) pair that already exists on the list —
+  // the same return type may take different frequencies, never the same one twice.
+  const isDuplicate = Boolean(
+    name && freq && takenCombos.has(`${name.trim().toLowerCase()}||${freq.trim().toLowerCase()}`),
+  );
+
   // Return type, frequency and deadline are required — a hand-added row must
   // carry the same core schedule a researched one does.
   // Everything except the offset is mandatory — the return type, frequency,
   // deadline, the weekend rule and the non-working-day rule.
-  const canAdd = Boolean(name && freq && deadline && weekendRule && deadlineShift);
+  const canAdd =
+    Boolean(name && freq && deadline && weekendRule && deadlineShift) && !isDuplicate;
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -1927,13 +1969,28 @@ function AddRowDialog({
                       <SelectValue placeholder="Select a frequency" />
                     </SelectTrigger>
                     <SelectContent>
-                      {FREQUENCIES.map((f) => (
-                        <SelectItem key={f} value={f}>
-                          {f}
-                        </SelectItem>
-                      ))}
+                      {FREQUENCIES.map((f) => {
+                        // Grey out a frequency this return type already uses.
+                        const taken = Boolean(
+                          name &&
+                            takenCombos.has(
+                              `${name.trim().toLowerCase()}||${f.toLowerCase()}`,
+                            ),
+                        );
+                        return (
+                          <SelectItem key={f} value={f} disabled={taken}>
+                            {f}
+                            {taken ? " — already added" : ""}
+                          </SelectItem>
+                        );
+                      })}
                     </SelectContent>
                   </Select>
+                  {isDuplicate && (
+                    <p className="text-[13px] text-destructive">
+                      {name} already has a {freq.toLowerCase()} return. Pick a different frequency.
+                    </p>
+                  )}
                 </Field>
 
                 {/* deadline — workdays only: how weekends are counted */}
@@ -2081,11 +2138,15 @@ function AddRowDialog({
 function EditRowDialog({
   row,
   otherZeroCount,
+  takenFreqs,
   onClose,
   onSave,
 }: {
   row: Row | null;
   otherZeroCount: number;
+  /** Frequencies already used by other rows of this same return type (lowercase)
+   *  — the one thing this row can't switch to, or it would duplicate another. */
+  takenFreqs: Set<string>;
   onClose: () => void;
   onSave: (data: {
     freq: string;
@@ -2123,10 +2184,15 @@ function EditRowDialog({
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
 
+  // Switching to a frequency another row of this return type already uses would
+  // make a duplicate — block it.
+  const isDuplicate = Boolean(freq && takenFreqs.has(freq.trim().toLowerCase()));
+
   // Everything except the offset is mandatory — filing frequency, filing
   // deadline, the weekend rule and the non-working-day rule. Block Save until
   // they are filled.
-  const canSave = Boolean(freq && deadline.trim() && weekendRule && deadlineShift);
+  const canSave =
+    Boolean(freq && deadline.trim() && weekendRule && deadlineShift) && !isDuplicate;
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -2182,13 +2248,23 @@ function EditRowDialog({
                       <SelectValue placeholder="Select a frequency" />
                     </SelectTrigger>
                     <SelectContent>
-                      {FREQUENCIES.map((f) => (
-                        <SelectItem key={f} value={f}>
-                          {f}
-                        </SelectItem>
-                      ))}
+                      {FREQUENCIES.map((f) => {
+                        // Grey out a frequency another row of this return already uses.
+                        const taken = takenFreqs.has(f.toLowerCase());
+                        return (
+                          <SelectItem key={f} value={f} disabled={taken}>
+                            {f}
+                            {taken ? " — already added" : ""}
+                          </SelectItem>
+                        );
+                      })}
                     </SelectContent>
                   </Select>
+                  {isDuplicate && (
+                    <p className="text-[13px] text-destructive">
+                      Another {row.ret} already files {freq.toLowerCase()}. Pick a different frequency.
+                    </p>
+                  )}
                 </Field>
 
                 {/* deadline — workdays only: how weekends are counted */}

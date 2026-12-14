@@ -75,7 +75,7 @@ export function AgentWorking({
   const seg = 100 / subtasks.length;
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-6 py-2 text-center">
+    <div className="flex w-full flex-col items-center gap-6 py-2 text-center">
       <Fin state={phase.state} size={128} title="Agent working" className="text-primary" />
 
       <div className="flex flex-col gap-1">

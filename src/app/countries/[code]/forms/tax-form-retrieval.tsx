@@ -378,10 +378,12 @@ function makeAddedForm(
 function FileTypeBadge({ f }: { f: RetrievedForm }) {
   const type = sourceTypeOf(f);
   const Icon = type === "XML" ? FileCode : type === "XLS" || type === "CSV" ? FileSpreadsheet : FileText;
+  // Plain metadata, not a pill — a pill reads as clickable, and the file type is
+  // just a label. (The validity pill beside the controls is the clickable one.)
   return (
-    <Badge variant="neutral" className="gap-1">
+    <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground" data-numeric>
       <Icon className="size-3" aria-hidden /> {type}
-    </Badge>
+    </span>
   );
 }
 
@@ -423,30 +425,6 @@ function fmtValidity(iso?: string): string {
   const [y, mo, d] = iso.split("-").map(Number);
   if (!y || !mo || !d) return "";
   return `${d} ${MONTH_ABBR[mo - 1]} ${y}`;
-}
-
-/* A compact validity read-out for the card header — the important dates surfaced
-   inline, so the consultant sees them without opening the details popover. Shows
-   the range when both dates are set, "still valid" when the end is open, and an
-   amber nudge when Valid from hasn't been set yet. The popover stays the place to
-   edit them. */
-function ValiditySummary({ card }: { card: FormCard }) {
-  const base = "inline-flex items-center gap-1 text-xs";
-  if (!card.validFrom) {
-    return (
-      <span className={`${base} text-attention-foreground`}>
-        <CalendarDays className="size-3.5" aria-hidden /> No start date set
-      </span>
-    );
-  }
-  return (
-    <span className={`${base} text-muted-foreground`} data-numeric>
-      <CalendarDays className="size-3.5 shrink-0" aria-hidden />
-      {card.validTo
-        ? `${fmtValidity(card.validFrom)} – ${fmtValidity(card.validTo)}`
-        : `From ${fmtValidity(card.validFrom)} · still valid`}
-    </span>
-  );
 }
 
 /* The edition's name without the leading "Edition " — for the overlap message. */
@@ -1009,8 +987,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
               <div className="flex max-w-[65ch] flex-col gap-1.5">
                 <h2 className="text-xl font-semibold text-foreground">Tax return forms</h2>
                 <p className="text-sm text-muted-foreground">
-                  The official form for each return type, retrieved from its publisher. Untick any
-                  page that should not carry into the specs — explanatory notes usually don&apos;t.
+                  The official form for each return type. Untick any page you don&apos;t want in the specs.
                 </p>
               </div>
 
@@ -1575,8 +1552,6 @@ function ReadyFormBlock({
                   <span className="truncate font-medium text-foreground">{card.title}</span>
                   <FileTypeBadge f={f} />
                   {f.addedManually && <Badge variant="neutral">Added manually</Badge>}
-                  <ValiditySummary card={card} />
-                  <FormDetails card={card} onSetValidity={onSetValidity} />
                 </div>
               </>
             ) : (
@@ -1588,8 +1563,6 @@ function ReadyFormBlock({
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
                   <span className="truncate">{card.title}</span>
-                  <ValiditySummary card={card} />
-                  <FormDetails card={card} onSetValidity={onSetValidity} />
                 </div>
               </>
             )}
@@ -1597,15 +1570,13 @@ function ReadyFormBlock({
         </div>
 
         <div className="flex flex-col items-end gap-2">
-          <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
-            <span className="text-sm text-muted-foreground" data-numeric aria-live="polite">
-              {selected} of {card.pages.length} pages selected
-            </span>
+          <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-2">
             {f.editions && (
               <Button variant="ghost" size="sm" onClick={onReopenEditions}>
                 <RotateCcw /> Change edition
               </Button>
             )}
+            <FormDetails card={card} onSetValidity={onSetValidity} />
             <FormControls name={ariaName} onDelete={onDelete} onAdd={onAdd} canAdd={canAdd} />
           </div>
           <a
@@ -1634,31 +1605,36 @@ function ReadyFormBlock({
             />
           ))}
         </div>
-        {hasPaging && (
-          <div className="mt-4 flex items-center justify-end gap-3">
-            <Button
-              variant="outline"
-              size="icon-sm"
-              disabled={winSafe === 0}
-              onClick={() => setWin(winSafe - 1)}
-              aria-label="Previous pages"
-            >
-              <ArrowLeft />
-            </Button>
-            <span className="text-sm text-muted-foreground" data-numeric aria-live="polite">
-              Pages {start + 1}–{Math.min(start + perView, total)} of {total}
-            </span>
-            <Button
-              variant="outline"
-              size="icon-sm"
-              disabled={winSafe >= lastWin}
-              onClick={() => setWin(winSafe + 1)}
-              aria-label="Next pages"
-            >
-              <ArrowRight />
-            </Button>
-          </div>
-        )}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-sm text-muted-foreground" data-numeric aria-live="polite">
+            {selected} of {card.pages.length} pages selected
+          </span>
+          {hasPaging && (
+            <div className="flex items-center gap-3">
+              <Button
+                variant="outline"
+                size="icon-sm"
+                disabled={winSafe === 0}
+                onClick={() => setWin(winSafe - 1)}
+                aria-label="Previous pages"
+              >
+                <ArrowLeft />
+              </Button>
+              <span className="text-sm text-muted-foreground" data-numeric aria-live="polite">
+                Pages {start + 1}–{Math.min(start + perView, total)} of {total}
+              </span>
+              <Button
+                variant="outline"
+                size="icon-sm"
+                disabled={winSafe >= lastWin}
+                onClick={() => setWin(winSafe + 1)}
+                aria-label="Next pages"
+              >
+                <ArrowRight />
+              </Button>
+            </div>
+          )}
+        </div>
       </CollapsibleContent>
     </Collapsible>
   );
@@ -2954,16 +2930,28 @@ function FormDetails({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Show form details"
-          className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+        <button
+          type="button"
+          aria-label="Validity and form details"
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
+            card.validFrom
+              ? "border-border bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground"
+              : "border-attention-edge bg-attention-quiet text-attention-foreground hover:bg-attention-quiet/70"
+          }`}
+          data-numeric
         >
-          <ChevronDown className="size-4" />
-        </Button>
+          <CalendarDays className="size-3.5 shrink-0" aria-hidden />
+          <span className="truncate">
+            {!card.validFrom
+              ? "No start date set"
+              : card.validTo
+                ? `${fmtValidity(card.validFrom)} – ${fmtValidity(card.validTo)}`
+                : `From ${fmtValidity(card.validFrom)} · still valid`}
+          </span>
+          <ChevronDown className="size-3.5 shrink-0 opacity-60" aria-hidden />
+        </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-[22rem] overflow-hidden p-0">
+      <PopoverContent align="end" className="w-[22rem] overflow-hidden p-0">
         <div className="flex items-start gap-3 border-b border-border px-4 py-3.5">
           <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-muted/50 text-muted-foreground">
             <FileText className="size-4" aria-hidden />
