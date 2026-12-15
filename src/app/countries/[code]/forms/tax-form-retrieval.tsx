@@ -494,6 +494,10 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
   // Return-ids ticked for bulk discard (only no-form returns can be ticked). Held
   // as a plain Set; stale ids left by a discard/add are ignored via noFormIdSet.
   const [picked, setPicked] = React.useState<Set<string>>(() => new Set());
+  // "Jump to review" target — the flagged form the review pill points at. Passed to
+  // the owning card so it can page that form into view before scrolling (a paged
+  // card may hide the flagged form, which is why a plain scrollIntoView no-ops).
+  const [jump, setJump] = React.useState<{ returnId: string; formId: string; n: number } | null>(null);
 
   // Real (session-scoped) persistence so the Save control tells the truth and
   // returning to this step restores the work rather than re-deriving fixtures
@@ -942,9 +946,9 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
   function jumpToReview() {
     const first = allForms.find(({ f }) => f.status === "editions" || f.status === "not-found");
     if (!first) return;
-    const el = document.getElementById(`form-${first.r.id}-${first.f.id}`);
-    el?.scrollIntoView({ behavior: "smooth", block: "center" });
-    (el as HTMLElement | null)?.focus?.({ preventScroll: true });
+    // Hand the target to the owning card: if that form is hidden behind the card's
+    // pager, the card pages to it first, then scrolls — so the jump never no-ops.
+    setJump({ returnId: first.r.id, formId: first.f.id, n: Date.now() });
   }
 
   /* resolve the open viewer to a concrete page list + metadata */
@@ -1017,7 +1021,18 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
                 )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="outline" size="sm">
+                    {/* Nothing selected → nothing to export, so the trigger is
+                        disabled with the reason rather than opening an empty menu. */}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={pagesSelected === 0}
+                      title={
+                        pagesSelected === 0
+                          ? "Select at least one page to export."
+                          : undefined
+                      }
+                    >
                       <Download /> Export PDF <ChevronDown />
                     </Button>
                   </DropdownMenuTrigger>
@@ -1058,6 +1073,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
                   index={i}
                   r={r}
                   retrying={retrying}
+                  jumpSignal={jump && jump.returnId === r.id ? jump : null}
                   onTogglePage={togglePage}
                   onToggleSelectAll={toggleSelectAll}
                   onOpenPage={(formId, index, editionId) =>
@@ -1196,6 +1212,7 @@ function ReturnCard({
   r,
   index,
   retrying,
+  jumpSignal,
   onTogglePage,
   onToggleSelectAll,
   onOpenPage,
@@ -1215,6 +1232,7 @@ function ReturnCard({
   r: ReturnForm;
   index: number;
   retrying: string | null;
+  jumpSignal: { returnId: string; formId: string; n: number } | null;
   onTogglePage: (returnId: string, formId: string, n: number, next: boolean) => void;
   onToggleSelectAll: (returnId: string, formId: string) => void;
   onOpenPage: (formId: string, index: number, editionId?: string) => void;
@@ -1247,6 +1265,22 @@ function ReturnCard({
   const paged = r.forms.length > 6;
   const [formIdx, setFormIdx] = React.useState(0);
   const idx = Math.min(formIdx, r.forms.length - 1);
+
+  // Jump-to-review landed on this card: page the flagged form into view (when the
+  // card is paged it may be on another page and so not in the DOM), then scroll to
+  // and focus it once it has rendered.
+  React.useEffect(() => {
+    if (!jumpSignal) return;
+    const target = r.forms.findIndex((f) => f.id === jumpSignal.formId);
+    if (target >= 0 && paged) setFormIdx(target);
+    const t = setTimeout(() => {
+      const el = document.getElementById(`form-${r.id}-${jumpSignal.formId}`);
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      (el as HTMLElement | null)?.focus?.({ preventScroll: true });
+    }, 60);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jumpSignal?.n]);
   const shown = paged ? [{ f: r.forms[idx], i: idx }] : r.forms.map((f, i) => ({ f, i }));
   const current = r.forms[idx];
   const currentLabel = current?.role ?? current?.card?.code ?? current?.editions?.[0]?.code ?? "";

@@ -29,6 +29,18 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  AlertDialog,
+  AlertDialogTrigger,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+  AlertDialogAction,
+} from "@/components/ui/alert-dialog";
+import { EmptyState } from "@/components/states/empty-state";
+import {
   Sheet,
   SheetContent,
   SheetHeader,
@@ -48,6 +60,7 @@ import { ViewInDepth } from "./view-in-depth";
 import {
   AREA_LABEL,
   CHANGE_TYPE_LABEL,
+  bumpVersion,
   allDecided,
   acceptedCount,
   needsNewRuleSet,
@@ -100,6 +113,21 @@ export function ReviewScreen({
       <div className="flex flex-col gap-4">
         <BackLink onBack={onBack} />
         <p className="text-sm text-muted-foreground">This maintenance run is no longer available.</p>
+      </div>
+    );
+  }
+
+  // A re-check that turned up nothing — no changes to decide, so show that plainly
+  // instead of an empty changes table (maint-no-changes).
+  if (run.changes.length === 0) {
+    return (
+      <div className="flex flex-col gap-4">
+        <BackLink onBack={onBack} />
+        <EmptyState
+          fin="done"
+          title="No changes since the last publish"
+          description={`This re-check of ${country.name} found nothing to update — ${code.toUpperCase()} is still current at ${country.version}.`}
+        />
       </div>
     );
   }
@@ -218,21 +246,50 @@ export function ReviewScreen({
               </div>
             ) : canDecide && !everyDecided ? (
               <>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="gap-1.5"
-                  onClick={() => decideAll(code, runId, "kept", role)}
-                >
-                  <Undo2 className="size-4" /> Keep all
-                </Button>
-                <Button
-                  size="sm"
-                  className="gap-1.5"
-                  onClick={() => decideAll(code, runId, "accepted", role)}
-                >
-                  <Check className="size-4" /> Accept all
-                </Button>
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>
+                    <Button variant="outline" size="sm" className="gap-1.5">
+                      <Undo2 className="size-4" /> Keep all
+                    </Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Keep all {run.changes.length} changes as original?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        Every change in this run is kept at its original value — nothing from this
+                        re-check is applied.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogAction onClick={() => decideAll(code, runId, "kept", role)}>
+                        Keep all
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>
+                    <Button size="sm" className="gap-1.5">
+                      <Check className="size-4" /> Accept all
+                    </Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Accept all {run.changes.length} changes?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        Every change in this run is accepted and replaces its original value when you
+                        publish.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogAction onClick={() => decideAll(code, runId, "accepted", role)}>
+                        Accept all
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
               </>
             ) : canDecide && canSend ? (
               <Button
@@ -247,17 +304,36 @@ export function ReviewScreen({
                 <Send className="size-4" /> Send for approval
               </Button>
             ) : canDecide && canPublish ? (
-              <Button
-                size="sm"
-                className="gap-1.5"
-                onClick={() => {
-                  publishRun(code, runId, role);
-                  toast.success("Maintenance changes published.");
-                  onBack();
-                }}
-              >
-                <Upload className="size-4" /> Publish
-              </Button>
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button size="sm" className="gap-1.5">
+                    <Upload className="size-4" /> Publish
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>
+                      Publish {code.toUpperCase()} as {bumpVersion(country.version)}?
+                    </AlertDialogTitle>
+                    <AlertDialogDescription>
+                      This applies the accepted changes and bumps {code.toUpperCase()} from{" "}
+                      {country.version} to {bumpVersion(country.version)} for Comply users.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      onClick={() => {
+                        publishRun(code, runId, role);
+                        toast.success("Maintenance changes published.");
+                        onBack();
+                      }}
+                    >
+                      Publish
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             ) : null}
           </div>
           {published ? (

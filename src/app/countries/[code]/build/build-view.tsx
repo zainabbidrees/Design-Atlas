@@ -410,6 +410,8 @@ export function BuildView({ country }: { country: Country }) {
       icon: finDone,
     });
     setGateOpen(true);
+    // The latest edits are now what's under review — reset the resend baseline.
+    pendingBaseline.current = edits.changed.size;
   }
 
   const [loading, setLoading] = React.useState(!useSkipIntro());
@@ -487,6 +489,23 @@ export function BuildView({ country }: { country: Country }) {
     .filter(({ row }) => matchesColumnFilters(row, colFilters));
   const paged = paginate(entries, pages[current.id]);
   const unsaved = edits.changed.size;
+  // Track edits made AFTER the step was sent for approval. The submission is a
+  // snapshot, so further changes mean the approver is looking at stale rules — the
+  // Send button then offers to resend instead of just reopening the gate
+  // (build-resubmit). Baseline is the changed-count captured when the step entered
+  // "pending"; it's reset on each (re)send.
+  const pendingBaseline = React.useRef<number | null>(null);
+  React.useEffect(() => {
+    if (status === "pending") {
+      if (pendingBaseline.current === null) pendingBaseline.current = edits.changed.size;
+    } else {
+      pendingBaseline.current = null;
+    }
+  }, [status, edits.changed.size]);
+  const editedSincePending =
+    status === "pending" &&
+    pendingBaseline.current !== null &&
+    edits.changed.size > pendingBaseline.current;
   /* A file uploaded against this sheet, if any — noted above the table, and the
      reason an emptied sheet shows the upload empty state. */
   const upload = edits.uploads[current.id];
@@ -635,6 +654,14 @@ export function BuildView({ country }: { country: Country }) {
   function addColumn() {
     const name = colName.trim();
     if (!name) return;
+    // A column name must be unique on the sheet — a duplicate would collide with
+    // the existing column in Comply's database (build-col-dupe).
+    if (edits.columns[current.id].some((c) => c.toLowerCase() === name.toLowerCase())) {
+      toast.error(`A column named “${name}” already exists`, {
+        description: "Give the new column a different name.",
+      });
+      return;
+    }
     const letter = columnLetter(edits.columns[current.id].length);
     const sheet = current.label;
     edits.addColumn(current.id, name, colValue, colType);
@@ -1026,11 +1053,41 @@ export function BuildView({ country }: { country: Country }) {
                   <TooltipContent>Back to the Countries dashboard</TooltipContent>
                 </Tooltip>
               ) : status === "pending" ? (
-                // Submitted and waiting — the button reopens the "who we're waiting
-                // on" gate instead of advancing.
-                <Button onClick={() => setGateOpen(true)}>
-                  Send for approval <ArrowRight />
-                </Button>
+                editedSincePending ? (
+                  // Edited since it was sent — the approver is on stale rules, so
+                  // offer to resend the latest rather than just reopen the gate.
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button>
+                        Resend for approval <ArrowRight />
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
+                      <AlertDialogHeader className="gap-3">
+                        <div className="flex items-center gap-3">
+                          <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+                          <AlertDialogTitle className="text-xl">
+                            Resend {country.name}&rsquo;s tax rules?
+                          </AlertDialogTitle>
+                        </div>
+                        <AlertDialogDescription className="text-[15px] leading-relaxed">
+                          You&rsquo;ve changed the rules since you sent them. Resend so
+                          {" "}{APPROVER.name} reviews the latest version.
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter className="-mx-6 -mb-6 p-6">
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction onClick={submitForReview}>Resend</AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                ) : (
+                  // Submitted and waiting — the button reopens the "who we're waiting
+                  // on" gate instead of advancing.
+                  <Button onClick={() => setGateOpen(true)}>
+                    Send for approval <ArrowRight />
+                  </Button>
+                )
               ) : (
                 // Not yet submitted, or sent back for changes — ask to (re)send the
                 // step for approval.

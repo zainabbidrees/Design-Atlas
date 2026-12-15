@@ -450,8 +450,16 @@ export function RuleSheet({
                            not shift its columns. */
                         <input
                           type="text"
+                          inputMode={numeric === "" ? "decimal" : undefined}
                           value={raw}
-                          onChange={(e) => onCellChange(r, i, e.target.value)}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            // A numeric column only takes a number — reject a
+                            // keystroke that would make it non-numeric, so a letter
+                            // can't land in a number cell (build-cell-type).
+                            if (numeric === "" && v !== "" && !/^-?\d*\.?\d*$/.test(v)) return;
+                            onCellChange(r, i, v);
+                          }}
                           aria-label={`${col} ${name}`}
                           placeholder="—"
                           data-numeric={numeric}

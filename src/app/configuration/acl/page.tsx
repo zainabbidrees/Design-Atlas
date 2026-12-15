@@ -45,8 +45,9 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
-import { Search, Lock, ChevronRight, ListFilter } from "lucide-react";
+import { Search, Lock, ChevronRight, ListFilter, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
+import { NoticeBanner } from "@/components/states/notice-banner";
 import {
   USERS,
   ROLE_LABEL,
@@ -426,6 +427,18 @@ export default function ConfigurationAclPage() {
 
               {/* Grouped permission list */}
               <div className="flex-1 overflow-y-auto px-5 py-4">
+                {/* A non-admin with nothing granted would sign in to a blank app —
+                    warn before that's saved (config-zero-screens). */}
+                {!isAdminUser && grantedCount(selected, [...draft]) === 0 && (
+                  <NoticeBanner
+                    tone="warning"
+                    icon={<TriangleAlert aria-hidden />}
+                    className="mb-4"
+                  >
+                    This user will have an empty workspace — grant at least one screen
+                    below so they see something when they sign in.
+                  </NoticeBanner>
+                )}
                 <div className="flex flex-col gap-6">
                   {PERMISSION_GROUPS.map((group) => (
                     <section key={group.id} className="flex flex-col">

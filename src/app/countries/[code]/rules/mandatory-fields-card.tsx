@@ -5,6 +5,7 @@ import { cn } from "cn";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -21,7 +22,6 @@ import {
 import {
   Search,
   Download,
-  Upload,
   FileText,
   FileSpreadsheet,
 } from "lucide-react";
@@ -36,18 +36,18 @@ import {
    card above it, and grouped by return-type GROUP (VAT Related Returns, Intrastat
    Dispatches, Intrastat Arrivals, One Stop Shop Returns). They're set once per
    group, not per the return type picked in the dropdown, so they don't belong
-   inside the return-type-scoped box mapping. Export and import are offered in
-   both CSV and Excel; the prototype doesn't parse an uploaded file, it
-   acknowledges it. */
+   inside the return-type-scoped box mapping. Fields can be ticked to act on a
+   selection; Export is offered in both CSV and Excel (prototype: toasts only). */
 
 type Format = "csv" | "excel";
 const FORMAT_LABEL: Record<Format, string> = { csv: "CSV", excel: "Excel" };
 
+/** A stable per-field key for selection — the id when present, else group+name. */
+const keyOf = (f: MandatoryField) => f.id || `${f.group}:${f.field}`;
+
 export function MandatoryFieldsCard() {
   const [query, setQuery] = React.useState("");
-
-  const fileRef = React.useRef<HTMLInputElement>(null);
-  const importFormat = React.useRef<Format>("csv");
+  const [selected, setSelected] = React.useState<Set<string>>(new Set());
 
   // One entry per return-type group, each carrying its full field list and the
   // subset matching the search. Groups are never dropped — they're the tabs, so
@@ -70,26 +70,34 @@ export function MandatoryFieldsCard() {
   const totalActive = React.useMemo(() => MANDATORY_FIELDS.filter((f) => f.active).length, []);
   const filtering = query.trim() !== "";
 
-  function exportAs(format: Format) {
+  // Selection — a set of field keys, accumulated across tabs.
+  const toggleOne = (k: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      return next;
+    });
+  const setMany = (keys: string[], on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const k of keys) {
+        if (on) next.add(k);
+        else next.delete(k);
+      }
+      return next;
+    });
+  const clearSelection = () => setSelected(new Set());
+
+  function exportAll(format: Format) {
     toast(`Exporting ${matchCount} mandatory fields as ${FORMAT_LABEL[format]}…`, {
       description: "Grouped by return type.",
     });
   }
 
-  function pickImport(format: Format) {
-    importFormat.current = format;
-    if (fileRef.current) {
-      fileRef.current.accept = format === "csv" ? ".csv,text/csv" : ".xlsx,.xls";
-      fileRef.current.value = "";
-      fileRef.current.click();
-    }
-  }
-
-  function onFilePicked(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    toast.success(`${file.name} received`, {
-      description: `Mandatory fields will be updated from this ${FORMAT_LABEL[importFormat.current]} file.`,
+  function exportSelected(format: Format) {
+    toast(`Exporting ${selected.size} selected field${selected.size === 1 ? "" : "s"} as ${FORMAT_LABEL[format]}…`, {
+      description: "Grouped by return type.",
     });
   }
 
@@ -127,43 +135,23 @@ export function MandatoryFieldsCard() {
               aria-label="Search mandatory fields"
             />
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Import — CSV or Excel */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm">
-                  <Upload /> Import
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44">
-                <DropdownMenuLabel className="text-xs text-muted-foreground">Import from</DropdownMenuLabel>
-                <DropdownMenuItem onSelect={() => pickImport("csv")}>
-                  <FileText /> CSV file
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => pickImport("excel")}>
-                  <FileSpreadsheet /> Excel file
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            {/* Export — CSV or Excel */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm">
-                  <Download /> Export
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44">
-                <DropdownMenuLabel className="text-xs text-muted-foreground">Export as</DropdownMenuLabel>
-                <DropdownMenuItem onSelect={() => exportAs("csv")}>
-                  <FileText /> CSV file
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => exportAs("excel")}>
-                  <FileSpreadsheet /> Excel file
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+          {/* Export — CSV or Excel */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm">
+                <Download /> Export
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuLabel className="text-xs text-muted-foreground">Export as</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => exportAll("csv")}>
+                <FileText /> CSV file
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => exportAll("excel")}>
+                <FileSpreadsheet /> Excel file
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
       </div>
@@ -172,6 +160,34 @@ export function MandatoryFieldsCard() {
           The tab strip is always the full set of groups; search only thins each
           tab's contents (and dims a tab with no matches). */}
       <Tabs defaultValue={MANDATORY_GROUPS[0]} className="gap-4 p-5">
+        {/* Selection bar — appears once any field is ticked, acting across all tabs. */}
+        {selected.size > 0 && (
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-brand bg-brand-quiet px-4 py-2.5 text-[13px] text-foreground">
+            <span className="min-w-0 flex-1 font-medium">
+              {selected.size} field{selected.size === 1 ? "" : "s"} selected
+            </span>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm">
+                  <Download /> Export selected
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuLabel className="text-xs text-muted-foreground">Export as</DropdownMenuLabel>
+                <DropdownMenuItem onSelect={() => exportSelected("csv")}>
+                  <FileText /> CSV file
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => exportSelected("excel")}>
+                  <FileSpreadsheet /> Excel file
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button size="sm" variant="ghost" onClick={clearSelection}>
+              Clear
+            </Button>
+          </div>
+        )}
+
         <TabsList
           variant="line"
           className="w-full justify-start gap-1 overflow-x-auto border-b border-border"
@@ -195,26 +211,40 @@ export function MandatoryFieldsCard() {
 
         {allGroups.map(({ group, all, fields }) => {
           const activeN = all.filter((f) => f.active).length;
+          const shownKeys = fields.map(keyOf);
+          const allShownSelected = fields.length > 0 && shownKeys.every((k) => selected.has(k));
+          const someShownSelected = shownKeys.some((k) => selected.has(k));
           return (
             <TabsContent key={group} value={group} className="flex flex-col gap-3">
-              {/* Status roll-up for the group, plus a match count while searching,
-                  so the per-field dots don't need a repeated "Active" label. */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <span
-                    className={cn(
-                      "size-1.5 rounded-full",
-                      activeN === all.length ? "bg-settled" : "bg-muted-foreground",
-                    )}
-                    aria-hidden
+              {/* Select-all for this tab on the left; the group's status roll-up and
+                  (while searching) its match count on the right. */}
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground select-none">
+                  <Checkbox
+                    checked={allShownSelected ? true : someShownSelected ? "indeterminate" : false}
+                    onCheckedChange={(v) => setMany(shownKeys, v === true)}
+                    disabled={fields.length === 0}
+                    aria-label={`Select all shown in ${group}`}
                   />
-                  {activeN === all.length ? "All active" : `${activeN} of ${all.length} active`}
-                </span>
-                {filtering && (
-                  <span className="text-xs text-muted-foreground">
-                    {fields.length} of {all.length} {fields.length === 1 ? "field" : "fields"} match
+                  Select all
+                </label>
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  {filtering && (
+                    <span>
+                      {fields.length} of {all.length} {fields.length === 1 ? "field" : "fields"} match
+                    </span>
+                  )}
+                  <span className="flex items-center gap-1.5">
+                    <span
+                      className={cn(
+                        "size-1.5 rounded-full",
+                        activeN === all.length ? "bg-settled" : "bg-muted-foreground",
+                      )}
+                      aria-hidden
+                    />
+                    {activeN === all.length ? "All active" : `${activeN} of ${all.length} active`}
                   </span>
-                )}
+                </span>
               </div>
 
               {fields.length === 0 ? (
@@ -229,38 +259,50 @@ export function MandatoryFieldsCard() {
                 </div>
               ) : (
                 <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                  {fields.map((f) => (
-                    <li
-                      key={f.id || `${group}-${f.field}`}
-                      className="flex items-center gap-2.5 rounded-lg border border-border bg-background px-3 py-2.5"
-                    >
-                      <span
-                        className={cn(
-                          "size-2 shrink-0 rounded-full",
-                          f.active ? "bg-settled" : "bg-muted-foreground/50",
-                        )}
-                        aria-hidden
-                      />
-                      <span className="min-w-0 flex-1 truncate text-sm text-foreground" title={f.field}>
-                        {f.field}
-                      </span>
-                      {!f.active && (
-                        <Badge variant="neutral" className="shrink-0">
-                          Inactive
-                        </Badge>
-                      )}
-                      <span className="sr-only">{f.active ? "Active" : "Inactive"}</span>
-                    </li>
-                  ))}
+                  {fields.map((f) => {
+                    const k = keyOf(f);
+                    const isSel = selected.has(k);
+                    return (
+                      <li key={k}>
+                        <label
+                          className={cn(
+                            "flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 transition-colors",
+                            isSel
+                              ? "border-brand bg-brand-quiet"
+                              : "border-border bg-background hover:bg-muted/50",
+                          )}
+                        >
+                          <Checkbox
+                            checked={isSel}
+                            onCheckedChange={() => toggleOne(k)}
+                            aria-label={`Select ${f.field}`}
+                          />
+                          <span
+                            className={cn(
+                              "size-2 shrink-0 rounded-full",
+                              f.active ? "bg-settled" : "bg-muted-foreground/50",
+                            )}
+                            aria-hidden
+                          />
+                          <span className="min-w-0 flex-1 truncate text-sm text-foreground" title={f.field}>
+                            {f.field}
+                          </span>
+                          {!f.active && (
+                            <Badge variant="neutral" className="shrink-0">
+                              Inactive
+                            </Badge>
+                          )}
+                          <span className="sr-only">{f.active ? "Active" : "Inactive"}</span>
+                        </label>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </TabsContent>
           );
         })}
       </Tabs>
-
-      {/* Hidden picker shared by the Import menu items */}
-      <input ref={fileRef} type="file" className="hidden" onChange={onFilePicked} aria-hidden tabIndex={-1} />
     </div>
   );
 }

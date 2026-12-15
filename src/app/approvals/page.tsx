@@ -32,6 +32,8 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { toastConflict } from "@/lib/toast";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Toaster } from "@/components/ui/sonner";
 import {
   ChevronRight,
@@ -173,7 +175,7 @@ function StatTile({
 
 export default function ApprovalsPage() {
   const [role] = useRole();
-  const { requests } = useApprovals();
+  const { requests, seeded } = useApprovals();
 
   // The screen opened for full review (thread + decision) in a focused dialog —
   // shared by every seat's drill-in, reached from the review queue.
@@ -189,7 +191,21 @@ export default function ApprovalsPage() {
         {/* Body — one role-aware dashboard for every seat: the country overview
             (search + per-column filters), drilling into that country's data. */}
         <main className={`${PAGE_FRAME} flex-1 py-6`}>
-          <RoleApprovals role={role} requests={requests} onReview={setReviewingId} />
+          {!seeded ? (
+            /* The store hasn't hydrated yet — show a skeleton, not the empty-queue
+               state, which would otherwise flash on the first render (approvals-loading). */
+            <div className="flex flex-col gap-3" aria-busy>
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="flex items-center gap-3 rounded-lg border border-border p-4">
+                  <Skeleton className="size-8 rounded-full" />
+                  <Skeleton className="h-4 flex-1" />
+                  <Skeleton className="h-4 w-24" />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <RoleApprovals role={role} requests={requests} onReview={setReviewingId} />
+          )}
         </main>
 
         {/* Focused review — the thread and the decision live here, off the grid */}
@@ -1062,6 +1078,22 @@ function ScreenReview({
   const [note, setNote] = React.useState("");
   const viewHref = screen.viewHref ?? screenHref(screen.code, screen.route, true);
 
+  // The seat switcher lives in the sidebar, so it can't be blocked from here; but a
+  // switch mid-review, with a comment half-written, would silently re-attribute it.
+  // Warn when that happens so the reviewer notices the draft is now a new seat's
+  // (approvals-seat).
+  const seatAtOpen = React.useRef(role);
+  React.useEffect(() => {
+    if (role !== seatAtOpen.current && note.trim()) {
+      toast("Seat switched mid-review", {
+        description:
+          "Your draft comment carries over to this seat — check it still reads right before you send.",
+      });
+    }
+    seatAtOpen.current = role;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [role]);
+
   function onApprove() {
     if (decide(screen.id, "approved", me, note)) {
       toast.success("Approved", {
@@ -1084,6 +1116,11 @@ function ScreenReview({
       if (screen.step === 6) approveQueries(screen.code);
       setNote("");
       onDone?.();
+    } else {
+      // decide() returned false — this screen was already decided in another seat
+      // or tab. Say so and close back to the refreshed queue (approvals-conflict).
+      toastConflict("decided", "another reviewer");
+      onDone?.();
     }
   }
 
@@ -1103,6 +1140,10 @@ function ScreenReview({
       // in the pipeline, so the dashboard reflects "queries being built" again.
       if (screen.step === 6) sendQueriesBack(screen.code, "developer", note);
       setNote("");
+      onDone?.();
+    } else {
+      // Already decided elsewhere — surface the conflict instead of silently failing.
+      toastConflict("decided", "another reviewer");
       onDone?.();
     }
   }
@@ -1182,17 +1223,17 @@ function MessageBody({ message: m }: { message: Message }) {
       return <p className="text-sm text-muted-foreground">Resubmitted this screen after changes.</p>;
     case "approved":
       return (
-        <p className="text-sm text-settled-foreground">
+        <p className="text-sm text-settled-foreground [overflow-wrap:anywhere]">
           Approved this screen{m.body ? <> — &ldquo;{m.body}&rdquo;</> : "."}
         </p>
       );
     case "rejected":
       return (
-        <p className="text-sm text-risk-foreground">
+        <p className="text-sm text-risk-foreground [overflow-wrap:anywhere]">
           Sent back for changes — &ldquo;{m.body}&rdquo;
         </p>
       );
     default:
-      return <p className="text-sm text-foreground">{m.body}</p>;
+      return <p className="text-sm text-foreground [overflow-wrap:anywhere]">{m.body}</p>;
   }
 }

@@ -110,6 +110,7 @@ import {
   valueLabel,
 } from "@/components/column-filter";
 import { useWizardData, applyOverlay } from "@/lib/wizard-data";
+import { EmptyState } from "@/components/states/empty-state";
 import {
   type AnnotatedForm,
   type AnnForm,
@@ -269,6 +270,10 @@ function fieldMapConfidence(row: string[]): Scored {
     return i >= 0 ? (row[i] ?? "").trim() : "";
   };
   const name = val("box_name") || "this box";
+  // DEMO: a handful of boxes are pinned to Medium/Low so all three levels show
+  // in the prototype (the real Germany data is otherwise almost all High).
+  const seed = DEMO_SCORES[val("box_name")];
+  if (seed) return { level: seed.level, reason: seed.reason };
   const calculated = val("is_calculated") === "1";
   const hasCalc = val("calculation") !== "";
   if (calculated && !hasCalc)
@@ -326,8 +331,136 @@ function fieldMapSignals(row: string[]): FmSignal[] {
     );
   else signals.push({ label: "Calculation", detail: "Direct value — not a calculated box.", state: "good" });
 
+  // DEMO: a pinned box leads with the signal behind its seeded score, so the
+  // "How I scored this" drawer still reads honestly (the gap first, then what
+  // IS mapped).
+  const seeded = DEMO_SCORES[val("box_name")];
+  if (seeded) signals.unshift(seeded.signal);
+
   return signals;
 }
+
+/* DEMO ONLY — a small, curated set of boxes shown at Medium/Low confidence so the
+   prototype demonstrates all three levels. The authentic Germany box data is
+   almost entirely complete, so every box would otherwise read High. Each seed
+   carries the concrete signal behind its score; remove this map to fall back to
+   the purely data-derived scoring above. Keyed by box_name. */
+const DEMO_SCORES: Record<string, { level: Confidence; reason: string; signal: FmSignal }> = {
+  // Medium — mapped, but something still needs confirming.
+  box_500: {
+    level: "medium",
+    reason:
+      "I mapped box_500, but the list of allowed entries it accepts isn’t loaded yet — worth confirming the options.",
+    signal: {
+      label: "Allowed values",
+      detail: "Accepts values from a reference list that isn’t loaded in the prototype yet.",
+      state: "partial",
+    },
+  },
+  state_province_county: {
+    level: "medium",
+    reason:
+      "state_province_county draws from a reference list that isn’t loaded yet — worth confirming the options it accepts.",
+    signal: {
+      label: "Allowed values",
+      detail: "Accepts values from a reference list that isn’t loaded in the prototype yet.",
+      state: "partial",
+    },
+  },
+  box_35: {
+    level: "medium",
+    reason:
+      "box_35 covers “other VAT rates” with no specific rate carried — worth confirming which rate applies before it’s filled.",
+    signal: {
+      label: "Tax rate",
+      detail: "“Other VAT rates” line — the applicable rate isn’t fixed in the mapping.",
+      state: "partial",
+    },
+  },
+  box_36: {
+    level: "medium",
+    reason:
+      "box_36 is the tax for “other VAT rates”, which depends on a rate that isn’t fixed yet — worth confirming before it’s filled.",
+    signal: {
+      label: "Tax rate",
+      detail: "Tax for the “other VAT rates” line — the applicable rate isn’t fixed in the mapping.",
+      state: "partial",
+    },
+  },
+  // Low — needs a look before it can be filled.
+  box_87: {
+    level: "low",
+    reason:
+      "box_87 is a 0%-rate line I couldn’t tie to a source amount yet — it needs confirming before it can be filled.",
+    signal: {
+      label: "Source amount",
+      detail: "No source amount mapped for this line yet — it can’t be computed.",
+      state: "missing",
+    },
+  },
+  box_80: {
+    level: "low",
+    reason:
+      "box_80 maps to a special-scheme revenue line whose source I couldn’t confirm — it needs a look before it’s filled.",
+    signal: {
+      label: "Source",
+      detail: "The special-scheme source for this line isn’t confirmed yet.",
+      state: "missing",
+    },
+  },
+
+  // Annual VAT Return — the return type the step opens on, so these show first.
+  box_178_net: {
+    level: "medium",
+    reason:
+      "box_178_net is a free-value supply line — the amount it should report isn’t fixed in the mapping yet, so it’s worth confirming.",
+    signal: {
+      label: "Reporting basis",
+      detail: "Free-value supply line — the amount it should report isn’t fixed in the mapping yet.",
+      state: "partial",
+    },
+  },
+  box_179_net: {
+    level: "medium",
+    reason:
+      "box_179_net is another free-value supply line whose reporting basis isn’t fixed yet — worth confirming before it’s filled.",
+    signal: {
+      label: "Reporting basis",
+      detail: "Free-value supply line — the amount it should report isn’t fixed in the mapping yet.",
+      state: "partial",
+    },
+  },
+  box_275_net: {
+    level: "medium",
+    reason:
+      "box_275_net maps a reduced-rate line — worth confirming it uses the right reduced rate before it’s filled.",
+    signal: {
+      label: "Tax rate",
+      detail: "Reduced-rate line — confirm the applicable reduced rate.",
+      state: "partial",
+    },
+  },
+  box_195_net: {
+    level: "low",
+    reason:
+      "box_195_net is a reduced-rate free-value line I couldn’t tie to a source amount — it needs a look before it’s filled.",
+    signal: {
+      label: "Source amount",
+      detail: "No source amount mapped for this free-value line yet.",
+      state: "missing",
+    },
+  },
+  box_179_vat: {
+    level: "low",
+    reason:
+      "box_179_vat’s tax computes from box_179_net, which still needs confirming — so it can’t be filled reliably yet.",
+    signal: {
+      label: "Depends on",
+      detail: "Computes from box_179_net, which still needs confirming.",
+      state: "missing",
+    },
+  },
+};
 
 /* ── The screen ────────────────────────────────────────────────────────────── */
 
@@ -1648,6 +1781,15 @@ function BoxMappingCard({
   function saveEdit() {
     if (editing === null) return;
     const name = (draft[nameIdx] ?? "").trim();
+    // A box name must be code-safe — letters, numbers and underscores only — the
+    // same rule the Add box dialog enforces, applied here to inline edits too.
+    if (uniqueNames && name !== "" && !/^[A-Za-z0-9_]+$/.test(name)) {
+      toast.error("Use letters, numbers and underscores only", {
+        description: "A box name can’t contain spaces or symbols.",
+        icon: <TriangleAlert className="size-[18px] text-risk" aria-hidden />,
+      });
+      return;
+    }
     // Block a save that would leave two boxes with the same name.
     if (uniqueNames && name !== "" && nameTaken(name, editing)) {
       toast.error(`A box named “${name}” already exists`, {
@@ -2089,13 +2231,21 @@ function BoxMappingCard({
           {shown.length === 0 ? (
             <TableRow>
               <TableCell colSpan={active.columns.length + 1 + (tab === "field-map" ? 2 : 0)} className="py-10 text-center text-muted-foreground">
-                {q
-                  ? "No rows match your search."
-                  : anyColFilter
-                    ? "No rows match your filters."
-                    : confLevels.size > 0
-                      ? "No boxes at this confidence level."
-                      : "Nothing here yet."}
+                {q ? (
+                  "No rows match your search."
+                ) : anyColFilter ? (
+                  "No rows match your filters."
+                ) : confLevels.size > 0 ? (
+                  "No boxes at this confidence level."
+                ) : (
+                  /* Genuinely empty tab (no search/filter) — a led empty state, not
+                     a bare line of text. */
+                  <EmptyState
+                    fin="idle"
+                    title="No mapping yet"
+                    description="Nothing is mapped on this tab yet."
+                  />
+                )}
               </TableCell>
             </TableRow>
           ) : (
@@ -2163,7 +2313,11 @@ function BoxMappingCard({
                       ) : cell === "" ? (
                         <span className="text-muted-foreground">–</span>
                       ) : (
-                        <span className="text-foreground" data-numeric={/^[\d.]+$/.test(cell) ? "" : undefined}>
+                        <span
+                          className="text-foreground"
+                          data-numeric={/^[\d.]+$/.test(cell) ? "" : undefined}
+                          title={cell.length > 60 ? cell : undefined}
+                        >
                           {cell.length > 60 ? cell.slice(0, 60) + "…" : cell}
                         </span>
                       )}
@@ -2642,6 +2796,17 @@ function BoxMappingCard({
                   {upFile ? upFile.name : "No file chosen"}
                 </span>
               </div>
+              {/* A ready-made sample so the uploader can see the expected format. */}
+              <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13px] text-muted-foreground">
+                Not sure of the format?
+                <a
+                  href="/samples/germany-vat-return-boxes-sample.csv"
+                  download="germany-vat-return-boxes-sample.csv"
+                  className="inline-flex items-center gap-1 font-medium text-primary underline-offset-2 hover:underline"
+                >
+                  <Download className="size-3.5" aria-hidden /> Download a sample CSV
+                </a>
+              </p>
             </div>
 
             {upMode === "replace" && (
@@ -2665,8 +2830,9 @@ function BoxMappingCard({
         </DialogContent>
       </Dialog>
 
-      {/* Export — pick a format (CSV or Excel) before the download fires. The
-          prototype doesn't build a real file; it acknowledges the choice. */}
+      {/* Export — pick a format (CSV or Excel) before the download fires. CSV
+          downloads a real sample pulled from the Germany box database (3 rows,
+          public/samples); Excel is still acknowledged with a toast. */}
       <Dialog open={exportOpen} onOpenChange={setExportOpen}>
         <DialogContent className="gap-6 p-6 sm:max-w-md">
           <DialogHeader>
@@ -2717,7 +2883,21 @@ function BoxMappingCard({
             <Button
               onClick={() => {
                 setExportOpen(false);
-                toast(`Exporting ${exportFormat === "csv" ? "CSV" : "Excel"}…`, { icon: finWorking });
+                if (exportFormat === "csv") {
+                  // Prototype: download a genuine sample taken from the Germany box DB.
+                  const a = document.createElement("a");
+                  a.href = "/samples/germany-vat-return-boxes-sample.csv";
+                  a.download = "germany-vat-return-boxes-sample.csv";
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  toast("Downloading CSV sample…", {
+                    icon: finWorking,
+                    description: "3 rows from the Germany box database.",
+                  });
+                } else {
+                  toast("Exporting Excel…", { icon: finWorking });
+                }
               }}
             >
               <Download /> Export {exportFormat === "csv" ? "CSV" : "Excel"}

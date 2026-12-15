@@ -29,6 +29,18 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { avatarUrl } from "@/lib/configuration";
 import { PageHeader } from "@/components/page-header";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
+import { EmptyState } from "@/components/states/empty-state";
+import {
+  AlertDialog,
+  AlertDialogTrigger,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+  AlertDialogAction,
+} from "@/components/ui/alert-dialog";
 import {
   Globe,
   Search,
@@ -393,12 +405,33 @@ function RowAction({
     );
   }
 
-  // Queries approved by a developer — the consultant can publish.
+  // Queries approved by a developer — the consultant can publish. Publishing puts
+  // the country live for Comply users, so it's confirmed first (never a one-click
+  // accident from the list).
   if (stage === "ready-to-publish") {
     return (
-      <Button size="sm" className="gap-1.5" onClick={() => onPublish(code)}>
-        <Upload /> Publish
-      </Button>
+      <AlertDialog>
+        <AlertDialogTrigger asChild>
+          <Button size="sm" className="gap-1.5">
+            <Upload /> Publish
+          </Button>
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Publish {country.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This publishes {country.name}&rsquo;s approved queries to Comply as
+              v1.0. Comply users can run them right away.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => onPublish(code)}>
+              Publish
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     );
   }
 
@@ -729,6 +762,21 @@ export default function CountriesPage() {
                   <RotateCw /> Retry
                 </Button>
               </div>
+            ) : liveCountries.length === 0 ? (
+              /* Genuine first-run empty — no jurisdictions at all (distinct from a
+                 filter/search that matched none, handled in the table below). */
+              <EmptyState
+                fin="needs-input"
+                title="No countries yet"
+                description="Onboard your first jurisdiction to start building its returns, forms and rules."
+                action={
+                  <Button asChild>
+                    <Link href="/countries/new">
+                      <Plus /> Add country
+                    </Link>
+                  </Button>
+                }
+              />
             ) : (
               <div className="flex flex-col gap-3">
                 <div className="overflow-x-auto rounded-xl border border-border">

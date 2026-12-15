@@ -92,6 +92,7 @@ import {
   EMPTY_OVERLAY,
   type WizardOverlay,
 } from "@/lib/wizard-data";
+import { EmptyState } from "@/components/states/empty-state";
 import { submitForApproval, EXPERT } from "@/lib/approvals";
 import { StepReviewPanel } from "@/components/step-review-panel";
 import { Fin } from "@/components/brand/fin";
@@ -346,6 +347,10 @@ const EVIDENCE: Record<string, Evidence[]> = {
    between. A row the expert added by hand shows no score — Fin didn't fill it. */
 function rowConfidence(r: Row): Scored {
   if (r.sources.some((s) => s.label === "Added by hand")) return null;
+  // DEMO: a few return types are pinned to Medium/Low so all three levels show
+  // in the prototype (the real Germany schedules are otherwise all High).
+  const seed = DEMO_SCORES[r.ret];
+  if (seed) return { level: seed.level, reason: seed.reason };
   if (r.concern)
     return { level: "low", reason: "I flagged this one for your review — see my note on the row." };
   const ev = EVIDENCE[r.ret] ?? [];
@@ -410,8 +415,64 @@ function confidenceSignals(r: Row): ConfidenceSignal[] {
   // A concern I raised always pulls the score down.
   if (r.concern) signals.push({ label: "Flagged for review", detail: r.concern, state: "partial" });
 
+  // DEMO: a pinned row leads with the signal behind its seeded score, so the
+  // "How I scored this" drawer still reads honestly (the gap first, then what
+  // IS set).
+  const seeded = DEMO_SCORES[r.ret];
+  if (seeded) signals.unshift(seeded.signal);
+
   return signals;
 }
+
+/* DEMO ONLY — a small, curated set of return types shown at Medium/Low confidence
+   so the prototype demonstrates all three levels. The authentic Germany schedules
+   are otherwise complete, so every row would read High. Each seed carries the
+   concrete signal behind its score; remove this map to fall back to the purely
+   data-derived scoring above. Keyed by return type name (`r.ret`). */
+const DEMO_SCORES: Record<string, { level: Confidence; reason: string; signal: ConfidenceSignal }> = {
+  // Medium — filled, but something still needs confirming.
+  "VAT Advanced Payment": {
+    level: "medium",
+    reason:
+      "I set VAT Advanced Payment’s schedule from the return data, but haven’t cross-checked it against an official source yet — worth confirming.",
+    signal: {
+      label: "Official source",
+      detail: "Schedule resolved from the return data, not yet cross-checked against an official source.",
+      state: "partial",
+    },
+  },
+  "Intrastat Arrivals": {
+    level: "medium",
+    reason:
+      "Intrastat Arrivals filing depends on a reporting threshold I couldn’t confirm for this entity — worth checking whether it applies.",
+    signal: {
+      label: "Reporting threshold",
+      detail: "Filing depends on an arrivals threshold that isn’t confirmed for this entity yet.",
+      state: "partial",
+    },
+  },
+  // Low — treat as unconfirmed until checked.
+  "VAT IOSS": {
+    level: "low",
+    reason:
+      "VAT IOSS only applies if the entity is IOSS-registered, which I couldn’t confirm — treat it as unconfirmed until checked.",
+    signal: {
+      label: "Registration",
+      detail: "IOSS registration for this entity isn’t confirmed — the return may not apply.",
+      state: "missing",
+    },
+  },
+  "Intrastat Dispatches": {
+    level: "low",
+    reason:
+      "I couldn’t confirm Intrastat Dispatches is required — it depends on a dispatches threshold I don’t have for this entity.",
+    signal: {
+      label: "Reporting threshold",
+      detail: "No dispatches threshold confirmed — unclear whether this return is required.",
+      state: "missing",
+    },
+  },
+};
 
 const rowSlug = (s: string) =>
   s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
@@ -694,6 +755,16 @@ export function ReturnTypesView({ code }: { code: string }) {
   function handleContinue() {
     const selected = rows.filter((r) => sel.has(r.id));
 
+    // Nothing ticked — there's nothing to send on, so block before the confirm
+    // rather than opening an "approve 0 return types" dialog.
+    if (selected.length === 0) {
+      toast.error("Select at least one return type", {
+        description:
+          "Tick the return types you want to carry forward before you continue.",
+      });
+      return;
+    }
+
     // Every selected row must carry the full schedule set in the Edit pop-up —
     // frequency, filing deadline, the working-day rule and the non-working-day
     // rule. A researched row lands without the two rules, so it stays blocked
@@ -954,22 +1025,39 @@ export function ReturnTypesView({ code }: { code: string }) {
                   {visible.length === 0 ? (
                     <TableRow className="hover:bg-transparent">
                       <TableCell colSpan={12} className="p-0">
-                        <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-                          <span className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                            <Search className="size-5" />
-                          </span>
-                          <p className="text-sm font-medium text-foreground">No return types match</p>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              setQuery("");
-                              setConfLevels(new Set());
-                            }}
-                          >
-                            Clear filters
-                          </Button>
-                        </div>
+                        {rows.length === 0 ? (
+                          /* Genuine empty — nothing carried forward for this country,
+                             not just a filter that matched none. */
+                          <div className="px-6 py-14">
+                            <EmptyState
+                              fin="idle"
+                              title="No return types yet"
+                              description="Nothing is carried forward for this country. Add a return type to get started."
+                              action={
+                                <Button variant="outline" size="sm" onClick={() => setAddOpen(true)}>
+                                  <Plus /> Add return type
+                                </Button>
+                              }
+                            />
+                          </div>
+                        ) : (
+                          <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
+                            <span className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                              <Search className="size-5" />
+                            </span>
+                            <p className="text-sm font-medium text-foreground">No return types match</p>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                setQuery("");
+                                setConfLevels(new Set());
+                              }}
+                            >
+                              Clear filters
+                            </Button>
+                          </div>
+                        )}
                       </TableCell>
                     </TableRow>
                   ) : (
@@ -1235,6 +1323,23 @@ export function ReturnTypesView({ code }: { code: string }) {
                     <AlertDialogAction
                       asChild
                       onClick={() => {
+                        // Carry ONLY the selected return types forward. Every type
+                        // with no selected row goes into the overlay's `deselected`,
+                        // which Steps 3–6 already drop (mergeFormsOverlay /
+                        // applyOverlay) — so "1 selected" here means Step 3 shows
+                        // that one, not the whole researched set.
+                        const selectedTypes = new Set(
+                          rows.filter((r) => sel.has(r.id)).map((r) => r.ret),
+                        );
+                        updateOverlay((o) => {
+                          const next = new Set(
+                            o.deselected.filter((n) => !selectedTypes.has(n)),
+                          );
+                          rows.forEach((r) => {
+                            if (!selectedTypes.has(r.ret)) next.add(r.ret);
+                          });
+                          return { ...o, deselected: [...next] };
+                        });
                         // Actually record the submission so it reaches the Tax
                         // Expert queue and the consultant's progress tracker — the
                         // pop-up promised it's sent, so it must really be sent.
@@ -2216,12 +2321,18 @@ function DeadlineModelCard({
                 />
                 Deadline falls before the end of the period
               </label>
-              {eopPreview && (
+              {eopPreview ? (
                 <p className="text-[13px] text-muted-foreground">
                   Deadline:{" "}
                   <span className="font-medium text-foreground" data-numeric>
                     {eopPreview}
                   </span>
+                </p>
+              ) : (
+                /* Required field with nothing set yet — say so inline, alongside the
+                   disabled Save, so the missing deadline is obvious on the card. */
+                <p className="text-[13px] text-destructive">
+                  Enter a filing deadline — a month or day count.
                 </p>
               )}
             </Field>
@@ -2360,8 +2471,18 @@ function AddRowDialog({
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
 
-  // A return type, a frequency, and every deadline card filled in, are required.
-  const canAdd = Boolean(name) && Boolean(freq) && models.every(modelComplete);
+  // One return type may carry several *different* frequencies, but never the same
+  // one twice — that's a duplicate row. Block it and say why, rather than letting
+  // a second "VAT Return · Annually" land silently.
+  const duplicate =
+    Boolean(name) &&
+    Boolean(freq) &&
+    takenCombos.has(`${name.trim().toLowerCase()}||${freq.trim().toLowerCase()}`);
+
+  // A return type, a frequency (not already used for it), and every deadline card
+  // filled in, are required.
+  const canAdd =
+    Boolean(name) && Boolean(freq) && !duplicate && models.every(modelComplete);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -2448,6 +2569,13 @@ function AddRowDialog({
                   ))}
                 </SelectContent>
               </Select>
+              {duplicate && (
+                <p className="flex items-center gap-1.5 text-[13px] text-destructive">
+                  <CircleAlert className="size-3.5 shrink-0" aria-hidden />
+                  There&rsquo;s already a {name} · {freq} row. A return type can&rsquo;t
+                  repeat the same frequency — pick a different one.
+                </p>
+              )}
             </Field>
 
             {/* one collapsible card per deadline — each carries its filing
@@ -2590,8 +2718,13 @@ function EditRowDialog({
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
 
-  // A frequency and every deadline card filled in are required before saving.
-  const canSave = Boolean(freq) && models.every(modelComplete);
+  // This return can hold several *different* frequencies, so switching to one that
+  // another of its rows already uses would duplicate it. Block that and say why.
+  const duplicate = Boolean(freq) && takenFreqs.has(freq.trim().toLowerCase());
+
+  // A frequency (not already used by another row of this return type) and every
+  // deadline card filled in are required before saving.
+  const canSave = Boolean(freq) && !duplicate && models.every(modelComplete);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -2654,6 +2787,13 @@ function EditRowDialog({
                   ))}
                 </SelectContent>
               </Select>
+              {duplicate && (
+                <p className="flex items-center gap-1.5 text-[13px] text-destructive">
+                  <CircleAlert className="size-3.5 shrink-0" aria-hidden />
+                  There&rsquo;s already another {row.ret} · {freq} row. A return type
+                  can&rsquo;t repeat the same frequency — pick a different one.
+                </p>
+              )}
             </Field>
 
             {/* one collapsible card per deadline — each carries its filing

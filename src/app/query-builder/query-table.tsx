@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useRouter } from "next/navigation";
 import { ChevronLeft, Sparkles, Loader2, CheckCheck, X, CircleAlert, RotateCcw, Pencil, CalendarDays } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
@@ -129,6 +130,10 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
   const [sqlFilter, setSqlFilter] = React.useState<"all" | "empty" | "written">("all");
   const [confirmOverwrite, setConfirmOverwrite] = React.useState<string[] | null>(null);
   const [confirmLeave, setConfirmLeave] = React.useState(false);
+  // Where an intercepted in-app navigation was headed, held while the leave dialog
+  // is open so "Leave" can follow through to it.
+  const pendingHref = React.useRef<string | null>(null);
+  const router = useRouter();
   const [page, setPage] = React.useState(1);
   // Rows whose "Calculation changed" flag the user has reviewed and cleared, so
   // they no longer block sending or publishing (R8).
@@ -192,6 +197,31 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
+  }, [dirty]);
+
+  /* Browser close/refresh is covered above; in-app navigation (the sidebar links,
+     breadcrumbs) is a plain <Link> Next.js would follow silently. While there's
+     unsaved work, intercept a click that would leave this page and show the same
+     confirm first, remembering where it was headed (R5 / qb-leave). */
+  React.useEffect(() => {
+    if (!dirty) return;
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+        return;
+      const anchor = (e.target as HTMLElement | null)?.closest?.("a[href]") as
+        | HTMLAnchorElement
+        | null;
+      if (!anchor) return;
+      const href = anchor.getAttribute("href") ?? "";
+      if (!href.startsWith("/") || anchor.target === "_blank") return;
+      // Same-page links (hash, or back to here) don't count as leaving.
+      if (href === window.location.pathname || href.startsWith("#")) return;
+      e.preventDefault();
+      pendingHref.current = href;
+      setConfirmLeave(true);
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
   }, [dirty]);
 
   function setRowSql(id: string, value: string) {
@@ -711,8 +741,18 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="-mx-6 -mb-6 p-6">
-            <AlertDialogCancel>Stay</AlertDialogCancel>
-            <AlertDialogAction onClick={onBack}>Leave</AlertDialogAction>
+            <AlertDialogCancel onClick={() => (pendingHref.current = null)}>Stay</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                // Follow through to an intercepted in-app link, else the Back button.
+                const href = pendingHref.current;
+                pendingHref.current = null;
+                if (href) router.push(href);
+                else onBack();
+              }}
+            >
+              Leave
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

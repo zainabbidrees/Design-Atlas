@@ -59,6 +59,7 @@ import {
 import { Toaster } from "@/components/ui/sonner";
 import { Pager } from "@/components/pager";
 import { toast } from "sonner";
+import { NoticeBanner } from "@/components/states/notice-banner";
 import { AgentWorking, type WorkPhase } from "@/components/agent-working";
 import { rationaleForReturnType } from "@/lib/return-types";
 import { PAGE_FRAME } from "@/lib/page-frame";
@@ -86,6 +87,7 @@ import {
   X,
   Check,
   Search,
+  TriangleAlert,
 } from "lucide-react";
 import { countryMeta } from "@/lib/countries";
 import { ALL_COUNTRIES } from "@/lib/countries-data";
@@ -205,6 +207,40 @@ const RETURNS_PHASES: WorkPhase[] = [
   { state: "done", label: "Done — ready for your review.", to: 100 },
 ];
 
+/* Supporting documents are real files the expert picks, so a pick is screened on
+   type, size and count before it lands — a bad file is rejected with the reason,
+   not silently accepted. The caps are deliberately generous for a prototype. */
+const ACCEPT_EXTS = [
+  ".pdf", ".xlsx", ".xls", ".csv", ".xml", ".doc", ".docx", ".txt", ".png", ".jpg", ".jpeg",
+];
+const ACCEPT_ATTR = ACCEPT_EXTS.join(",");
+const MAX_FILE_BYTES = 20 * 1024 * 1024; // 20 MB
+const MAX_DOCS_PER_LIST = 10;
+
+function screenFiles(
+  files: FileList | null,
+  currentCount: number,
+): { accepted: File[]; reason?: string } {
+  const all = files ? Array.from(files) : [];
+  if (all.length === 0) return { accepted: [] };
+  const ok: File[] = [];
+  const rejected: string[] = [];
+  for (const f of all) {
+    const dot = f.name.lastIndexOf(".");
+    const ext = dot >= 0 ? f.name.slice(dot).toLowerCase() : "";
+    if (!ACCEPT_EXTS.includes(ext)) rejected.push(`${f.name} — unsupported type`);
+    else if (f.size > MAX_FILE_BYTES) rejected.push(`${f.name} — over 20 MB`);
+    else ok.push(f);
+  }
+  const room = Math.max(0, MAX_DOCS_PER_LIST - currentCount);
+  let accepted = ok;
+  if (ok.length > room) {
+    accepted = ok.slice(0, room);
+    rejected.push(`only ${MAX_DOCS_PER_LIST} files allowed here`);
+  }
+  return { accepted, reason: rejected.length ? rejected.join(" · ") : undefined };
+}
+
 /* useSearchParams needs a Suspense boundary on a client page, so the body lives
    in an inner component and the page wraps it. */
 export default function OnboardCountryPage() {
@@ -234,6 +270,9 @@ function OnboardCountryInner() {
 
   const [code, setCode] = useState(review ? reviewCode : resumeCode || "");
   const [phase, setPhase] = useState<Phase>(review || resumeCode ? "done" : "pick");
+  // "You've already started this country" — shown when Start research is pressed on
+  // a jurisdiction that already has an unfinished draft (resume vs start over).
+  const [resumePrompt, setResumePrompt] = useState(false);
 
   // Results, populated when a run finishes.
   const [extraSources, setExtraSources] = useState<Source[]>([]);
@@ -389,11 +428,38 @@ function OnboardCountryInner() {
     router.push("/countries");
   }
 
+  function beginResearch() {
+    setPhase("working");
+  }
+  // Wipe this country's in-progress draft (local state + saved overlay) so a fresh
+  // research run starts clean. The write-back effect then persists the cleared set.
+  function resetDraft() {
+    clearOverlay(code);
+    setExtra([]);
+    setExtraSources([]);
+    setRemoved(new Set());
+    setRemovedSources(new Set());
+    setMaterials([]);
+    setSelected({});
+    setRenames({});
+  }
   function startResearch() {
     if (!code) return;
-    // Re-running keeps what you've curated — sources and return types you added
-    // by hand, and the ones you removed — and just replays the research.
-    setPhase("working");
+    // If there's already a saved, unfinished draft for this country, offer to
+    // resume it rather than silently overwriting it with a fresh research run.
+    const draft = loadOverlay(code);
+    const hasDraft =
+      draft.addedReturnTypes.length > 0 ||
+      draft.removedReturnTypes.length > 0 ||
+      draft.deselected.length > 0 ||
+      draft.sources.length > 0 ||
+      draft.documents.length > 0 ||
+      Object.keys(draft.boxesByReturn).length > 0;
+    if (hasDraft) {
+      setResumePrompt(true);
+      return;
+    }
+    beginResearch();
   }
   // First pass done: hand back the sources for review before identifying returns.
   function onSourcesDone() {
@@ -556,8 +622,11 @@ function OnboardCountryInner() {
   // Attachments on a return type live in the same supporting-documents store, so
   // they persist and carry forward — tagged to the return type by its NAME.
   function addAttachments(returnName: string, displayName: string, files: FileList | null) {
-    if (!files || files.length === 0) return;
-    const next: Material[] = Array.from(files).map((f, i) => ({
+    const current = materials.filter((m) => m.tag === returnName).length;
+    const { accepted, reason } = screenFiles(files, current);
+    if (reason) toast.error("Some files weren't added", { description: reason });
+    if (accepted.length === 0) return;
+    const next: Material[] = accepted.map((f, i) => ({
       id: `att-${Date.now()}-${i}`,
       name: f.name,
       size: f.size,
@@ -565,7 +634,7 @@ function OnboardCountryInner() {
       tagName: displayName,
     }));
     setMaterials((p) => [...next, ...p]);
-    toast.success(next.length === 1 ? "Attachment added" : `${next.length} attachments added`);
+    toast.success(accepted.length === 1 ? "Attachment added" : `${accepted.length} attachments added`);
   }
   function removeAttachment(id: string) {
     setMaterials((p) => p.filter((m) => m.id !== id));
@@ -580,6 +649,37 @@ function OnboardCountryInner() {
           page wider than the viewport on smaller laptops. */}
       <SidebarInset className="min-w-0">
         <Toaster />
+
+        {/* Already-started guard — picking a country that has an unfinished draft
+            offers to resume it or start over (which clears the saved progress). */}
+        <AlertDialog open={resumePrompt} onOpenChange={setResumePrompt}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Resume {name}?</AlertDialogTitle>
+              <AlertDialogDescription>
+                You already have an in-progress onboarding for {name}. Resume where
+                you left off, or start over — starting over clears the saved progress
+                for {name}.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel
+                onClick={() => {
+                  resetDraft();
+                  setResumePrompt(false);
+                  beginResearch();
+                }}
+              >
+                Start over
+              </AlertDialogCancel>
+              <AlertDialogAction
+                onClick={() => router.push(`/countries/${code.toLowerCase()}/returns`)}
+              >
+                Resume
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
         <div className="flex-1 py-6">
           <div className={`${PAGE_FRAME} flex flex-col gap-6`}>
             {/* Header */}
@@ -653,6 +753,15 @@ function OnboardCountryInner() {
                 row — title and note on the left, its content on the right. */}
             {showResults && (
               <div className="flex flex-col gap-6">
+                {/* Research turned up nothing automatically — say so and point the
+                    expert at the manual "Add source URL" path, rather than a bare
+                    empty list that looks broken. */}
+                {sources.length === 0 && (
+                  <NoticeBanner tone="warning" icon={<TriangleAlert aria-hidden />}>
+                    I couldn&rsquo;t pull any sources for {name} automatically. Add them
+                    by hand with a URL below, then continue.
+                  </NoticeBanner>
+                )}
                 <div className="overflow-hidden rounded-xl border border-border bg-card">
                   {/* Header — what Fin found. Before the return types are
                       identified, it speaks only to the sources. */}
@@ -1539,6 +1648,7 @@ function RenameReturnTypeDialog({
               ref={fileRef}
               type="file"
               multiple
+              accept={ACCEPT_ATTR}
               className="sr-only"
               onChange={(e) => {
                 onAddFiles(e.target.files);
@@ -1601,8 +1711,12 @@ function UploadMaterial({
   const inputRef = useRef<HTMLInputElement>(null);
 
   function addFiles(files: FileList | null) {
-    if (!files || files.length === 0) return;
-    const next: Material[] = Array.from(files).map((f, i) => ({
+    const current = materials.filter((m) => m.tag === "general").length;
+    const { accepted, reason } = screenFiles(files, current);
+    if (inputRef.current) inputRef.current.value = "";
+    if (reason) toast.error("Some files weren't added", { description: reason });
+    if (accepted.length === 0) return;
+    const next: Material[] = accepted.map((f, i) => ({
       id: `mat-${Date.now()}-${i}`,
       name: f.name,
       size: f.size,
@@ -1610,9 +1724,8 @@ function UploadMaterial({
       tagName: "General",
     }));
     setMaterials((p) => [...next, ...p]);
-    if (inputRef.current) inputRef.current.value = "";
     toast.success(
-      next.length === 1 ? "Material uploaded" : `${next.length} files uploaded`,
+      accepted.length === 1 ? "Material uploaded" : `${accepted.length} files uploaded`,
     );
   }
 
@@ -1693,6 +1806,7 @@ function UploadMaterial({
             ref={inputRef}
             type="file"
             multiple
+            accept={ACCEPT_ATTR}
             className="sr-only"
             onChange={(e) => addFiles(e.target.files)}
           />

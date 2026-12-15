@@ -465,7 +465,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "countries-empty",
         title: "No countries yet",
         blurb: "First run — nothing onboarded.",
-        status: "spec",
+        status: "built",
         preview: empty(
           "needs-input",
           "No jurisdictions yet",
@@ -477,7 +477,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "countries-no-match",
         title: "Search — no match",
         blurb: "A filter or search matched nothing.",
-        status: "spec",
+        status: "built",
         preview: empty(
           "idle",
           "No jurisdictions match",
@@ -504,7 +504,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "countries-publish",
         title: "Publish from the list",
         blurb: "Confirm the version going live.",
-        status: "spec",
+        status: "built",
         preview: dialog(
           "Publish Germany v1.2?",
           "Its rules and queries go live for filing.",
@@ -539,7 +539,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "new-already",
         title: "Already onboarded",
         blurb: "Picked a country that's already in progress.",
-        status: "spec",
+        status: "built",
         preview: dialog(
           "You've already onboarded Germany",
           "Resume it instead of starting over?",
@@ -551,14 +551,14 @@ export const CATALOG: EdgeCategory[] = [
         id: "new-researching",
         title: "AI researching",
         blurb: "The agent is pulling the country's rules.",
-        status: "spec",
+        status: "built",
         preview: loading("Researching Germany's tax rules…", "thinking"),
       },
       {
         id: "new-research-failed",
         title: "Research failed",
         blurb: "Automatic research couldn't complete.",
-        status: "spec",
+        status: "built",
         preview: (
           <Stage>
             <NoticeBanner
@@ -576,7 +576,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "new-dupe-type",
         title: "Duplicate return type",
         blurb: "Adding a type that's already listed.",
-        status: "spec",
+        status: "built",
         preview: field(
           "Return type",
           "VAT Return",
@@ -587,14 +587,14 @@ export const CATALOG: EdgeCategory[] = [
         id: "new-url",
         title: "Add source URL",
         blurb: "An invalid or duplicate source link.",
-        status: "spec",
+        status: "built",
         preview: field("Source URL", "not a url", "Enter a valid URL."),
       },
       {
         id: "new-attach",
         title: "Attach supporting files",
         blurb: "Accepted types and size limits.",
-        status: "spec",
+        status: "built",
         preview: spec(
           "The user attaches supporting files of any type or size.",
           "Accept PDF or spreadsheet, up to 10 MB each and 5 files max; reject others with a reason.",
@@ -610,14 +610,14 @@ export const CATALOG: EdgeCategory[] = [
         id: "returns-loading",
         title: "AI identifying return types",
         blurb: "The agent is working.",
-        status: "spec",
+        status: "built",
         preview: loading("Identifying return types…", "thinking"),
       },
       {
         id: "returns-empty",
         title: "No return types",
         blurb: "Everything was deselected.",
-        status: "spec",
+        status: "built",
         preview: empty(
           "needs-input",
           "No return types selected",
@@ -629,14 +629,14 @@ export const CATALOG: EdgeCategory[] = [
         id: "returns-validate",
         title: "Edit — missing deadline",
         blurb: "A required field left blank on save.",
-        status: "spec",
+        status: "built",
         preview: field("Deadline", "", "Enter a deadline."),
       },
       {
         id: "returns-remove",
         title: "Remove a row",
         blurb: "Capture a reason for the audit trail.",
-        status: "spec",
+        status: "built",
         preview: reasonDialog(
           "Remove VAT Return?",
           "Say why — it's kept with the record.",
@@ -649,14 +649,14 @@ export const CATALOG: EdgeCategory[] = [
         id: "returns-continue-empty",
         title: "Continue with 0 rows",
         blurb: "Nothing to submit yet.",
-        status: "spec",
+        status: "built",
         preview: blocked("Continue", "Add at least one return type before continuing."),
       },
       {
         id: "returns-evidence",
         title: "Evidence with no sources",
         blurb: "A 'View evidence' link with nothing behind it.",
-        status: "spec",
+        status: "built",
         preview: spec(
           "A return type advertises 'View evidence' but no sources were recorded.",
           "Hide the link when there are no sources, or show 'No sources recorded yet.'",
@@ -672,28 +672,28 @@ export const CATALOG: EdgeCategory[] = [
         id: "forms-loading",
         title: "Retrieving a form",
         blurb: "Per-return retrieval in progress.",
-        status: "spec",
+        status: "built",
         preview: loading("Looking for the VAT Return form…", "thinking"),
       },
       {
         id: "forms-attached",
         title: "Form attached",
         blurb: "A missing form was supplied by hand.",
-        status: "spec",
+        status: "built",
         preview: toast("success", "Form attached."),
       },
       {
         id: "forms-export-disabled",
         title: "Nothing selected to export",
         blurb: "Export is unavailable until a page is picked.",
-        status: "spec",
+        status: "built",
         preview: blocked("Export", "Select at least one page."),
       },
       {
         id: "forms-reason",
         title: "Discard a form",
         blurb: "Capture a reason for the audit trail.",
-        status: "spec",
+        status: "built",
         preview: reasonDialog(
           "Discard this form?",
           "Say why — it's kept with the record.",
@@ -706,7 +706,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "forms-jump",
         title: "Flagged form hidden by paging",
         blurb: "The 'next to review' jump can't reach it.",
-        status: "spec",
+        status: "built",
         preview: spec(
           "A flagged form is on another page of the in-card pager, so the 'next to review' jump no-ops.",
           "Page to and open the flagged form when the jump is used.",
@@ -722,35 +722,35 @@ export const CATALOG: EdgeCategory[] = [
         id: "rules-empty-form",
         title: "No published form",
         blurb: "A return type with no form to map.",
-        status: "spec",
+        status: "built",
         preview: empty("idle", "No published form for Annual VAT Return yet"),
       },
       {
         id: "rules-empty-tab",
         title: "Empty mapping tab",
         blurb: "A tab with nothing mapped yet.",
-        status: "spec",
+        status: "built",
         preview: empty("idle", "No mapping yet for this return type"),
       },
       {
         id: "rules-add-box-dupe",
         title: "Duplicate box name",
         blurb: "A box name that already exists.",
-        status: "spec",
+        status: "built",
         preview: field("Box name", "box_81", "A box named box_81 already exists."),
       },
       {
         id: "rules-add-box-invalid",
         title: "Invalid box name",
         blurb: "Characters outside the allowed set.",
-        status: "spec",
+        status: "built",
         preview: field("Box name", "box 81!", "Use letters, numbers and underscores."),
       },
       {
         id: "rules-delete",
         title: "Delete a mapping",
         blurb: "Capture a reason, like Build does.",
-        status: "spec",
+        status: "built",
         preview: reasonDialog(
           "Delete this mapping?",
           "Say why — it's kept with the record.",
@@ -763,7 +763,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "rules-long-cell",
         title: "Long cell value",
         blurb: "A value longer than the cell shows.",
-        status: "spec",
+        status: "built",
         preview: spec(
           "A mapped value is longer than the cell, so it's truncated and unreadable.",
           "Truncate with a tooltip or click-to-expand; never hide the value entirely.",
@@ -779,28 +779,28 @@ export const CATALOG: EdgeCategory[] = [
         id: "build-loading",
         title: "Generating rules",
         blurb: "The agent is generating the sheet.",
-        status: "spec",
+        status: "built",
         preview: loading("Generating rules…"),
       },
       {
         id: "build-cell-type",
         title: "Cell — wrong type",
         blurb: "A number column given non-numeric text.",
-        status: "spec",
+        status: "built",
         preview: field("Rate (%)", "abc", "Enter a number."),
       },
       {
         id: "build-col-dupe",
         title: "Duplicate column name",
         blurb: "Two columns with the same name corrupt edits.",
-        status: "spec",
+        status: "built",
         preview: field("Column name", "Rate", "A column named Rate already exists."),
       },
       {
         id: "build-discard",
         title: "Discard changes",
         blurb: "Revert to the generated rules.",
-        status: "spec",
+        status: "built",
         preview: dialog(
           "Discard all changes on this sheet?",
           "Your edits will be reverted to the generated rules.",
@@ -813,7 +813,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "build-send",
         title: "Send for approval",
         blurb: "Lock the sheet pending review.",
-        status: "spec",
+        status: "built",
         preview: dialog(
           "Send Germany rules for approval?",
           "You won't be able to edit while it's pending.",
@@ -825,7 +825,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "build-resubmit",
         title: "Edit after submitting",
         blurb: "Changes made while pending approval.",
-        status: "spec",
+        status: "built",
         preview: dialog(
           "Resend for approval?",
           "You've changed rules that are pending approval.",
@@ -837,7 +837,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "build-readonly",
         title: "Approver viewing",
         blurb: "The approver can review but not edit.",
-        status: "spec",
+        status: "built",
         preview: (
           <Stage>
             <ReadOnlyBanner role="Approver" className="max-w-2xl" />
@@ -854,14 +854,14 @@ export const CATALOG: EdgeCategory[] = [
         id: "qb-empty",
         title: "No published countries",
         blurb: "Nothing is ready to query yet.",
-        status: "spec",
+        status: "built",
         preview: empty("idle", "No published countries yet"),
       },
       {
         id: "qb-generating",
         title: "Generating queries",
         blurb: "Building SQL for each box.",
-        status: "spec",
+        status: "built",
         preview: loading("Generating query for box_81…"),
       },
       {
@@ -892,7 +892,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "qb-leave",
         title: "Leave with unsaved SQL",
         blurb: "Client-side nav must guard too.",
-        status: "spec",
+        status: "built",
         preview: spec(
           "Leaving via the sidebar skips the unsaved-changes guard, so edited SQL is lost silently.",
           "Apply the unsaved-changes leave guard to in-app links, not just browser close.",
@@ -908,28 +908,28 @@ export const CATALOG: EdgeCategory[] = [
         id: "maint-empty",
         title: "No countries to maintain",
         blurb: "Nothing published to re-check.",
-        status: "spec",
+        status: "built",
         preview: empty("idle", "No published countries to re-check yet"),
       },
       {
         id: "maint-running",
         title: "Running a re-check",
         blurb: "Scanning for changes.",
-        status: "spec",
+        status: "built",
         preview: loading("Re-checking Germany…"),
       },
       {
         id: "maint-no-changes",
         title: "No changes detected",
         blurb: "Everything still matches.",
-        status: "spec",
+        status: "built",
         preview: empty("done", "No changes since the last publish"),
       },
       {
         id: "maint-bulk",
         title: "Accept all / Keep all",
         blurb: "A bulk decision — confirm first.",
-        status: "spec",
+        status: "built",
         preview: dialog(
           "Accept all 6 changes?",
           "This applies every detected change to Germany.",
@@ -941,7 +941,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "maint-publish",
         title: "Publish a run",
         blurb: "Bump the version and go live.",
-        status: "spec",
+        status: "built",
         preview: dialog(
           "Publish Germany as v1.3?",
           "The version bumps and the changes go live.",
@@ -953,7 +953,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "maint-schedule",
         title: "Schedule — past date",
         blurb: "A start date in the past.",
-        status: "spec",
+        status: "built",
         preview: field("Start date", "01 Jan 2026", "Start date can't be in the past."),
       },
       {
@@ -976,21 +976,21 @@ export const CATALOG: EdgeCategory[] = [
         id: "approvals-loading",
         title: "Queue loading",
         blurb: "Don't flash the empty state first.",
-        status: "spec",
+        status: "built",
         preview: skeleton(),
       },
       {
         id: "approvals-empty",
         title: "Nothing to approve",
         blurb: "An empty queue for this role.",
-        status: "spec",
+        status: "built",
         preview: empty("done", "Nothing is waiting for your review"),
       },
       {
         id: "approvals-reject",
         title: "Send back — reason required",
         blurb: "A rejection needs a reason.",
-        status: "spec",
+        status: "built",
         preview: reasonDialog(
           "Send back for changes?",
           "Add a reason so the consultant knows what to fix.",
@@ -1003,14 +1003,14 @@ export const CATALOG: EdgeCategory[] = [
         id: "approvals-conflict",
         title: "Already decided elsewhere",
         blurb: "Decided in another view or seat.",
-        status: "spec",
+        status: "built",
         preview: toast("info", "This screen was already decided. Refreshing."),
       },
       {
         id: "approvals-seat",
         title: "Seat switch mid-review",
         blurb: "An unsent note is at risk.",
-        status: "spec",
+        status: "built",
         preview: dialog(
           "Switch seat?",
           "Your unsent note on this review will be lost.",
@@ -1023,7 +1023,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "approvals-comment",
         title: "Long comment",
         blurb: "Length and wrapping limits.",
-        status: "spec",
+        status: "built",
         preview: spec(
           "A comment is very long or carries a long unbroken token (a URL), overflowing the thread.",
           "Cap the length and wrap long tokens; show the author and time.",
@@ -1039,21 +1039,21 @@ export const CATALOG: EdgeCategory[] = [
         id: "audit-loading",
         title: "Log loading",
         blurb: "A skeleton until entries arrive.",
-        status: "spec",
+        status: "built",
         preview: skeleton(),
       },
       {
         id: "audit-empty",
         title: "No history yet",
         blurb: "Nothing has been recorded.",
-        status: "spec",
+        status: "built",
         preview: empty("idle", "No changes recorded yet"),
       },
       {
         id: "audit-filter-empty",
         title: "Filter — no match",
         blurb: "Filters exclude everything.",
-        status: "spec",
+        status: "built",
         preview: empty(
           "idle",
           "No changes match these filters",
@@ -1067,7 +1067,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "audit-denied",
         title: "Access denied",
         blurb: "The viewer can't see the audit log.",
-        status: "spec",
+        status: "built",
         preview: (
           <PageState
             className={PREVIEW_FIT}
@@ -1081,7 +1081,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "audit-beforeafter",
         title: "Before → after",
         blurb: "Show the real change, not a collapsed label.",
-        status: "spec",
+        status: "built",
         preview: (
           <Stage>
             <div className="flex w-fit max-w-2xl items-center gap-3 rounded-lg border bg-card px-4 py-3 text-sm">
@@ -1100,7 +1100,7 @@ export const CATALOG: EdgeCategory[] = [
         id: "audit-kinds",
         title: "Added / removed / updated",
         blurb: "Each change kind reads distinctly.",
-        status: "spec",
+        status: "built",
         preview: spec(
           "A field was added (no before), removed (no after), or updated (both).",
           "Render each distinctly — added shows no before, removed shows no after, updated shows both.",
@@ -1116,21 +1116,21 @@ export const CATALOG: EdgeCategory[] = [
         id: "config-loading",
         title: "Directory loading",
         blurb: "A skeleton for the user list.",
-        status: "spec",
+        status: "built",
         preview: skeleton(),
       },
       {
         id: "config-empty",
         title: "No users match",
         blurb: "A filter excludes everyone.",
-        status: "spec",
+        status: "built",
         preview: empty("idle", "No users match"),
       },
       {
         id: "config-deactivate",
         title: "Deactivate a user",
         blurb: "Confirm a user being switched off.",
-        status: "spec",
+        status: "built",
         preview: dialog(
           "Deactivate Marco Rossi?",
           "They keep their history but can't sign in.",
@@ -1143,21 +1143,21 @@ export const CATALOG: EdgeCategory[] = [
         id: "config-last-admin",
         title: "Last admin guard",
         blurb: "Can't lock out the only admin.",
-        status: "spec",
+        status: "built",
         preview: blocked("Deactivate", "You can't deactivate the only administrator."),
       },
       {
         id: "config-saved",
         title: "Permissions saved",
         blurb: "A real save with feedback.",
-        status: "spec",
+        status: "built",
         preview: toast("success", "Permissions updated."),
       },
       {
         id: "config-zero-screens",
         title: "Non-admin with 0 screens",
         blurb: "A user who'd see an empty workspace.",
-        status: "spec",
+        status: "built",
         preview: (
           <Stage>
             <NoticeBanner
