@@ -108,6 +108,7 @@ import {
   Paperclip,
   Trash2,
   Pencil,
+  Eye,
   ArrowUpRight,
   Search,
   X,
@@ -476,6 +477,8 @@ export function ReturnTypesView({ code }: { code: string }) {
   // One Edit button per row opens the combined editor for that row.
   const [editRowId, setEditRowId] = useState<string | null>(null);
   const [openRow, setOpenRow] = useState<Row | null>(null);
+  // The eye icon opens a read-only drawer listing every deadline on a row.
+  const [deadlinesRow, setDeadlinesRow] = useState<Row | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   // Row selection — a checkbox per row plus a select-all / clear-all header box,
   // matching the other list screens. Every return type is selected by default.
@@ -539,6 +542,9 @@ export function ReturnTypesView({ code }: { code: string }) {
   // indeterminate / empty from how many of those rows are selected.
   const allSel = visible.length > 0 && visible.every((r) => sel.has(r.id));
   const someSel = visible.some((r) => sel.has(r.id)) && !allSel;
+  // Only the selected rows are sent for approval, so counts reference these.
+  const selectedRows = rows.filter((r) => sel.has(r.id));
+  const selectedCount = selectedRows.length;
   const toggleAll = (v: boolean | "indeterminate") =>
     setSel((prev) => {
       const n = new Set(prev);
@@ -737,6 +743,17 @@ export function ReturnTypesView({ code }: { code: string }) {
           .map((r) => r.freq.trim().toLowerCase())
       : [],
   );
+
+  // The deadlines on the row the eye icon opened, one model per EOP it carries.
+  const drawerModels = deadlinesRow
+    ? seedModels({
+        freq: deadlinesRow.freq,
+        deadline: deadlinesRow.deadline,
+        weekendRule: deadlinesRow.weekendRule,
+        deadlineShift: deadlinesRow.deadlineShift,
+        offset: deadlinesRow.offsetStages,
+      })
+    : [];
 
   return (
     <SidebarProvider>
@@ -1065,10 +1082,19 @@ export function ReturnTypesView({ code }: { code: string }) {
                               variant="ghost"
                               size="icon-sm"
                               className="text-muted-foreground hover:text-foreground"
+                              onClick={() => setDeadlinesRow(r)}
+                              aria-label={`View all deadlines for ${r.ret} ${r.freq}`}
+                            >
+                              <Eye className="size-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className="text-muted-foreground hover:text-foreground"
                               onClick={() => setEditRowId(r.id)}
                               aria-label={`Edit ${r.ret} ${r.freq}`}
                             >
-                              <Pencil className="size-3.5" />
+                              <Pencil className="size-4" />
                             </Button>
                             <RowDeleteDialog
                               name={r.ret}
@@ -1151,8 +1177,8 @@ export function ReturnTypesView({ code }: { code: string }) {
                       </AlertDialogTitle>
                     </div>
                     <AlertDialogDescription className="text-[15px] leading-relaxed">
-                      Sends all {rows.length} return type{rows.length === 1 ? "" : "s"} to your
-                      reviewer, then continues to Tax Form Retrieval.
+                      Sends the {selectedCount} selected return type{selectedCount === 1 ? "" : "s"} to
+                      your reviewer, then continues to Tax Form Retrieval.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter className="-mx-6 -mb-6 border-t-0 bg-transparent p-6">
@@ -1170,13 +1196,13 @@ export function ReturnTypesView({ code }: { code: string }) {
                           step: 2,
                           stepLabel: "Return Types",
                           submittedBy: EXPERT,
-                          returnTypesCount: rows.length,
-                          summary: `${rows.length} return type${rows.length === 1 ? "" : "s"} for ${country.name}`,
+                          returnTypesCount: selectedCount,
+                          summary: `${selectedCount} return type${selectedCount === 1 ? "" : "s"} for ${country.name}`,
                           viewHref: `/countries/${country.code}/returns?view`,
                           returnHref: `/countries/${country.code}/returns`,
                         });
                         toast.success("Sent for approval", {
-                          description: `${rows.length} return type${rows.length === 1 ? "" : "s"} · ${country.name}`,
+                          description: `${selectedCount} return type${selectedCount === 1 ? "" : "s"} · ${country.name}`,
                           icon: doneIcon,
                         });
                       }}
@@ -1251,6 +1277,95 @@ export function ReturnTypesView({ code }: { code: string }) {
                 <p className="text-sm text-muted-foreground">
                   No source evidence recorded yet.
                 </p>
+              )}
+            </div>
+          </div>
+        </DrawerContent>
+      </Drawer>
+
+      {/* All deadlines for a row — opened by the eye icon, read-only. */}
+      <Drawer direction="right" open={!!deadlinesRow} onOpenChange={(o) => !o && setDeadlinesRow(null)}>
+        <DrawerContent className="data-[vaul-drawer-direction=right]:sm:max-w-xl">
+          <DrawerHeader className="flex flex-row items-start justify-between gap-4 border-b border-border p-6 text-left sm:px-8">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <DrawerTitle className="text-xl font-semibold text-foreground">
+                {deadlinesRow?.ret} — deadlines
+              </DrawerTitle>
+              <p className="text-[13px] text-muted-foreground">
+                {drawerModels.length} filing deadline{drawerModels.length === 1 ? "" : "s"} on this return.
+              </p>
+            </div>
+            <DrawerClose asChild>
+              <button
+                type="button"
+                aria-label="Close"
+                className="shrink-0 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                <X className="size-5" aria-hidden />
+              </button>
+            </DrawerClose>
+          </DrawerHeader>
+          <div className="flex-1 overflow-auto">
+            <div className="flex w-full flex-col gap-4 p-6 sm:p-8">
+              {drawerModels.map((m, i) => (
+                <div key={i} className="overflow-hidden rounded-xl border border-border">
+                  {/* header — deadline name + default marker, with the resolved EOP */}
+                  <div className="flex items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-3">
+                    <span className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-foreground">Deadline {i + 1}</span>
+                      {i === 0 && (
+                        <span className="rounded-full bg-background px-2 py-0.5 text-[11px] font-medium text-foreground ring-1 ring-inset ring-border">
+                          Default
+                        </span>
+                      )}
+                    </span>
+                    <span className="rounded-full bg-brand-quiet px-2.5 py-1 text-[13px] font-semibold text-primary" data-numeric>
+                      {modelEop(m) ?? "No deadline set"}
+                    </span>
+                  </div>
+
+                  {/* body — the rules, then the staged offset */}
+                  <div className="flex flex-col gap-5 p-4">
+                    <dl className="grid grid-cols-2 items-start gap-x-5 gap-y-4 text-[13px]">
+                      <div className="flex flex-col gap-1">
+                        <dt className="text-muted-foreground">Filing frequency</dt>
+                        <dd className="font-medium text-foreground">{m.freq || "—"}</dd>
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <dt className="text-muted-foreground">Deadline — workdays only</dt>
+                        <dd className="font-medium text-foreground">
+                          {WEEKEND_RULES.find((r) => r.value === m.weekendRule)?.label ?? "—"}
+                        </dd>
+                      </div>
+                      <div className="col-span-2 flex flex-col gap-1">
+                        <dt className="text-muted-foreground">If deadline is a non-working day</dt>
+                        <dd className="font-medium text-foreground">
+                          {DEADLINE_SHIFT_RULES.find((r) => r.value === m.deadlineShift)?.label ?? "—"}
+                        </dd>
+                      </div>
+                    </dl>
+
+                    <div className="flex flex-col gap-2">
+                      <span className="text-[13px] text-muted-foreground">Offset (days per stage)</span>
+                      <div className="grid grid-cols-5 gap-2">
+                        {OFFSET_STAGES.map((s) => (
+                          <div
+                            key={s.key}
+                            className="flex flex-col items-center gap-0.5 rounded-lg border border-border py-2"
+                          >
+                            <span className="text-[11px] text-muted-foreground">{s.label}</span>
+                            <span className="text-sm font-semibold text-foreground" data-numeric>
+                              {Number(m.offset[s.key] || 0)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {deadlinesRow && drawerModels.length === 0 && (
+                <p className="text-sm text-muted-foreground">No deadlines added yet.</p>
               )}
             </div>
           </div>
@@ -1370,7 +1485,7 @@ function RowDeleteDialog({
           className="text-destructive hover:bg-destructive/10 hover:text-destructive"
           aria-label={`Delete ${name}`}
         >
-          <Trash2 className="size-3.5" />
+          <Trash2 className="size-4" />
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
@@ -1427,23 +1542,14 @@ function DeadlineCell({
   nextDue?: string | null;
 }) {
   const [showNote, setShowNote] = useState(false);
-  // A return can carry more than one deadline (joined by " · "); show each on its
-  // own line rather than running them together.
+  // A return can carry more than one deadline (joined by " · "), but the column
+  // shows only the default one — the first. The rest live in the eye-icon drawer.
   const parts = deadline.split("·").map((p) => p.trim()).filter(Boolean);
-  const valueEl =
-    parts.length > 1 ? (
-      <span className="flex flex-col items-start gap-0.5">
-        {parts.map((p, i) => (
-          <span key={i} className="whitespace-nowrap" data-numeric>
-            {p}
-          </span>
-        ))}
-      </span>
-    ) : (
-      <span className="whitespace-nowrap" data-numeric>
-        {deadline}
-      </span>
-    );
+  const valueEl = (
+    <span className="whitespace-nowrap" data-numeric>
+      {parts[0] ?? deadline}
+    </span>
+  );
   return (
     <div className="flex flex-col gap-0.5">
       <span className="flex items-center gap-2">
@@ -1696,147 +1802,337 @@ function parseEopList(value: string): EopEntry[] {
   return entries.length > 0 ? entries : [{ months: "", days: "", before: false }];
 }
 
-/* The filing-deadline input: the offset from the end of the reporting period,
-   entered by hand as a count of months and days. The value is stored as the EOP
-   expression (e.g. "EOP + 1 Month + 3 Days"), the same shape a researched
-   deadline carries, and a live preview echoes it back. */
-function DeadlineOffsetInput({
+/* A deadline model — one card's worth of fields. Each deadline a return carries
+   is its own self-contained model: its frequency, the EOP offset, the two
+   working-day rules and the staged offset. A return can hold several. */
+type DeadlineModel = {
+  freq: string;
+  months: string;
+  days: string;
+  before: boolean;
+  weekendRule: string;
+  deadlineShift: string;
+  offset: Record<keyof OffsetStages, string>;
+};
+
+const EMPTY_OFFSET: Record<keyof OffsetStages, string> = {
+  dataDue: "",
+  prepare: "",
+  review: "",
+  approve: "",
+  submit: "",
+};
+const emptyModel = (): DeadlineModel => ({
+  freq: "",
+  months: "",
+  days: "",
+  before: false,
+  weekendRule: "",
+  deadlineShift: "",
+  offset: { ...EMPTY_OFFSET },
+});
+
+/* Seed one model per EOP entry parsed from a stored deadline string, each
+   sharing the row's frequency, working-day rules and offset. */
+function seedModels(opts: {
+  freq?: string;
+  deadline?: string | null;
+  weekendRule?: string;
+  deadlineShift?: string;
+  offset?: OffsetStages;
+}): DeadlineModel[] {
+  const off = opts.offset;
+  const offStr = off
+    ? {
+        dataDue: off.dataDue ? String(off.dataDue) : "",
+        prepare: off.prepare ? String(off.prepare) : "",
+        review: off.review ? String(off.review) : "",
+        approve: off.approve ? String(off.approve) : "",
+        submit: off.submit ? String(off.submit) : "",
+      }
+    : { ...EMPTY_OFFSET };
+  return parseEopList(opts.deadline ?? "").map((e) => ({
+    freq: opts.freq && opts.freq !== "Not set" ? opts.freq : "",
+    months: e.months,
+    days: e.days,
+    before: e.before,
+    weekendRule: opts.weekendRule ?? "",
+    deadlineShift: opts.deadlineShift ?? "",
+    offset: { ...offStr },
+  }));
+}
+
+/* Is a model filled enough to save — frequency, a deadline, and both rules. */
+const modelComplete = (m: DeadlineModel) =>
+  Boolean(m.freq && (m.months.trim() || m.days.trim()) && m.weekendRule && m.deadlineShift);
+
+/* The deadline a model resolves to, e.g. "EOP + 10 Days" (or null when empty). */
+const modelEop = (m: DeadlineModel) =>
+  m.months.trim() !== "" || m.days.trim() !== ""
+    ? formatEopOffset(Number(m.months || "0"), Number(m.days || "0"), m.before)
+    : null;
+
+/* A one-line summary for a collapsed card. */
+function modelSummary(m: DeadlineModel): string {
+  const eop = modelEop(m) ?? "No deadline set";
+  return m.freq ? `${m.freq} · ${eop}` : eop;
+}
+
+/* One collapsible card holding every field for a single deadline model:
+   frequency, the filing deadline (EOP offset), the two working-day rules and
+   the staged offset. The chevron collapses it to its summary line. */
+function DeadlineModelCard({
   idBase,
-  value,
+  index,
+  model,
   onChange,
+  open,
+  onToggle,
+  manualOffset = false,
 }: {
   idBase: string;
-  value: string;
-  onChange: (next: string) => void;
+  index: number;
+  model: DeadlineModel;
+  onChange: (next: DeadlineModel) => void;
+  open: boolean;
+  onToggle: () => void;
+  manualOffset?: boolean;
 }) {
-  // One editor row per EOP deadline. A return can carry several, so this holds a
-  // list; the stored value is the list joined by " · " (see formatEopList).
-  const [entries, setEntries] = useState<EopEntry[]>(() => parseEopList(value));
-
-  // Sanitize to a non-negative integer. Months are uncapped — a filing deadline
-  // can run many months past the period end (e.g. an annual return due the
-  // following year, 17 or 24 months out). Days take an optional max.
+  // Months are uncapped; days take a max.
   const clamp = (raw: string, max?: number) => {
     const s = raw.replace(/[^0-9]/g, "");
     if (s === "") return "";
     const n = parseInt(s, 10);
     return String(max === undefined ? n : Math.min(n, max));
   };
-
-  // Mutate one row, push the whole list back up as the joined EOP string.
-  const commit = (next: EopEntry[]) => {
-    setEntries(next);
-    onChange(formatEopList(next));
+  const set = (patch: Partial<DeadlineModel>) => onChange({ ...model, ...patch });
+  // The deadline window in days — a month counts as 30. The staged offset days
+  // must fit inside it (EOP + 10 Days → the stages can't total more than 10).
+  const windowDays = Number(model.months || 0) * 30 + Number(model.days || 0);
+  const setOff = (key: keyof OffsetStages, val: string) => {
+    let v = val.replace(/[^0-9]/g, "");
+    if (windowDays > 0 && v !== "") {
+      const others = OFFSET_STAGES.reduce(
+        (acc, s) => acc + (s.key === key ? 0 : Number(model.offset[s.key] || 0)),
+        0,
+      );
+      const max = Math.max(0, windowDays - others);
+      if (Number(v) > max) v = String(max);
+    }
+    onChange({ ...model, offset: { ...model.offset, [key]: v } });
   };
-  const setAt = (i: number, patch: Partial<EopEntry>) =>
-    commit(entries.map((e, idx) => (idx === i ? { ...e, ...patch } : e)));
-  // A return can carry up to MAX_EOP deadlines — no more.
-  const addEntry = () =>
-    commit(
-      entries.length < MAX_EOP ? [...entries, { months: "", days: "", before: false }] : entries,
-    );
-  const removeAt = (i: number) =>
-    commit(entries.length > 1 ? entries.filter((_, idx) => idx !== i) : entries);
-  const atMax = entries.length >= MAX_EOP;
+  const eopPreview = modelEop(model);
 
   return (
-    <div className="flex flex-col gap-3.5">
-      {entries.map((e, i) => {
-        // Each row echoes its own resolved deadline, right beneath its fields.
-        const rowPreview =
-          e.months.trim() !== "" || e.days.trim() !== ""
-            ? formatEopOffset(Number(e.months || "0"), Number(e.days || "0"), e.before)
-            : null;
-        return (
-          <div key={i} className="flex flex-col gap-2">
-            {/* The first deadline is the default; the rest are alternatives. Because
-                removeAt reindexes the list, deleting the default promotes the next
-                one, which then shows this badge. */}
-            <span
-              className={`w-fit rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                i === 0 ? "bg-muted text-foreground" : "text-muted-foreground"
-              }`}
-            >
-              {i === 0 ? "Default" : `Alternative ${i}`}
-            </span>
-            <div className="flex items-center gap-2">
-              <span className="shrink-0 text-sm text-muted-foreground">
-                EOP {e.before ? "−" : "+"}
-              </span>
-              <Input
-                id={`${idBase}-${i}-months`}
-                inputMode="numeric"
-                value={e.months}
-                placeholder="0"
-                onChange={(ev) => setAt(i, { months: clamp(ev.target.value) })}
-                className="h-8 flex-1 text-sm"
-                aria-label="Months"
-              />
-              <span className="shrink-0 text-sm text-muted-foreground">Months</span>
-              <Input
-                id={`${idBase}-${i}-days`}
-                inputMode="numeric"
-                value={e.days}
-                placeholder="0"
-                onChange={(ev) => setAt(i, { days: clamp(ev.target.value, 30) })}
-                className="h-8 flex-1 text-sm"
-                aria-label="Days"
-              />
-              <span className="shrink-0 text-sm text-muted-foreground">Days</span>
-              {/* Remove this deadline — only when there's more than one to remove */}
-              {entries.length > 1 ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => removeAt(i)}
-                  aria-label={`Remove deadline ${i + 1}`}
-                  className="size-8 shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                >
-                  <X className="size-4" />
-                </Button>
-              ) : null}
-            </div>
-            {/* Before EOP — flips this offset to count backwards from the period end */}
-            <label className="flex w-fit items-center gap-2 text-sm text-foreground">
-              <Checkbox
-                id={`${idBase}-${i}-before`}
-                checked={e.before}
-                onCheckedChange={(v) => setAt(i, { before: v === true })}
-              />
-              Deadline falls before the end of the period
-            </label>
-            {/* This row's own resolved deadline */}
-            {rowPreview && (
-              <p className="text-[13px] text-muted-foreground">
-                Deadline:{" "}
-                <span className="font-medium text-foreground" data-numeric>
-                  {rowPreview}
-                </span>
-              </p>
-            )}
+    <div className="rounded-lg border border-border">
+      {/* card header — chevron collapses the card; the first deadline is default. */}
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 px-4 py-3 text-left"
+      >
+        <ChevronDown
+          className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? "" : "-rotate-90"}`}
+          aria-hidden
+        />
+        <span className="shrink-0 text-sm font-medium text-foreground">Deadline {index + 1}</span>
+        {index === 0 && (
+          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
+            Default
+          </span>
+        )}
+        {!open && (
+          <span className="truncate text-[13px] text-muted-foreground">{modelSummary(model)}</span>
+        )}
+      </button>
+
+      {open && (
+      <div className="grid grid-cols-1 items-stretch gap-x-5 gap-y-7 border-t border-border p-4 sm:grid-cols-2">
+          <div className="flex flex-col gap-7">
+            {/* filing frequency */}
+            <Field>
+              <FieldLabel htmlFor={`${idBase}-freq`} className="text-sm">
+                Filing frequency <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+              </FieldLabel>
+              <Select value={model.freq} onValueChange={(v) => set({ freq: v })}>
+                <SelectTrigger id={`${idBase}-freq`} className="w-full text-sm">
+                  <SelectValue placeholder="Select a frequency" />
+                </SelectTrigger>
+                <SelectContent>
+                  {FREQUENCIES.map((f) => (
+                    <SelectItem key={f} value={f}>
+                      {f}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+
+            {/* deadline — workdays only */}
+            <Field>
+              <FieldLabel htmlFor={`${idBase}-weekend`} className="text-sm">
+                Deadline — workdays only <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+              </FieldLabel>
+              <Select value={model.weekendRule} onValueChange={(v) => set({ weekendRule: v })}>
+                <SelectTrigger id={`${idBase}-weekend`} className="w-full text-sm">
+                  <SelectValue placeholder="Select a rule" />
+                </SelectTrigger>
+                <SelectContent>
+                  {WEEKEND_RULES.map((r) => (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+
+            {/* deadline on a non-working day */}
+            <Field>
+              <FieldLabel htmlFor={`${idBase}-shift`} className="text-sm">
+                If deadline is a non-working day <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+              </FieldLabel>
+              <Select value={model.deadlineShift} onValueChange={(v) => set({ deadlineShift: v })}>
+                <SelectTrigger id={`${idBase}-shift`} className="w-full text-sm">
+                  <SelectValue placeholder="Select a rule" />
+                </SelectTrigger>
+                <SelectContent>
+                  {DEADLINE_SHIFT_RULES.map((r) => (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
           </div>
-        );
-      })}
 
-      {!atMax && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={addEntry}
-          className="h-8 w-fit gap-1.5 px-2 text-primary hover:bg-brand-quiet hover:text-primary"
-        >
-          <Plus className="size-4" /> Add another deadline
-        </Button>
-      )}
+          <div className="flex flex-col gap-7">
+            {/* filing deadline — the EOP offset for this model */}
+            <Field>
+              <FieldLabel htmlFor={`${idBase}-months`} className="text-sm">
+                Filing deadline <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+              </FieldLabel>
+              <div className="flex items-center gap-2">
+                <span className="shrink-0 text-sm text-muted-foreground">
+                  EOP {model.before ? "−" : "+"}
+                </span>
+                <Input
+                  id={`${idBase}-months`}
+                  inputMode="numeric"
+                  value={model.months}
+                  placeholder="0"
+                  onChange={(e) => set({ months: clamp(e.target.value) })}
+                  className="h-8 flex-1 text-sm"
+                  aria-label="Months"
+                />
+                <span className="shrink-0 text-sm text-muted-foreground">Months</span>
+                <Input
+                  id={`${idBase}-days`}
+                  inputMode="numeric"
+                  value={model.days}
+                  placeholder="0"
+                  onChange={(e) => set({ days: clamp(e.target.value, 30) })}
+                  className="h-8 flex-1 text-sm"
+                  aria-label="Days"
+                />
+                <span className="shrink-0 text-sm text-muted-foreground">Days</span>
+              </div>
+              <label className="flex w-fit items-center gap-2 text-sm text-foreground">
+                <Checkbox
+                  id={`${idBase}-before`}
+                  checked={model.before}
+                  onCheckedChange={(v) => set({ before: v === true })}
+                />
+                Deadline falls before the end of the period
+              </label>
+              {eopPreview && (
+                <p className="text-[13px] text-muted-foreground">
+                  Deadline:{" "}
+                  <span className="font-medium text-foreground" data-numeric>
+                    {eopPreview}
+                  </span>
+                </p>
+              )}
+            </Field>
 
-      {/* Spell out the ordering rule once there's more than one deadline. */}
-      {entries.length > 1 && (
-        <p className="text-[13px] text-muted-foreground">
-          The first deadline is the default. Delete it and the next one becomes the default.
-        </p>
+            {/* offset — the staged days before submission is due; pushed to the
+                bottom so it lines up with the last field in the left column. */}
+            <Field className="mt-auto">
+              <FieldLabel className="flex items-center gap-2 text-sm">
+                Offset
+                {manualOffset && (
+                  <span className="rounded border border-border px-1 text-[10px] font-normal text-muted-foreground">
+                    Manual
+                  </span>
+                )}
+                <span className="text-[13px] font-normal text-muted-foreground">(days per stage)</span>
+              </FieldLabel>
+              {/* Span the full column so the row lines up with the filing deadline above. */}
+              <div className="grid grid-cols-5 gap-3">
+                {OFFSET_STAGES.map((s) => (
+                  <div key={s.key} className="flex flex-col gap-1">
+                    <label htmlFor={`${idBase}-off-${s.key}`} className="text-[13px] text-muted-foreground">
+                      {s.label}
+                    </label>
+                    <Input
+                      id={`${idBase}-off-${s.key}`}
+                      inputMode="numeric"
+                      value={model.offset[s.key]}
+                      placeholder="0"
+                      onChange={(e) => setOff(s.key, e.target.value)}
+                      className="h-8 w-full text-center text-sm"
+                    />
+                  </div>
+                ))}
+              </div>
+            </Field>
+          </div>
+        </div>
       )}
+    </div>
+  );
+}
+
+/* Render the deadline cards as a single-open accordion: opening one card (or
+   adding a new one) collapses whichever was open before, so only one deadline's
+   data is shown at a time. */
+function DeadlineModelCards({
+  idBase,
+  models,
+  onModelsChange,
+  manualOffset = false,
+}: {
+  idBase: string;
+  models: DeadlineModel[];
+  onModelsChange: (next: DeadlineModel[]) => void;
+  manualOffset?: boolean;
+}) {
+  // Only one card is open at a time; start with the first expanded.
+  const [openIndex, setOpenIndex] = useState<number | null>(models.length ? 0 : null);
+  // When a card is appended, open it and collapse the rest.
+  const prevLen = useRef(models.length);
+  useEffect(() => {
+    if (models.length > prevLen.current) setOpenIndex(models.length - 1);
+    prevLen.current = models.length;
+  }, [models.length]);
+  const toggle = (i: number) => setOpenIndex((cur) => (cur === i ? null : i));
+
+  return (
+    <div className="flex flex-col gap-4">
+      {models.map((m, i) => (
+        <DeadlineModelCard
+          key={i}
+          idBase={`${idBase}-${i}`}
+          index={i}
+          model={m}
+          onChange={(next) => onModelsChange(models.map((x, ix) => (ix === i ? next : x)))}
+          open={openIndex === i}
+          onToggle={() => toggle(i)}
+          manualOffset={manualOffset}
+        />
+      ))}
     </div>
   );
 }
@@ -1862,17 +2158,11 @@ function AddRowDialog({
   onAdd: (data: NewReturn) => void;
 }) {
   const [name, setName] = useState("");
-  const [freq, setFreq] = useState("");
-  const [deadline, setDeadline] = useState("");
-  const [weekendRule, setWeekendRule] = useState("");
-  const [deadlineShift, setDeadlineShift] = useState("");
-  const [offset, setOffset] = useState<Record<keyof OffsetStages, string>>({
-    dataDue: "",
-    prepare: "",
-    review: "",
-    approve: "",
-    submit: "",
-  });
+  // One card per deadline model; the bottom bar's "Add another deadline" appends
+  // (up to MAX_EOP). The cards accordion opens the newly added one on its own.
+  const [models, setModels] = useState<DeadlineModel[]>(() => [emptyModel()]);
+  const atMaxDeadlines = models.length >= MAX_EOP;
+  const addDeadline = () => setModels((p) => (p.length < MAX_EOP ? [...p, emptyModel()] : p));
   const [files, setFiles] = useState<string[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -1881,35 +2171,33 @@ function AddRowDialog({
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
 
-  // Reject a (return type + frequency) pair that already exists on the list —
-  // the same return type may take different frequencies, never the same one twice.
-  const isDuplicate = Boolean(
-    name && freq && takenCombos.has(`${name.trim().toLowerCase()}||${freq.trim().toLowerCase()}`),
-  );
-
-  // Return type, frequency and deadline are required — a hand-added row must
-  // carry the same core schedule a researched one does.
-  // Everything except the offset is mandatory — the return type, frequency,
-  // deadline, the weekend rule and the non-working-day rule.
-  const canAdd =
-    Boolean(name && freq && deadline && weekendRule && deadlineShift) && !isDuplicate;
+  // A return type, and every deadline card filled in, are required.
+  const canAdd = Boolean(name) && models.every(modelComplete);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!canAdd) return;
+    // NOTE (prototype): persistence still writes one row. The first card drives
+    // the row's frequency / rules / offset, and every card's EOP is joined into
+    // the deadline. Writing each card as its own row is the next step.
+    const first = models[0];
+    const deadline = models
+      .map(modelEop)
+      .filter(Boolean)
+      .join(EOP_SEP);
     onAdd({
       name,
-      freq,
-      deadline: deadline.trim() || null,
-      weekendRule: weekendRule || undefined,
-      deadlineShift: deadlineShift || undefined,
+      freq: first.freq,
+      deadline: deadline || null,
+      weekendRule: first.weekendRule || undefined,
+      deadlineShift: first.deadlineShift || undefined,
       nwd: null,
       offsetStages: {
-        dataDue: num(offset.dataDue),
-        prepare: num(offset.prepare),
-        review: num(offset.review),
-        approve: num(offset.approve),
-        submit: num(offset.submit),
+        dataDue: num(first.offset.dataDue),
+        prepare: num(first.offset.prepare),
+        review: num(first.offset.review),
+        approve: num(first.offset.approve),
+        submit: num(first.offset.submit),
       },
       attachments: files,
     });
@@ -1917,8 +2205,8 @@ function AddRowDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90vh] gap-6 overflow-y-auto p-8 sm:max-w-4xl">
-        <DialogHeader className="gap-3">
+      <DialogContent className="flex h-[85vh] max-h-[90vh] w-[calc(100%-2rem)] max-w-7xl flex-col gap-0 overflow-hidden p-0 sm:max-w-7xl">
+        <DialogHeader className="shrink-0 gap-3 border-b border-border px-6 py-5 sm:px-8">
           <div className="flex items-center gap-3">
             <Fin state="listening" size={36} className="shrink-0 text-primary" decorative />
             <DialogTitle className="text-xl">Add a row</DialogTitle>
@@ -1928,7 +2216,7 @@ function AddRowDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form id="add-row-form" className="py-1" onSubmit={submit}>
+        <form id="add-row-form" className="min-h-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8" onSubmit={submit}>
           <FieldGroup className="flex flex-col gap-7">
             {/* return type — the one required value */}
             <Field>
@@ -1953,119 +2241,9 @@ function AddRowDialog({
               />
             </Field>
 
-            {/* Left column stacks frequency + the two working-day rules + offset,
-                so the right column is free for the filing deadline — which grows as
-                more EOP deadlines are added. items-start keeps the left column
-                anchored to the top so Offset doesn't drift down with the list. */}
-            <div className="grid grid-cols-1 items-start gap-x-5 gap-y-7 sm:grid-cols-2">
-              <div className="flex flex-col gap-7">
-                {/* filing frequency */}
-                <Field>
-                  <FieldLabel htmlFor="a-freq" className="text-sm">
-                    Filing frequency <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-                  </FieldLabel>
-                  <Select value={freq} onValueChange={setFreq}>
-                    <SelectTrigger id="a-freq" className="w-full text-sm">
-                      <SelectValue placeholder="Select a frequency" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {FREQUENCIES.map((f) => {
-                        // Grey out a frequency this return type already uses.
-                        const taken = Boolean(
-                          name &&
-                            takenCombos.has(
-                              `${name.trim().toLowerCase()}||${f.toLowerCase()}`,
-                            ),
-                        );
-                        return (
-                          <SelectItem key={f} value={f} disabled={taken}>
-                            {f}
-                            {taken ? " — already added" : ""}
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectContent>
-                  </Select>
-                  {isDuplicate && (
-                    <p className="text-[13px] text-destructive">
-                      {name} already has a {freq.toLowerCase()} return. Pick a different frequency.
-                    </p>
-                  )}
-                </Field>
-
-                {/* deadline — workdays only: how weekends are counted */}
-                <Field>
-                  <FieldLabel htmlFor="a-weekend" className="text-sm">
-                    Deadline — workdays only <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-                  </FieldLabel>
-                  <Select value={weekendRule} onValueChange={setWeekendRule}>
-                    <SelectTrigger id="a-weekend" className="w-full text-sm">
-                      <SelectValue placeholder="Select a rule" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {WEEKEND_RULES.map((r) => (
-                        <SelectItem key={r.value} value={r.value}>
-                          {r.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-
-                {/* deadline on a non-working day: shift to next / previous business day */}
-                <Field>
-                  <FieldLabel htmlFor="a-shift" className="text-sm">
-                    If deadline is a non-working day <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-                  </FieldLabel>
-                  <Select value={deadlineShift} onValueChange={setDeadlineShift}>
-                    <SelectTrigger id="a-shift" className="w-full text-sm">
-                      <SelectValue placeholder="Select a rule" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {DEADLINE_SHIFT_RULES.map((r) => (
-                        <SelectItem key={r.value} value={r.value}>
-                          {r.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-                {/* offset — the staged days before submission is due. Kept in the
-                    left column so it stays anchored while the deadline list grows. */}
-                <Field>
-                  <FieldLabel className="text-sm">
-                    Offset <span className="text-muted-foreground">(days per stage)</span>
-                  </FieldLabel>
-                  <div className="flex flex-wrap gap-3">
-                    {OFFSET_STAGES.map((s) => (
-                      <div key={s.key} className="flex flex-col gap-1">
-                        <label htmlFor={`a-off-${s.key}`} className="text-[13px] text-muted-foreground">
-                          {s.label}
-                        </label>
-                        <Input
-                          id={`a-off-${s.key}`}
-                          inputMode="numeric"
-                          value={offset[s.key]}
-                          placeholder="0"
-                          onChange={(e) =>
-                            setOffset((p) => ({ ...p, [s.key]: e.target.value.replace(/[^0-9]/g, "") }))
-                          }
-                          className="h-8 w-16 text-center text-sm"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </Field>
-              </div>
-
-              {/* filing deadline — the offset(s) from the end of the reporting period */}
-              <Field>
-                <FieldLabel htmlFor="a-deadline-0-months" className="text-sm">
-                  Filing deadline <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-                </FieldLabel>
-                <DeadlineOffsetInput idBase="a-deadline" value={deadline} onChange={setDeadline} />
-              </Field>
-            </div>
+            {/* one collapsible card per deadline — each carries its own frequency,
+                filing deadline, working-day rules and offset. */}
+            <DeadlineModelCards idBase="a-dl" models={models} onModelsChange={setModels} />
 
             {/* attachments — real files the user picks, shown as chips */}
             <Field className="sm:col-span-2">
@@ -2117,13 +2295,25 @@ function AddRowDialog({
           </FieldGroup>
         </form>
 
-        <DialogFooter className="border-t-0 bg-transparent">
+        <DialogFooter className="mx-0 mb-0 shrink-0 flex-row items-center justify-between gap-2 border-border bg-card px-6 py-4 sm:flex-row sm:justify-between sm:px-8">
+          {/* Cancel sits on the left; the add actions group on the right. */}
           <DialogClose asChild>
             <Button variant="ghost">Cancel</Button>
           </DialogClose>
-          <Button type="submit" form="add-row-form" disabled={!canAdd}>
-            <Plus /> Add row
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={addDeadline}
+              disabled={atMaxDeadlines}
+              className="gap-1.5"
+            >
+              <Plus className="size-4" /> Add another deadline
+            </Button>
+            <Button type="submit" form="add-row-form" disabled={!canAdd}>
+              <Plus /> Add row
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -2161,66 +2351,64 @@ function EditRowDialog({
     applyOffsetToOthers: boolean;
   }) => void;
 }) {
-  const seed = row?.offsetStages ?? ZERO_OFFSET;
-  const [freq, setFreq] = useState(row?.freq && row.freq !== "Not set" ? row.freq : "");
-  const [deadline, setDeadline] = useState(row?.deadline ?? "");
-  const [weekendRule, setWeekendRule] = useState(row?.weekendRule ?? "");
-  const [deadlineShift, setDeadlineShift] = useState(row?.deadlineShift ?? "");
-  const [offset, setOffset] = useState<Record<keyof OffsetStages, string>>({
-    dataDue: seed.dataDue ? String(seed.dataDue) : "",
-    prepare: seed.prepare ? String(seed.prepare) : "",
-    review: seed.review ? String(seed.review) : "",
-    approve: seed.approve ? String(seed.approve) : "",
-    submit: seed.submit ? String(seed.submit) : "",
-  });
   // Preserve the row's stored default flag; it's no longer toggled from the dialog.
   const isDefault = row?.isDefault === 1;
-  const [applyOthers, setApplyOthers] = useState(false);
+  // One card per deadline model, seeded from the row (one per EOP it carries).
+  const [models, setModels] = useState<DeadlineModel[]>(() =>
+    seedModels({
+      freq: row?.freq,
+      deadline: row?.deadline,
+      weekendRule: row?.weekendRule,
+      deadlineShift: row?.deadlineShift,
+      offset: row?.offsetStages,
+    }),
+  );
 
   if (!row) return null;
+
+  const atMaxDeadlines = models.length >= MAX_EOP;
+  const addDeadline = () => setModels((p) => (p.length < MAX_EOP ? [...p, emptyModel()] : p));
 
   const num = (s: string) => {
     const n = parseInt(s, 10);
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
 
-  // Switching to a frequency another row of this return type already uses would
-  // make a duplicate — block it.
-  const isDuplicate = Boolean(freq && takenFreqs.has(freq.trim().toLowerCase()));
-
-  // Everything except the offset is mandatory — filing frequency, filing
-  // deadline, the weekend rule and the non-working-day rule. Block Save until
-  // they are filled.
-  const canSave =
-    Boolean(freq && deadline.trim() && weekendRule && deadlineShift) && !isDuplicate;
+  // Every deadline card must be filled in before saving.
+  const canSave = models.every(modelComplete);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!canSave) return;
+    // NOTE (prototype): persistence still writes one row. The first card drives
+    // the row's frequency / rules / offset, and every card's EOP is joined into
+    // the deadline. Writing each card as its own row is the next step.
+    const first = models[0];
+    const deadline = models.map(modelEop).filter(Boolean).join(EOP_SEP);
     onSave({
-      freq,
-      deadline: deadline.trim() || null,
+      freq: first.freq,
+      deadline: deadline || null,
       deadlineNote: row?.deadlineNote,
-      weekendRule: weekendRule || undefined,
-      deadlineShift: deadlineShift || undefined,
+      weekendRule: first.weekendRule || undefined,
+      deadlineShift: first.deadlineShift || undefined,
       nextDue: row?.nextDue ?? null,
       nwd: row?.nwd ?? null,
       offsetStages: {
-        dataDue: num(offset.dataDue),
-        prepare: num(offset.prepare),
-        review: num(offset.review),
-        approve: num(offset.approve),
-        submit: num(offset.submit),
+        dataDue: num(first.offset.dataDue),
+        prepare: num(first.offset.prepare),
+        review: num(first.offset.review),
+        approve: num(first.offset.approve),
+        submit: num(first.offset.submit),
       },
       isDefault,
-      applyOffsetToOthers: applyOthers,
+      applyOffsetToOthers: false,
     });
   }
 
   return (
     <Dialog open={!!row} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90vh] gap-6 overflow-y-auto p-8 sm:max-w-4xl">
-        <DialogHeader className="gap-3">
+      <DialogContent className="flex h-[85vh] max-h-[90vh] w-[calc(100%-2rem)] max-w-7xl flex-col gap-0 overflow-hidden p-0 sm:max-w-7xl">
+        <DialogHeader className="shrink-0 gap-3 border-b border-border px-6 py-5 sm:px-8">
           <div className="flex items-center gap-3">
             <Fin state="listening" size={36} className="shrink-0 text-primary" decorative />
             <DialogTitle className="text-xl">Edit row</DialogTitle>
@@ -2230,141 +2418,33 @@ function EditRowDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form id="edit-row-form" className="py-1" onSubmit={submit}>
+        <form id="edit-row-form" className="min-h-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8" onSubmit={submit}>
           <FieldGroup className="flex flex-col gap-7">
-            {/* Left column stacks frequency + the two working-day rules, so the
-                right column is free for the filing deadline — which grows as more
-                EOP deadlines are added. items-start keeps the left column anchored
-                to the top so Offset doesn't drift down as the deadline list grows. */}
-            <div className="grid grid-cols-1 items-start gap-x-5 gap-y-7 sm:grid-cols-2">
-              <div className="flex flex-col gap-7">
-                {/* filing frequency */}
-                <Field>
-                  <FieldLabel htmlFor="er-freq" className="text-sm">
-                    Filing frequency <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-                  </FieldLabel>
-                  <Select value={freq} onValueChange={setFreq}>
-                    <SelectTrigger id="er-freq" className="w-full text-sm">
-                      <SelectValue placeholder="Select a frequency" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {FREQUENCIES.map((f) => {
-                        // Grey out a frequency another row of this return already uses.
-                        const taken = takenFreqs.has(f.toLowerCase());
-                        return (
-                          <SelectItem key={f} value={f} disabled={taken}>
-                            {f}
-                            {taken ? " — already added" : ""}
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectContent>
-                  </Select>
-                  {isDuplicate && (
-                    <p className="text-[13px] text-destructive">
-                      Another {row.ret} already files {freq.toLowerCase()}. Pick a different frequency.
-                    </p>
-                  )}
-                </Field>
-
-                {/* deadline — workdays only: how weekends are counted */}
-                <Field>
-                  <FieldLabel htmlFor="er-weekend" className="text-sm">
-                    Deadline — workdays only <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-                  </FieldLabel>
-                  <Select value={weekendRule} onValueChange={setWeekendRule}>
-                    <SelectTrigger id="er-weekend" className="w-full text-sm">
-                      <SelectValue placeholder="Select a rule" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {WEEKEND_RULES.map((r) => (
-                        <SelectItem key={r.value} value={r.value}>
-                          {r.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-
-                {/* deadline on a non-working day: shift to next / previous business day */}
-                <Field>
-                  <FieldLabel htmlFor="er-shift" className="text-sm">
-                    If deadline is a non-working day <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-                  </FieldLabel>
-                  <Select value={deadlineShift} onValueChange={setDeadlineShift}>
-                    <SelectTrigger id="er-shift" className="w-full text-sm">
-                      <SelectValue placeholder="Select a rule" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {DEADLINE_SHIFT_RULES.map((r) => (
-                        <SelectItem key={r.value} value={r.value}>
-                          {r.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-                {/* offset — set by hand, so flagged Manual. Kept in the left column
-                    so it stays anchored under the rules while the deadline list
-                    grows down the right column. */}
-                <Field>
-                  <FieldLabel className="flex items-center gap-2 text-sm">
-                    Offset
-                    <span className="rounded border border-border px-1 text-[10px] font-normal text-muted-foreground">
-                      Manual
-                    </span>
-                    <span className="text-[13px] font-normal text-muted-foreground">(days per stage)</span>
-                  </FieldLabel>
-                  <div className="flex flex-wrap gap-3">
-                    {OFFSET_STAGES.map((s) => (
-                      <div key={s.key} className="flex flex-col gap-1">
-                        <label htmlFor={`er-off-${s.key}`} className="text-[13px] text-muted-foreground">
-                          {s.label}
-                        </label>
-                        <Input
-                          id={`er-off-${s.key}`}
-                          inputMode="numeric"
-                          value={offset[s.key]}
-                          placeholder="0"
-                          onChange={(e) =>
-                            setOffset((p) => ({ ...p, [s.key]: e.target.value.replace(/[^0-9]/g, "") }))
-                          }
-                          className="h-8 w-16 text-center text-sm"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                  {otherZeroCount > 0 && (
-                    <div className="mt-3 flex flex-col gap-3">
-                      <label className="flex items-center gap-2.5">
-                        <Checkbox checked={applyOthers} onCheckedChange={(v) => setApplyOthers(v === true)} />
-                        <span className="text-sm text-foreground">
-                          Use this offset for the {otherZeroCount} other row{otherZeroCount > 1 ? "s" : ""} still at zero
-                        </span>
-                      </label>
-                    </div>
-                  )}
-                </Field>
-              </div>
-
-              {/* filing deadline — the offset(s) from the end of the reporting period */}
-              <Field>
-                <FieldLabel htmlFor="er-deadline-0-months" className="text-sm">
-                  Filing deadline <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-                </FieldLabel>
-                <DeadlineOffsetInput idBase="er-deadline" value={deadline} onChange={setDeadline} />
-              </Field>
-            </div>
+            {/* one collapsible card per deadline — each carries its own frequency,
+                filing deadline, working-day rules and offset. */}
+            <DeadlineModelCards idBase="er-dl" models={models} onModelsChange={setModels} manualOffset />
           </FieldGroup>
         </form>
 
-        <DialogFooter className="border-t-0 bg-transparent">
+        <DialogFooter className="mx-0 mb-0 shrink-0 flex-row items-center justify-between gap-2 border-border bg-card px-6 py-4 sm:flex-row sm:justify-between sm:px-8">
+          {/* Cancel sits on the left; the add actions group on the right. */}
           <DialogClose asChild>
             <Button variant="ghost">Cancel</Button>
           </DialogClose>
-          <Button type="submit" form="edit-row-form" disabled={!canSave}>
-            Save changes
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={addDeadline}
+              disabled={atMaxDeadlines}
+              className="gap-1.5"
+            >
+              <Plus className="size-4" /> Add another deadline
+            </Button>
+            <Button type="submit" form="edit-row-form" disabled={!canSave}>
+              Save changes
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>

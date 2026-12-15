@@ -185,6 +185,7 @@ export function RuleSheet({
   onDelete,
   onView,
   onCellChange,
+  optionsFor,
   addedColumn,
   onDeleteColumn,
   confidenceOf,
@@ -212,6 +213,11 @@ export function RuleSheet({
     active: (col: number) => Set<string>;
     onChange: (col: number, next: Set<string>) => void;
   };
+  /** A column whose values come from a short, fixed list — edited with a
+      dropdown instead of a free-text field, so a value can't be mistyped.
+      Returns the allowed values for column `col` at index `i`, or null/undefined
+      for free text. */
+  optionsFor?: (col: string, i: number) => readonly string[] | null | undefined;
   /** For a column the expert added, what it holds — shown under its name;
       undefined for the sheet's own columns. */
   addedColumn?: (name: string) => { typeLabel?: string } | undefined;
@@ -389,6 +395,8 @@ export function RuleSheet({
                   /* A date column is edited with a picker, and its real dates are
                      shown "15 Jan 2026" rather than as the stored yyyy-mm-dd. */
                   const dateCol = DATE_COL.test(col) || addedColumn?.(col)?.typeLabel === "Date";
+                  /* A column drawn from a fixed list is picked, not typed. */
+                  const options = dateCol ? null : optionsFor?.(col, i) ?? null;
                   const shown = dateCol
                     ? fmtCellDate(value)
                     : PERCENT_COL.test(col)
@@ -414,6 +422,28 @@ export function RuleSheet({
                           editing={editing}
                           onChange={(v) => onCellChange(r, i, v)}
                         />
+                      ) : editing && options ? (
+                        /* A fixed-list column: a dropdown, so the value is
+                           chosen from the exhaustive set and can't be mistyped.
+                           A value already in the cell that isn't in the list
+                           (a blank new row, or a legacy value) is kept as its
+                           own option so opening the row never drops it. */
+                        <select
+                          value={raw}
+                          onChange={(e) => onCellChange(r, i, e.target.value)}
+                          aria-label={`${col} ${name}`}
+                          data-numeric={numeric}
+                          className="-mx-2 h-8 rounded-md border border-brand-edge bg-card px-2 text-[13px] text-foreground focus:border-brand focus:outline-none"
+                        >
+                          {!options.includes(raw) && (
+                            <option value={raw}>{raw || "—"}</option>
+                          )}
+                          {options.map((o) => (
+                            <option key={o} value={o}>
+                              {o}
+                            </option>
+                          ))}
+                        </select>
                       ) : editing ? (
                         /* The field grows with its text and sits on the same
                            edge as the read-only value, so opening a row does

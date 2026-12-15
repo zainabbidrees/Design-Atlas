@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FileText,
+  FileSpreadsheet,
   Pencil,
   Copy,
   Rows3,
@@ -105,8 +106,8 @@ import {
 import {
   ColumnFilterHeader,
   columnFacets,
-  isFilterable,
   matchesColumnFilters,
+  valueLabel,
 } from "@/components/column-filter";
 import { useWizardData, applyOverlay } from "@/lib/wizard-data";
 import {
@@ -123,11 +124,10 @@ import { BOX_COLUMNS, FIELD_MAP_BY_RETURN } from "./field-map-data";
 import {
   LIST_COLUMNS_COLUMNS,
   LIST_COLUMNS_ROWS,
-  MANDATORY_COLUMNS,
-  MANDATORY_ROWS,
   DROPDOWN_COLUMNS,
   DROPDOWN_ROWS,
 } from "./tables-data";
+import { MandatoryFieldsCard } from "./mandatory-fields-card";
 
 type Country = { code: string; name: string };
 
@@ -164,6 +164,26 @@ const keptColumnIdx = (keys: string[], dropFilterCols = false): number[] =>
     .map((_, i) => i)
     .filter((i) => !isConfidentialColumn(keys[i]) && !(dropFilterCols && isFilterColumn(keys[i])));
 
+/* Free-text search is scoped per tab to where prose actually lives — the names and
+   description columns — not every cell. The low-cardinality columns are reached
+   through their header filters instead. List Columns adds the column-name field on
+   top of the box name + descriptions. (Zainab, point 8.) */
+const SEARCH_KEYS: Partial<Record<TabKey, Set<string>>> = {
+  "field-map": new Set([
+    "box_name",
+    "display_name",
+    "return_box_description",
+    "return_box_description_local_language",
+  ]),
+  "list-columns": new Set([
+    "return_box_name",
+    "return_box_column_name",
+    "return_box_column_key",
+    "return_box_column_description",
+    "return_box_column_description_local_language",
+  ]),
+};
+
 /* The agent annotating the form as the step opens — the same shared AgentWorking
    view as Steps 1 and 2 (Fin cycles thinking → working → done, a progress bar
    fills, each subtask carries its own state), with this step's own copy. */
@@ -174,14 +194,13 @@ const RULES_PHASES: WorkPhase[] = [
 ];
 const RULES_SUBTASKS = ["Form boxes", "Field-map matches"];
 
-type TabKey = "field-map" | "list-columns" | "dropdown" | "mandatory";
+type TabKey = "field-map" | "list-columns" | "dropdown";
 
 /* The box-mapping tabs by their display name — used in the Upload dialog's copy. */
 const TAB_LABELS: Record<TabKey, string> = {
   "field-map": "Field map",
   "list-columns": "List Columns",
   dropdown: "Dropdown Options",
-  mandatory: "Mandatory fields",
 };
 
 /* The box map carries an is_required flag as a column of the field map (not a tab
@@ -296,11 +315,11 @@ export function RulesView({ country }: { country: Country }) {
   const [addedByPage, setAddedByPage] = React.useState<Record<string, Record<number, AddedBox[]>>>({});
   // The open "Add a box" dialog: the pre-selected page index, or null for none.
   const [addBox, setAddBox] = React.useState<{ page: number | null } | null>(null);
-  // A row open for editing with empty required cells (reported up by the box
-  // table). Every field is required, but this no longer blocks Continue — a
-  // return with no form has its boxes filled in by hand, so it's a warning shown
-  // in the approve dialog, and the expert can continue and come back to it.
-  const [rowIncomplete, setRowIncomplete] = React.useState(false);
+  // How many boxes in the current return's field map are missing a required field
+  // (reported up by the box table). A box must carry every parameter the real data
+  // always fills; while any is incomplete, Continue is blocked — the step can't be
+  // sent for approval with a half-filled box. (Zainab: an error must stop progress.)
+  const [incompleteCount, setIncompleteCount] = React.useState(0);
   const [approveOpen, setApproveOpen] = React.useState(false);
 
   // Build the annotated forms at runtime so they reflect the expert's Step-3 forms
@@ -485,8 +504,12 @@ export function RulesView({ country }: { country: Country }) {
                 overrides={tableOverrides}
                 setOverrides={setTableOverrides}
                 onAddBox={() => setAddBox({ page: null })}
-                onIncomplete={setRowIncomplete}
+                onIncomplete={setIncompleteCount}
               />
+
+              {/* Mandatory fields — its own card, decoupled from the return-type
+                  dropdown above (they're set once per return-type group). */}
+              <MandatoryFieldsCard />
               </ReadOnlyFieldset>
             </div>
           )}
@@ -514,7 +537,20 @@ export function RulesView({ country }: { country: Country }) {
               >
                 Save changes
               </Button>
-              <Button onClick={() => setApproveOpen(true)}>
+              {/* An incomplete box blocks the step — the expert can't send a
+                  half-filled mapping for approval. The message says how many and
+                  points back to the field map. */}
+              {incompleteCount > 0 && !review && (
+                <span className="flex items-center gap-1.5 text-[13px] font-medium text-destructive">
+                  <TriangleAlert className="size-4 shrink-0" aria-hidden />
+                  {incompleteCount} {incompleteCount === 1 ? "box is" : "boxes are"} missing required
+                  fields
+                </span>
+              )}
+              <Button
+                onClick={() => setApproveOpen(true)}
+                disabled={incompleteCount > 0 && !review}
+              >
                 Continue <ArrowRight />
               </Button>
 
@@ -532,18 +568,6 @@ export function RulesView({ country }: { country: Country }) {
                       continues to Tax Rules Generation.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
-                  {/* A row left open with empty cells is a warning, not a block —
-                      a return with no form has its boxes filled in by hand, so the
-                      expert can continue and finish it before publish. */}
-                  {rowIncomplete && (
-                    <div className="flex items-start gap-2.5 rounded-lg border border-attention-edge bg-attention-quiet px-4 py-3 text-[13px] leading-relaxed text-attention-foreground">
-                      <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-                      <span>
-                        A box still has empty fields. Every field is required before{" "}
-                        {country.name} is published — you can continue now and finish it later.
-                      </span>
-                    </div>
-                  )}
                   <AlertDialogFooter className="-mx-6 -mb-6 p-6">
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction
@@ -1335,11 +1359,13 @@ function BoxMappingCard({
   overrides: Record<string, string[][]>;
   setOverrides: React.Dispatch<React.SetStateAction<Record<string, string[][]>>>;
   onAddBox: () => void;
-  // Reports up when a row is open for editing with empty required cells, so the
-  // footer's Continue can hold until the row is filled in.
-  onIncomplete: (v: boolean) => void;
+  // Reports up how many field-map boxes are missing a required field, so the
+  // footer's Continue blocks until they're all filled in.
+  onIncomplete: (n: number) => void;
 }) {
   const [filter, setFilter] = React.useState("");
+  // Narrow the field map to just the boxes missing a required field.
+  const [showIncompleteOnly, setShowIncompleteOnly] = React.useState(false);
   const [page, setPage] = React.useState(0);
   const [confLevels, setConfLevels] = React.useState<Set<Confidence>>(new Set());
   const [editing, setEditing] = React.useState<number | null>(null);
@@ -1347,12 +1373,26 @@ function BoxMappingCard({
   const [deleteIdx, setDeleteIdx] = React.useState<number | null>(null);
   const [deleteReason, setDeleteReason] = React.useState("");
   const [viewIdx, setViewIdx] = React.useState<number | null>(null);
-  // Row selection (Mandatory fields tab) — a set of baseRows indices.
-  const [selected, setSelected] = React.useState<Set<number>>(new Set());
   // Per-column value filters, keyed by column index (reset when the view changes).
   const [colFilters, setColFilters] = React.useState<Record<number, Set<string>>>({});
-  // The "apply this row to all filtered rows" confirm.
+  // The "apply this row to all filtered rows" confirm. It's a bulk overwrite, so
+  // the dialog spells out exactly what changes and the Apply button stays locked
+  // behind an explicit acknowledgement (applyConfirm) — no two-click accidents.
   const [applyOpen, setApplyOpen] = React.useState(false);
+  const [applyConfirm, setApplyConfirm] = React.useState(false);
+  // A persistent way back from the last bulk change — a banner stays above the
+  // table (not just a fleeting toast) until it's undone, dismissed, or superseded
+  // by any other edit. Scoped to the tab+return-type it happened on; `note` is what
+  // the banner says (apply-to-filtered vs. multi-box edit).
+  const [lastBulk, setLastBulk] = React.useState<{ key: string; prev: string[][]; count: number; note: string } | null>(null);
+  // Multi-box editing: the set of selected field-map rows (by index) and the
+  // "set these fields on all of them" dialog. One box at a time stays the norm;
+  // this is for changing many at once. (Zainab.)
+  const [selected, setSelected] = React.useState<Set<number>>(new Set());
+  const [bulkEditOpen, setBulkEditOpen] = React.useState(false);
+  const [bulkAssign, setBulkAssign] = React.useState<{ col: number; value: string }[]>([
+    { col: -1, value: "" },
+  ]);
   // Uploading a file back into a tab — add under what's there, or replace the tab.
   // The prototype doesn't parse the file (the counterpart to Export CSV).
   const [uploading, setUploading] = React.useState(false);
@@ -1360,12 +1400,14 @@ function BoxMappingCard({
   const [upMode, setUpMode] = React.useState<"add" | "replace">("add");
   const [upFile, setUpFile] = React.useState<File | null>(null);
   const upFileRef = React.useRef<HTMLInputElement>(null);
+  // Export — pick CSV or Excel in a popup before the download fires.
+  const [exportOpen, setExportOpen] = React.useState(false);
+  const [exportFormat, setExportFormat] = React.useState<"csv" | "excel">("csv");
 
   const counts: Record<TabKey, number> = {
     "field-map": (FIELD_MAP_BY_RETURN[returnType] ?? []).length,
     "list-columns": (LIST_COLUMNS_ROWS[returnType] ?? []).length,
     dropdown: (DROPDOWN_ROWS[returnType] ?? []).length,
-    mandatory: Object.values(MANDATORY_ROWS).flat().length,
   };
 
   const active: { columns: string[]; rows: string[][]; letters?: string[]; blurb: string } = (() => {
@@ -1398,21 +1440,6 @@ function BoxMappingCard({
           : `No list columns for ${returnType}. Add one if this return needs a list.`,
       };
     }
-    if (tab === "mandatory") {
-      // Mandatory template fields are shown in full — every group's fields at
-      // once, not filtered by the return type picked in the dropdown. Each row's
-      // return_type_group column names its group (VAT Related Returns, Intrastat
-      // Dispatches, Intrastat Arrivals, One Stop Shop Returns).
-      const allRows = Object.values(MANDATORY_ROWS).flat();
-      // is_active is a backend flag — not shown here, so drop it alongside the
-      // confidential id/date columns.
-      const keepIdx = keptColumnIdx(MANDATORY_COLUMNS).filter((i) => MANDATORY_COLUMNS[i] !== "is_active");
-      return {
-        columns: keepIdx.map((i) => MANDATORY_COLUMNS[i]),
-        rows: allRows.map((r) => keepIdx.map((i) => r[i])),
-        blurb: `${allRows.length} mandatory template fields across all return-type groups.`,
-      };
-    }
     const allRows = DROPDOWN_ROWS[returnType] ?? [];
     const keepIdx = keptColumnIdx(DROPDOWN_COLUMNS, true);
     return {
@@ -1437,8 +1464,9 @@ function BoxMappingCard({
     setPage(0);
     setFilter("");
     setConfLevels(new Set());
-    setSelected(new Set());
     setColFilters({});
+    setShowIncompleteOnly(false);
+    setSelected(new Set());
   }
 
   const isActiveIdx = active.columns.indexOf("is_active");
@@ -1450,16 +1478,54 @@ function BoxMappingCard({
     return 1;
   })();
   const nameOf = (i: number) => baseRows[i]?.[nameIdx] || "this row";
+  // What a single row is called on this tab — for the delete confirmation copy.
+  const rowKind =
+    tab === "field-map" ? "box" : tab === "list-columns" ? "list column" : "dropdown option";
 
-  // A row open for editing with one or more empty cells (the is_active checkbox
-  // is never "empty") — every field is required, so Continue waits on it.
-  const editIncomplete =
-    editing !== null && draft.some((c, ci) => ci !== isActiveIdx && c.trim() === "");
+  // ── Box completeness ──────────────────────────────────────────────────────────
+  // "All parameters" is read from the data, not hardcoded: a field-map column counts
+  // as required when every original box for this return carries a value there (the
+  // confidential columns are already dropped from the view). A box missing any
+  // required field is incomplete and blocks Continue. Computed for the field map
+  // whatever tab is open, so it can't be sidestepped by switching tabs. (Mirrors the
+  // field-map branch of `active` above — same transform.)
+  const fmView = (() => {
+    const allRows = FIELD_MAP_BY_RETURN[returnType] ?? [];
+    const keepIdx = keptColumnIdx(BOX_COLUMNS.map((c) => c.key));
+    const nameI = BOX_COLUMNS.findIndex((c) => c.key === "box_name");
+    return {
+      colCount: keepIdx.length + 1,
+      rows: allRows.map((r) => [
+        ...keepIdx.map((i) => (BOX_COLUMNS[i].key === "iso_code" ? iso : r[i])),
+        placeholderRequired(r[nameI] ?? ""),
+      ]),
+    };
+  })();
+  const fmRequiredIdx =
+    fmView.rows.length > 0
+      ? Array.from({ length: fmView.colCount }, (_, ci) => ci).filter((ci) =>
+          fmView.rows.every((r) => (r[ci] ?? "").trim() !== ""),
+        )
+      : [];
+  const rowIncomplete = (r: string[]) => fmRequiredIdx.some((ci) => (r[ci] ?? "").trim() === "");
+  // The current field-map rows (saved overrides win), with any unsaved edit folded
+  // in so clearing a required field is caught the moment it happens.
+  const fmRows = overrides[`field-map:${returnType}`] ?? fmView.rows;
+  const fmEffective =
+    tab === "field-map" && editing !== null
+      ? fmRows.map((r, i) => (i === editing ? draft : r))
+      : fmRows;
+  const fmIncompleteCount = fmEffective.filter(rowIncomplete).length;
   React.useEffect(() => {
-    onIncomplete(editIncomplete);
-  }, [editIncomplete, onIncomplete]);
+    onIncomplete(fmIncompleteCount);
+  }, [fmIncompleteCount, onIncomplete]);
   // Clear the gate when this card unmounts (tab/return-type swap mounts a fresh one).
-  React.useEffect(() => () => onIncomplete(false), [onIncomplete]);
+  React.useEffect(() => () => onIncomplete(0), [onIncomplete]);
+  // Once nothing's incomplete, drop the "incomplete only" filter — its toggle lives
+  // in the error banner, which is gone by then, so otherwise the table reads empty.
+  React.useEffect(() => {
+    if (fmIncompleteCount === 0 && showIncompleteOnly) setShowIncompleteOnly(false);
+  }, [fmIncompleteCount, showIncompleteOnly]);
 
   const q = filter.trim().toLowerCase();
   // Confidence counts + filter only apply on the field-map tab (the one with a
@@ -1472,12 +1538,37 @@ function BoxMappingCard({
   // data_type) gets a funnel in its header. The is_active checkbox column is left
   // out — it reads as a tick, not a value to pick from a list.
   const facets = columnFacets(active.columns.length, baseRows);
-  const filterableCol = (ci: number) => ci !== isActiveIdx && isFilterable(facets[ci]);
+  // The named columns for this tab always get a funnel (even is_active, even a
+  // column with one value or none); every other column earns one only when its
+  // values fall into a short list.
+  // Search is scoped per tab to the name + description columns (List Columns also
+  // searches the column name); a tab with no scope keeps matching across every cell.
+  const searchKeys = SEARCH_KEYS[tab];
+  const searchIdx = searchKeys
+    ? active.columns.map((c, i) => (searchKeys.has(c) ? i : -1)).filter((i) => i >= 0)
+    : null;
+  // Every column gets a header filter EXCEPT the free-text columns the scoped search
+  // already covers (box name, display name, descriptions). So high-cardinality
+  // columns like calculation_order and position_nr get a funnel too — not just the
+  // short-list ones — and the dropdown carries its own search when the list is long.
+  // (Zainab, point 4.) Empty columns still show the funnel's empty state.
+  const filterableCol = (ci: number) => !(searchKeys?.has(active.columns[ci]) ?? false);
   const filtered = baseRows
     .map((r, i) => ({ r, i }))
-    .filter(({ r }) => !q || r.some((c) => c.toLowerCase().includes(q)))
+    .filter(({ r }) =>
+      !q
+        ? true
+        : searchIdx
+          ? searchIdx.some((i) => (r[i] ?? "").toLowerCase().includes(q))
+          : r.some((c) => c.toLowerCase().includes(q)),
+    )
     .filter(({ r }) => tab !== "field-map" || matchesConfidence(fieldMapConfidence(r), confLevels))
-    .filter(({ r }) => matchesColumnFilters(r, colFilters));
+    .filter(({ r }) => matchesColumnFilters(r, colFilters))
+    .filter(({ r, i }) =>
+      !(showIncompleteOnly && tab === "field-map")
+        ? true
+        : rowIncomplete(i === editing ? draft : r),
+    );
   const anyColFilter = Object.values(colFilters).some((s) => s.size > 0);
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const pageSafe = Math.min(page, pageCount - 1);
@@ -1485,6 +1576,9 @@ function BoxMappingCard({
 
   function commit(next: string[][]) {
     setOverrides((o) => ({ ...o, [key]: next }));
+    // Any fresh edit invalidates the last bulk snapshot, so its undo banner can't
+    // revert changes made after it. applyToFiltered re-arms it right after.
+    setLastBulk(null);
   }
   function startEdit(i: number) {
     setEditing(i);
@@ -1561,6 +1655,24 @@ function BoxMappingCard({
     setColFilters({});
     toast("New box added at the top", { description: "Fill in its fields, then save.", icon: finDone });
   }
+  /* Add a blank list column at the top, open for editing. Each row of the List
+     Columns table stands for one column of a list box (needed for numerical boxes
+     that have Is list = true), so adding a column means adding a record here —
+     filled in inline, like Add box, not a popup and with no developer alert. */
+  function addColumnInline() {
+    const blank = active.columns.map((_, ci) => (ci === isActiveIdx ? "1" : ""));
+    commit([blank, ...baseRows]);
+    setEditing(0);
+    setDraft([...blank]);
+    setPage(0);
+    setFilter("");
+    setConfLevels(new Set());
+    setColFilters({});
+    toast("New list column added at the top", {
+      description: "Fill in its fields, then save.",
+      icon: finDone,
+    });
+  }
   function confirmDelete() {
     if (deleteIdx === null) return;
     const name = nameOf(deleteIdx);
@@ -1568,7 +1680,10 @@ function BoxMappingCard({
     if (editing === deleteIdx) setEditing(null);
     setDeleteIdx(null);
     setDeleteReason("");
-    toast(`${name} removed`, { description: "It leaves the field map when you save.", icon: finDone });
+    toast(`Removed ${rowKind} “${name}”`, {
+      description: "It comes off this return when you save — logged in the change history.",
+      icon: finDone,
+    });
   }
   const setDraftCell = (ci: number, v: string) => setDraft((d) => d.map((x, k) => (k === ci ? v : x)));
 
@@ -1586,6 +1701,22 @@ function BoxMappingCard({
   // The rows "Apply to all filtered" would write to — every filtered row but the
   // one being edited (which is the source).
   const applyTargets = editing === null ? [] : filtered.filter(({ i }) => i !== editing);
+  // The source row split for the confirm dialog's preview: the fields that carry a
+  // value (copied onto every target) and the blank ones (which CLEAR the same field
+  // on every target — the behaviour that surprised people). Names are never touched.
+  const applyFields =
+    editing === null
+      ? { set: [] as { col: string; value: string }[], clears: [] as string[] }
+      : active.columns.reduce(
+          (acc, col, ci) => {
+            if (ci === nameIdx) return acc;
+            const v = (draft[ci] ?? "").trim();
+            if (v === "") acc.clears.push(col);
+            else acc.set.push({ col, value: v });
+            return acc;
+          },
+          { set: [] as { col: string; value: string }[], clears: [] as string[] },
+        );
 
   /** Copies the row being edited into every other filtered row, keeping each
    *  row's own name so they stay distinct. The edit itself is saved too. */
@@ -1602,9 +1733,72 @@ function BoxMappingCard({
     commit(next);
     setEditing(null);
     setApplyOpen(false);
+    setApplyConfirm(false);
     const n = targets.size;
-    toast.success(`Applied to ${n} ${n === 1 ? "row" : "rows"}`, {
+    // Arm the persistent undo banner (commit cleared it) so there's a way back that
+    // outlives the toast.
+    setLastBulk({ key, prev, count: n, note: `Overwrote ${n} ${n === 1 ? "row" : "rows"} with another row’s values.` });
+    toast.success(`Overwrote ${n} ${n === 1 ? "row" : "rows"}`, {
       description: "The filtered rows now match this one — each keeps its own name.",
+      icon: finDone,
+      action: { label: "Undo", onClick: () => commit(prev) },
+    });
+  }
+
+  // ── Multi-box editing ──────────────────────────────────────────────────────────
+  // Columns you can set in bulk — everything except the name (each box keeps its
+  // own) and the derived is_required flag.
+  const bulkEditableCols = active.columns
+    .map((c, ci) => ({ c, ci }))
+    .filter(({ c, ci }) => ci !== nameIdx && c !== "is_required");
+  // The filtered rows' indices, for the header "select all" box.
+  const filteredIdxs = filtered.map(({ i }) => i);
+  const allFilteredSelected =
+    filteredIdxs.length > 0 && filteredIdxs.every((i) => selected.has(i));
+  const someFilteredSelected = filteredIdxs.some((i) => selected.has(i));
+  function toggleRow(i: number) {
+    setSelected((s) => {
+      const n = new Set(s);
+      if (n.has(i)) n.delete(i);
+      else n.add(i);
+      return n;
+    });
+  }
+  function toggleAllFiltered() {
+    setSelected((s) => {
+      const n = new Set(s);
+      if (allFilteredSelected) filteredIdxs.forEach((i) => n.delete(i));
+      else filteredIdxs.forEach((i) => n.add(i));
+      return n;
+    });
+  }
+  function openBulkEdit() {
+    setBulkAssign([{ col: bulkEditableCols[0]?.ci ?? -1, value: "" }]);
+    setBulkEditOpen(true);
+  }
+  /** Sets the chosen field(s) on every selected box at once, with a persistent undo. */
+  function applyBulkEdit() {
+    const assigns = bulkAssign.filter((a) => a.col >= 0);
+    if (selected.size === 0 || assigns.length === 0) return;
+    const prev = baseRows;
+    const next = baseRows.map((r, idx) => {
+      if (!selected.has(idx)) return r;
+      const copy = [...r];
+      for (const a of assigns) copy[a.col] = a.value;
+      return copy;
+    });
+    const n = selected.size;
+    commit(next);
+    setLastBulk({
+      key,
+      prev,
+      count: n,
+      note: `Edited ${assigns.length} field${assigns.length === 1 ? "" : "s"} on ${n} ${n === 1 ? "box" : "boxes"}.`,
+    });
+    setSelected(new Set());
+    setBulkEditOpen(false);
+    toast.success(`Updated ${n} ${n === 1 ? "box" : "boxes"}`, {
+      description: `${assigns.length} field${assigns.length === 1 ? "" : "s"} set across the selection.`,
       icon: finDone,
       action: { label: "Undo", onClick: () => commit(prev) },
     });
@@ -1652,28 +1846,6 @@ function BoxMappingCard({
     setUpFile(null);
   }
 
-  // Row selection (Mandatory fields tab).
-  function toggleSelected(i: number, on: boolean) {
-    setSelected((s) => {
-      const next = new Set(s);
-      if (on) next.add(i);
-      else next.delete(i);
-      return next;
-    });
-  }
-  function selectAllRows() {
-    setSelected(new Set(baseRows.map((_, i) => i)));
-  }
-  function confirmSelected() {
-    const n = selected.size;
-    toast.success(`${n} mandatory field${n === 1 ? "" : "s"} confirmed`, {
-      description: "Your selection is marked for this return.",
-      icon: finDone,
-    });
-    setSelected(new Set());
-  }
-  const allSelected = baseRows.length > 0 && selected.size === baseRows.length;
-
   return (
     <div className="rounded-xl border border-border bg-card">
       <div className="flex flex-col gap-4 border-b border-border p-5">
@@ -1682,26 +1854,8 @@ function BoxMappingCard({
             <TabTrigger value="field-map" label="Field map" n={counts["field-map"]} />
             <TabTrigger value="list-columns" label="List Columns" n={counts["list-columns"]} />
             <TabTrigger value="dropdown" label="Dropdown Options" n={counts.dropdown} />
-            <TabTrigger value="mandatory" label="Mandatory fields" n={counts.mandatory} />
           </TabsList>
         </Tabs>
-
-        {tab === "mandatory" && selected.size > 0 && (
-          <div className="flex flex-wrap items-center justify-end gap-2 rounded-lg border border-brand-edge bg-brand-quiet px-3 py-2">
-            <span className="mr-auto text-sm font-medium text-primary" data-numeric>
-              {selected.size} selected
-            </span>
-            <Button variant="outline" size="sm" onClick={selectAllRows} disabled={allSelected}>
-              Select all
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>
-              Clear
-            </Button>
-            <Button size="sm" onClick={confirmSelected}>
-              <Check /> Confirm all
-            </Button>
-          </div>
-        )}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="max-w-[48ch] text-sm text-muted-foreground">{active.blurb}</p>
@@ -1714,7 +1868,13 @@ function BoxMappingCard({
                   setFilter(e.target.value);
                   setPage(0);
                 }}
-                placeholder="Search rows"
+                placeholder={
+                  tab === "field-map"
+                    ? "Search box name or description"
+                    : tab === "list-columns"
+                      ? "Search name, column or description"
+                      : "Search rows"
+                }
                 className="h-9 w-[14rem] pl-8"
                 aria-label="Search rows"
               />
@@ -1731,8 +1891,8 @@ function BoxMappingCard({
                 <Rows3 /> Apply to all filtered
               </Button>
             )}
-            <Button variant="outline" size="sm" onClick={() => toast("Exporting CSV…", { icon: finWorking })}>
-              <Download /> Export CSV
+            <Button variant="outline" size="sm" onClick={() => setExportOpen(true)}>
+              <Download /> Export
             </Button>
             {/* Upload a file back after editing it outside the UI — the escape
                 hatch for large returns too big to edit row-by-row here. Field map
@@ -1747,23 +1907,98 @@ function BoxMappingCard({
                 <Plus /> Add option
               </Button>
             ) : tab === "field-map" ? (
-              // Add box builds a field-map box — only the field map takes one.
-              // Adds a blank row inline (like Step 5's Add row), not a popup.
-              // List Columns adds columns; Mandatory fields takes no row add.
+              // Add box builds a field-map box — a blank row inline (like Step 5's
+              // Add row), not a popup.
               <Button size="sm" onClick={addBoxInline} data-edit>
                 <Plus /> Add box
+              </Button>
+            ) : tab === "list-columns" ? (
+              // Add column adds a record to the List Columns table — each row is a
+              // column of a list box. Inline, no popup, no developer alert.
+              <Button size="sm" onClick={addColumnInline} data-edit>
+                <Plus /> Add column
               </Button>
             ) : null}
           </div>
         </div>
       </div>
 
+      {/* Incomplete boxes block the step. The error names how many and offers a
+          one-click filter to just those boxes so they're quick to finish. */}
+      {tab === "field-map" && fmIncompleteCount > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-2.5 text-[13px] text-destructive">
+          <TriangleAlert className="size-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">
+            {fmIncompleteCount} {fmIncompleteCount === 1 ? "box is" : "boxes are"} missing required
+            fields. Fill every parameter before you can continue.
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setShowIncompleteOnly((v) => !v);
+              setPage(0);
+            }}
+          >
+            {showIncompleteOnly ? "Show all boxes" : "Show incomplete"}
+          </Button>
+        </div>
+      )}
+
+      {/* Persistent way back from the last bulk overwrite — stays until undone,
+          dismissed, or replaced by any other edit, so a bulk change is never a
+          dead end once the toast is gone. */}
+      {lastBulk && lastBulk.key === key && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-attention-edge bg-attention-quiet px-4 py-2.5 text-[13px] text-attention-foreground">
+          <TriangleAlert className="size-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">{lastBulk.note}</span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              commit(lastBulk.prev);
+              toast("Bulk change undone", { description: "The rows are back to how they were.", icon: finDone });
+            }}
+          >
+            Undo
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setLastBulk(null)}>
+            Dismiss
+          </Button>
+        </div>
+      )}
+
+      {/* Multi-box edit bar — appears once boxes are ticked, to change them all at
+          once instead of one at a time. */}
+      {tab === "field-map" && selected.size > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-brand bg-brand-quiet px-4 py-2.5 text-[13px] text-foreground">
+          <span className="min-w-0 flex-1 font-medium">
+            {selected.size} {selected.size === 1 ? "box" : "boxes"} selected
+          </span>
+          <Button size="sm" onClick={openBulkEdit}>
+            <Pencil /> Edit {selected.size} {selected.size === 1 ? "box" : "boxes"}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+            Clear
+          </Button>
+        </div>
+      )}
+
       <StableHeight>
       <Table>
         <TableHeader>
           <TableRow>
             {tab === "field-map" && (
-              <TableHead scope="col" className="h-auto py-2.5 pl-5 align-bottom">
+              <TableHead scope="col" className="h-auto w-9 py-2.5 pl-5 align-bottom">
+                <Checkbox
+                  checked={allFilteredSelected ? true : someFilteredSelected ? "indeterminate" : false}
+                  onCheckedChange={toggleAllFiltered}
+                  aria-label="Select all filtered boxes"
+                />
+              </TableHead>
+            )}
+            {tab === "field-map" && (
+              <TableHead scope="col" className="h-auto py-2.5 pl-2 align-bottom">
                 <span className="block text-xs font-medium text-foreground">
                   <ConfidenceFilterHeader
                     active={confLevels}
@@ -1776,19 +2011,8 @@ function BoxMappingCard({
                 </span>
               </TableHead>
             )}
-            {/* Row-select pinned to the left edge (Mandatory tab), so it stays in
-                view as the table scrolls sideways — separate from the Actions. */}
-            {tab === "mandatory" && (
-              <TableHead scope="col" className="sticky left-0 z-10 h-auto w-px bg-card py-2.5 pl-5 pr-3 align-bottom">
-                <Checkbox
-                  checked={allSelected}
-                  onCheckedChange={(v) => (v === true ? selectAllRows() : setSelected(new Set()))}
-                  aria-label="Select all rows"
-                />
-              </TableHead>
-            )}
             {active.columns.map((c, i) => (
-              <TableHead key={c + i} scope="col" className={cn("h-auto py-2.5 align-bottom", i === 0 && tab !== "field-map" && tab !== "mandatory" && "pl-5")}>
+              <TableHead key={c + i} scope="col" className={cn("h-auto py-2.5 align-bottom", i === 0 && tab !== "field-map" && "pl-5")}>
                 {active.letters && active.letters[i] ? (
                   <span className="block text-[11px] font-normal text-muted-foreground/80" data-numeric>
                     {active.letters[i]}
@@ -1817,7 +2041,7 @@ function BoxMappingCard({
         <TableBody>
           {shown.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={active.columns.length + 1 + (tab === "field-map" || tab === "mandatory" ? 1 : 0)} className="py-10 text-center text-muted-foreground">
+              <TableCell colSpan={active.columns.length + 1 + (tab === "field-map" ? 2 : 0)} className="py-10 text-center text-muted-foreground">
                 {q
                   ? "No rows match your search."
                   : anyColFilter
@@ -1831,31 +2055,46 @@ function BoxMappingCard({
             shown.map(({ r, i }) => {
               const isEdit = editing === i;
               const cells = isEdit ? draft : r;
+              const incomplete = tab === "field-map" && rowIncomplete(cells);
+              const missing = incomplete
+                ? fmRequiredIdx.filter((ci) => (cells[ci] ?? "").trim() === "").map((ci) => active.columns[ci])
+                : [];
               return (
-                <TableRow key={i} data-state={isEdit ? "selected" : undefined}>
-                  {tab === "field-map" && (() => {
-                    const sc = fieldMapConfidence(r);
-                    return (
-                      <TableCell className="pl-5">
-                        {sc ? (
-                          <ConfidenceBadge level={sc.level} reason={sc.reason} />
-                        ) : (
-                          <span className="text-muted-foreground">–</span>
-                        )}
-                      </TableCell>
-                    );
-                  })()}
-                  {tab === "mandatory" && (
-                    <TableCell className="sticky left-0 z-10 bg-card pl-5 pr-3">
+                <TableRow key={i} data-state={isEdit || selected.has(i) ? "selected" : undefined}>
+                  {tab === "field-map" && (
+                    <TableCell className="w-9 pl-5">
                       <Checkbox
                         checked={selected.has(i)}
-                        onCheckedChange={(v) => toggleSelected(i, v === true)}
+                        onCheckedChange={() => toggleRow(i)}
                         aria-label={`Select ${nameOf(i)}`}
                       />
                     </TableCell>
                   )}
+                  {tab === "field-map" && (() => {
+                    const sc = fieldMapConfidence(r);
+                    return (
+                      <TableCell className="pl-2">
+                        <span className="flex flex-col items-start gap-1">
+                          {sc ? (
+                            <ConfidenceBadge level={sc.level} reason={sc.reason} />
+                          ) : (
+                            <span className="text-muted-foreground">–</span>
+                          )}
+                          {incomplete && (
+                            <Badge
+                              variant="destructive"
+                              title={`Missing: ${missing.join(", ")}`}
+                            >
+                              <TriangleAlert className="size-3" aria-hidden />
+                              Incomplete
+                            </Badge>
+                          )}
+                        </span>
+                      </TableCell>
+                    );
+                  })()}
                   {cells.map((cell, ci) => (
-                    <TableCell key={ci} className={cn(ci === 0 && tab !== "field-map" && tab !== "mandatory" && "pl-5")}>
+                    <TableCell key={ci} className={cn(ci === 0 && tab !== "field-map" && "pl-5")}>
                       {ci === isActiveIdx ? (
                         <Checkbox
                           checked={cell === "1"}
@@ -1881,9 +2120,7 @@ function BoxMappingCard({
                   ))}
                   <TableCell className="sticky right-0 z-10 bg-card shadow-[inset_1px_0_0_var(--border)]">
                     <div className="flex items-center gap-0.5">
-                      {tab !== "mandatory" && (
-                        <RowAction icon={FileText} label={`View ${nameOf(i)}`} onClick={() => setViewIdx(i)} />
-                      )}
+                      <RowAction icon={FileText} label={`View ${nameOf(i)}`} onClick={() => setViewIdx(i)} />
                       {isEdit ? (
                         <RowAction icon={Check} label="Save row" highlight onClick={saveEdit} />
                       ) : (
@@ -1963,53 +2200,195 @@ function BoxMappingCard({
           }
         }}
       >
-        <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
+        <AlertDialogContent className="gap-5 p-6 data-[size=default]:sm:max-w-xl">
           <AlertDialogHeader>
             <div className="flex items-center gap-3">
-              <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
-              <AlertDialogTitle className="text-xl">Delete {deleteIdx !== null ? nameOf(deleteIdx) : "this box"}?</AlertDialogTitle>
+              <Trash2 className="size-8 shrink-0 text-destructive" aria-hidden />
+              <AlertDialogTitle className="text-xl">
+                Remove the {rowKind} &ldquo;{deleteIdx !== null ? nameOf(deleteIdx) : "this one"}&rdquo;?
+              </AlertDialogTitle>
             </div>
             <AlertDialogDescription className="text-[15px] leading-relaxed">
-              It leaves the field map when you save. Say why — the reason is kept with the record.
+              It&rsquo;s taken off this return when you save the step. The removal is written to the
+              change history (the Audit log) — with the reason you give below — so a reviewer can
+              always see what went and why.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <Textarea
-            value={deleteReason}
-            onChange={(e) => setDeleteReason(e.target.value)}
-            placeholder="e.g. not on the 2025 edition of the form"
-            aria-label="Reason for deleting"
-          />
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="delete-reason" className="text-sm font-medium text-foreground">
+              Reason <span className="font-normal text-muted-foreground">(optional)</span>
+            </label>
+            <Textarea
+              id="delete-reason"
+              value={deleteReason}
+              onChange={(e) => setDeleteReason(e.target.value)}
+              placeholder="e.g. not on the 2025 edition of the form"
+            />
+          </div>
           <AlertDialogFooter className="-mx-6 -mb-6 p-6">
             <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDelete}>Delete</AlertDialogAction>
+            <AlertDialogAction variant="destructive" onClick={confirmDelete}>
+              Remove {rowKind}
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
       {/* Apply the edited row to every other filtered row. */}
-      <AlertDialog open={applyOpen} onOpenChange={setApplyOpen}>
-        <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
+      <AlertDialog
+        open={applyOpen}
+        onOpenChange={(o) => {
+          setApplyOpen(o);
+          if (!o) setApplyConfirm(false);
+        }}
+      >
+        <AlertDialogContent className="gap-5 p-6 data-[size=default]:sm:max-w-xl">
           <AlertDialogHeader className="gap-3">
             <div className="flex items-center gap-3">
-              <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
+              <TriangleAlert className="size-9 shrink-0 text-attention-foreground" aria-hidden />
               <AlertDialogTitle className="text-xl">
-                Apply this row to {applyTargets.length} filtered{" "}
-                {applyTargets.length === 1 ? "row" : "rows"}?
+                Overwrite {applyTargets.length} other{" "}
+                {applyTargets.length === 1 ? "row" : "rows"} with the values from &ldquo;
+                {(draft[nameIdx] ?? "").trim() || "this row"}&rdquo;?
               </AlertDialogTitle>
             </div>
             <AlertDialogDescription className="text-[15px] leading-relaxed">
-              Every other row in the current filter takes this row&rsquo;s values — each keeps its
-              own name. Their fields are overwritten; you can undo it.
+              Every other row that matches your current filter will be changed to carry this
+              row&rsquo;s field values. Each row keeps its own name — everything else below is
+              replaced. This is a bulk change, but you can undo it afterwards.
             </AlertDialogDescription>
           </AlertDialogHeader>
+
+          {/* Spell out exactly what lands on those rows, so it's never a mystery. */}
+          <div className="max-h-56 overflow-y-auto rounded-lg border border-border bg-muted/30 p-3 text-sm">
+            {applyFields.set.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                <p className="text-xs font-medium text-muted-foreground">
+                  These fields will be set on all {applyTargets.length}{" "}
+                  {applyTargets.length === 1 ? "row" : "rows"}:
+                </p>
+                {applyFields.set.map(({ col, value }) => (
+                  <div key={col} className="flex items-baseline justify-between gap-3">
+                    <span className="shrink-0 text-muted-foreground" data-numeric>
+                      {col}
+                    </span>
+                    <span className="min-w-0 truncate text-right font-medium text-foreground" title={valueLabel(value)}>
+                      {valueLabel(value)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {applyFields.clears.length > 0 && (
+              <p className={cn("text-[13px] text-attention-foreground", applyFields.set.length > 0 && "mt-3 border-t border-border pt-3")}>
+                <span className="font-medium">{applyFields.clears.length}</span>{" "}
+                {applyFields.clears.length === 1 ? "field is" : "fields are"} empty on this row, so{" "}
+                {applyFields.clears.length === 1 ? "it" : "they"} will be <strong>cleared</strong> on
+                those rows too: <span className="text-muted-foreground">{applyFields.clears.join(", ")}</span>
+              </p>
+            )}
+          </div>
+
+          <label className="flex cursor-pointer items-start gap-2.5 text-sm text-foreground">
+            <Checkbox
+              checked={applyConfirm}
+              onCheckedChange={(v) => setApplyConfirm(v === true)}
+              className="mt-0.5"
+            />
+            <span>
+              I understand this replaces the fields of {applyTargets.length}{" "}
+              {applyTargets.length === 1 ? "row" : "rows"}.
+            </span>
+          </label>
+
           <AlertDialogFooter className="-mx-6 -mb-6 p-6">
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={applyToFiltered}>
-              Apply to {applyTargets.length} {applyTargets.length === 1 ? "row" : "rows"}
+            <AlertDialogAction variant="destructive" onClick={applyToFiltered} disabled={!applyConfirm}>
+              Overwrite {applyTargets.length} {applyTargets.length === 1 ? "row" : "rows"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Multi-box edit — set one or more fields across every selected box at once. */}
+      <Dialog open={bulkEditOpen} onOpenChange={setBulkEditOpen}>
+        <DialogContent className="gap-5 p-6 sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              Edit {selected.size} {selected.size === 1 ? "box" : "boxes"}
+            </DialogTitle>
+            <DialogDescription>
+              Set one or more fields on every selected box at once. Each box keeps its own name —
+              only the fields you pick change. You can undo it afterwards.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-3">
+            {bulkAssign.map((a, idx) => (
+              <div key={idx} className="flex items-center gap-2">
+                <Select
+                  value={a.col >= 0 ? String(a.col) : undefined}
+                  onValueChange={(v) =>
+                    setBulkAssign((list) => list.map((x, k) => (k === idx ? { ...x, col: Number(v) } : x)))
+                  }
+                >
+                  <SelectTrigger className="w-[13rem] shrink-0">
+                    <SelectValue placeholder="Choose a field" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {bulkEditableCols.map(({ c, ci }) => (
+                      <SelectItem key={ci} value={String(ci)}>
+                        {c}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input
+                  value={a.value}
+                  onChange={(e) =>
+                    setBulkAssign((list) => list.map((x, k) => (k === idx ? { ...x, value: e.target.value } : x)))
+                  }
+                  placeholder="New value (blank clears it)"
+                  className="flex-1"
+                  aria-label="New value"
+                />
+                {bulkAssign.length > 1 && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setBulkAssign((list) => list.filter((_, k) => k !== idx))}
+                    aria-label="Remove this field"
+                  >
+                    <X />
+                  </Button>
+                )}
+              </div>
+            ))}
+            <div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setBulkAssign((list) => [
+                    ...list,
+                    { col: bulkEditableCols.find((c) => !list.some((a) => a.col === c.ci))?.ci ?? -1, value: "" },
+                  ])
+                }
+                disabled={bulkAssign.length >= bulkEditableCols.length}
+              >
+                <Plus /> Add another field
+              </Button>
+            </div>
+          </div>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="ghost">Cancel</Button>
+            </DialogClose>
+            <Button onClick={applyBulkEdit} disabled={!bulkAssign.some((a) => a.col >= 0)}>
+              Apply to {selected.size} {selected.size === 1 ? "box" : "boxes"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Uploading a file back into a tab — the same dialog as Step 5's Upload
           rules. The prototype doesn't parse the file. */}
@@ -2110,6 +2489,67 @@ function BoxMappingCard({
             </DialogClose>
             <Button onClick={confirmUpload} disabled={!upFile}>
               {upMode === "replace" ? "Replace boxes" : "Add boxes"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Export — pick a format (CSV or Excel) before the download fires. The
+          prototype doesn't build a real file; it acknowledges the choice. */}
+      <Dialog open={exportOpen} onOpenChange={setExportOpen}>
+        <DialogContent className="gap-6 p-6 sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Export {TAB_LABELS[tab].toLowerCase()}</DialogTitle>
+            <DialogDescription>
+              Choose a format for the {active.rows.length} {TAB_LABELS[tab].toLowerCase()} rows in
+              view.
+            </DialogDescription>
+          </DialogHeader>
+          <fieldset className="flex flex-col gap-2 py-1">
+            <legend className="sr-only">Export format</legend>
+            {(
+              [
+                { v: "csv", title: "CSV file", desc: "Comma-separated — opens anywhere.", icon: FileText },
+                { v: "excel", title: "Excel file", desc: "An .xlsx workbook.", icon: FileSpreadsheet },
+              ] as const
+            ).map((o) => {
+              const on = exportFormat === o.v;
+              return (
+                <label
+                  key={o.v}
+                  className={cn(
+                    "flex cursor-pointer items-center gap-3 rounded-lg border p-3",
+                    on ? "border-brand bg-brand-quiet" : "border-border",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="rules-export-format"
+                    value={o.v}
+                    checked={on}
+                    onChange={() => setExportFormat(o.v)}
+                    className="accent-brand"
+                  />
+                  <o.icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <span>
+                    <span className="block text-sm font-medium text-foreground">{o.title}</span>
+                    <span className="block text-[13px] text-muted-foreground">{o.desc}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="ghost">Cancel</Button>
+            </DialogClose>
+            <Button
+              onClick={() => {
+                setExportOpen(false);
+                toast(`Exporting ${exportFormat === "csv" ? "CSV" : "Excel"}…`, { icon: finWorking });
+              }}
+            >
+              <Download /> Export {exportFormat === "csv" ? "CSV" : "Excel"}
             </Button>
           </DialogFooter>
         </DialogContent>

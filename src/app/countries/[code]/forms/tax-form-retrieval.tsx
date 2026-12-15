@@ -407,16 +407,20 @@ const MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep
 
 type ValidityPatch = { validFrom?: string; validTo?: string };
 
-/* An edition label carries a start date only when it names a full month + year
-   ("Edition January 2026", "Form 723 · March 2020"). A label with just a year or a
-   version string ("Vordruckmuster 2026", "Schema 6.3.1", "§ 18a UStG") carries
-   none — the consultant fills Valid from in by hand. */
-function periodFromEdition(label: string): string | undefined {
-  const m = label.match(
+/* Derive the start date from the period the form itself states (requirement 4:
+   start dates come from research, and the year is on the form in most cases). A
+   full month + year ("Edition January 2026", "Form 723 · March 2020") pins the
+   month; otherwise the bare year printed on the form ("Vordruckmuster 2026",
+   "Umsatzsteuer-Voranmeldung 2026") starts it at 1 January. A version string with
+   no year ("Schema 6.3.1", "§ 18a UStG") carries none — the expert then sets it
+   from the tax portal's stated validity period. The expert can adjust either way. */
+function periodFromEdition(text: string): string | undefined {
+  const m = text.match(
     /\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{4})\b/i,
   );
-  if (!m) return undefined;
-  return `${m[2]}-${String(MONTHS[m[1].toLowerCase()] + 1).padStart(2, "0")}-01`;
+  if (m) return `${m[2]}-${String(MONTHS[m[1].toLowerCase()] + 1).padStart(2, "0")}-01`;
+  const y = text.match(/\b(19|20)\d{2}\b/);
+  return y ? `${y[0]}-01-01` : undefined;
 }
 
 /* ISO "2026-01-01" → "1 Jan 2026" (the app's date style); "" when unset. */
@@ -438,13 +442,17 @@ function rangesOverlap(aFrom: string, aTo: string, bFrom: string, bTo: string): 
   return aFrom <= bEnd && bFrom <= aEnd;
 }
 
-/* Prefill Valid from on every card and edition from its label where it isn't set,
-   so the dates are ready to confirm or adjust. Valid to is left open. Runs once on
-   the fixtures, so no fixture needs dates of its own. */
+/* Prefill the start date on every card and edition from the period the form states
+   (its edition, title or footer — wherever the year sits), where it isn't already
+   set, so the dates are ready to confirm or adjust. End date is left open. Applied
+   to the fixtures and to any restored draft, so a date the expert set is kept (??)
+   while blanks pick up the form's year. */
 function seedValidity(forms: ReturnForm[]): ReturnForm[] {
   const seedCard = <T extends FormCard>(c: T): T => ({
     ...c,
-    validFrom: c.validFrom ?? periodFromEdition(c.edition),
+    validFrom:
+      c.validFrom ??
+      periodFromEdition(`${c.edition} ${c.title} ${c.meta.docTitle} ${c.meta.footerEdition}`),
   });
   return forms.map((r) => ({
     ...r,
@@ -500,7 +508,9 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
       // array); a draft saved before the multi-form refactor is dropped, not
       // rendered (which would otherwise throw on `r.forms.map`).
       const ok = Array.isArray(saved) && saved.every((r) => r && Array.isArray(r.forms));
-      if (ok) setForms(saved as ReturnForm[]);
+      // Re-seed the restored draft so forms saved before start dates were derived
+      // still pick up the form's year; `??` keeps any date the expert set.
+      if (ok) setForms(seedValidity(saved as ReturnForm[]));
       else sessionStorage.removeItem(storageKey);
     } catch {
       /* storage unavailable — fall back to the retrieved fixtures */
@@ -1551,7 +1561,6 @@ function ReadyFormBlock({
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                   <span className="truncate font-medium text-foreground">{card.title}</span>
                   <FileTypeBadge f={f} />
-                  {f.addedManually && <Badge variant="neutral">Added manually</Badge>}
                 </div>
               </>
             ) : (
@@ -1559,7 +1568,6 @@ function ReadyFormBlock({
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <h3 className="text-base font-semibold text-foreground">{name}</h3>
                   <FileTypeBadge f={f} />
-                  {f.addedManually && <Badge variant="neutral">Added manually</Badge>}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
                   <span className="truncate">{card.title}</span>
@@ -2777,8 +2785,8 @@ function UploadForm({
           <DialogHeader>
             <DialogTitle>Add form to {name}</DialogTitle>
             <DialogDescription>
-              Set the period this form is valid for. Start date is required; leave End date empty
-              while it&apos;s still valid.
+              Add another form for a different validity period. Start date is required; leave End
+              date empty while it&apos;s still valid.
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-4 py-1">
@@ -2843,14 +2851,8 @@ function FormControls({
       <UploadForm name={name} onAdd={onAdd}>
         {(open) => {
           const addButton = (
-            <Button
-              variant="outline"
-              size="icon-sm"
-              disabled={!canAdd}
-              onClick={open}
-              aria-label="Add form"
-            >
-              <Plus />
+            <Button variant="outline" size="sm" disabled={!canAdd} onClick={open}>
+              <Plus /> Add form
             </Button>
           );
           return (
@@ -2859,7 +2861,9 @@ function FormControls({
                 {canAdd ? addButton : <span tabIndex={0}>{addButton}</span>}
               </TooltipTrigger>
               <TooltipContent>
-                {canAdd ? "Add form" : `Up to ${MAX_FORMS_PER_RETURN} forms per return type`}
+                {canAdd
+                  ? "Add a form for another validity period"
+                  : `Up to ${MAX_FORMS_PER_RETURN} forms per return type`}
               </TooltipContent>
             </Tooltip>
           );

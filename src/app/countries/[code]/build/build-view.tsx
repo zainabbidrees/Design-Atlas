@@ -83,7 +83,7 @@ import {
 import { Fin } from "@/components/brand/fin";
 import { AgentWorking, type WorkPhase } from "@/components/agent-working";
 import { matchesConfidence, tallyConfidence, type Scored, type Confidence } from "@/components/confidence";
-import { columnFacets, isFilterable, matchesColumnFilters } from "@/components/column-filter";
+import { columnFacets, isFilterable, matchesColumnFilters, FILTER_MAX_VALUES } from "@/components/column-filter";
 import { RuleSheet, columnLetter } from "./rule-sheet";
 import { useRuleEdits, type SheetId, type ColumnType } from "./use-rule-edits";
 import { RATE_NOTES, RATES } from "./tax-rules-data";
@@ -145,6 +145,20 @@ function ruleFormSource(): FormSource | undefined {
 const RATE_NAME: Record<string, string> = Object.fromEntries(
   RATES.map((r) => [r[1], r[0]]),
 );
+
+/* The Rates sheet's own exhaustive lists — its names and its codes — read
+   straight off the source rows (nothing invented). On that sheet the Rate and
+   Code columns are picked from these rather than typed, so neither is mistyped. */
+const RATE_NAMES: string[] = RATES.map((r) => r[0]);
+const RATE_CODES: string[] = RATES.map((r) => r[1]);
+const rateOptions = (col: string): readonly string[] | null =>
+  col === "Rate" ? RATE_NAMES : col === "Code" ? RATE_CODES : null;
+
+/* A VAT-return-box column — the boxes a rule routes to. Its values are a
+   different taxonomy from the plain input columns (compound, "Box 01, Box 37"),
+   so it's never dropped into the distinct-value dropdowns; it keeps free text
+   until the mapped-box picker is wired in. */
+const isBoxColumn = (col: string): boolean => /return box|return_box_name/i.test(col);
 
 /** One evidence card: the row's own fields, plus an optional plain-language
  *  reading of them with the key values marked for emphasis. */
@@ -438,6 +452,33 @@ export function BuildView({ country }: { country: Country }) {
   // Each column's distinct values, so a short-listed column earns a header funnel.
   const sheetCols = edits.columns[current.id];
   const facets = columnFacets(sheetCols.length, edits.rows[current.id]);
+  /* The allowed values for each input column, read straight off the workbook: a
+     column whose values fall into a short, closed set becomes a dropdown so a
+     value can't be mistyped. Nothing is invented — the options are exactly the
+     distinct values the sheet already holds, commonest first. Box columns and
+     the Rates sheet's Rate/Code are handled on their own, below. Date columns
+     are excluded by the sheet itself (they take the picker). */
+  const colOptions = React.useMemo<(readonly string[] | null)[]>(
+    () =>
+      sheetCols.map((col, i) => {
+        /* Box columns get their own picker; comment/note columns are free prose,
+           not a closed set, so they stay text even when a small sample happens
+           to repeat. */
+        if (isBoxColumn(col) || /comment|note/i.test(col)) return null;
+        const f = facets[i];
+        if (!f || f.size < 1 || f.size > FILTER_MAX_VALUES) return null;
+        return [...f.entries()]
+          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+          .map(([v]) => v);
+      }),
+    [sheetCols, facets],
+  );
+  /* Rates: the Rate name and Code come from their own exhaustive lists. Every
+     other sheet: a column's allowed values are the ones found in the workbook. */
+  const optionsFor =
+    current.id === "rates"
+      ? (col: string) => rateOptions(col)
+      : (_col: string, i: number) => colOptions[i] ?? null;
   const colFilters = colFiltersBySheet[current.id];
   const entries = edits.rows[current.id]
     .map((row, index) => ({ row, index }))
@@ -518,23 +559,18 @@ export function BuildView({ country }: { country: Country }) {
     const rows = edits.rows[sheetId];
     const target = rows[index];
     if (!target) return null;
-    if (sheetId === "rates") {
-      const key = (rr: string[]) => (rr[meta.rowName] ?? "").trim().toLowerCase();
-      const k = key(target);
-      if (!k) return null; // a blank name isn't a duplicate yet
-      for (let i = 0; i < rows.length; i++) if (i !== index && key(rows[i]) === k) return i;
-    } else {
-      const key = (rr: string[]) => rr.map((c) => (c ?? "").trim().toLowerCase()).join("\u0001");
-      const k = key(target);
-      for (let i = 0; i < rows.length; i++) if (i !== index && key(rows[i]) === k) return i;
-    }
+    // A duplicate is a row identical on every field — so two rates may share a
+    // name and code as long as something else (the percentage, a date) differs.
+    const key = (rr: string[]) => rr.map((c) => (c ?? "").trim().toLowerCase()).join("\u0001");
+    const k = key(target);
+    for (let i = 0; i < rows.length; i++) if (i !== index && key(rows[i]) === k) return i;
     return null;
   }
 
   function duplicateMessage(sheetId: SheetId, nm: string) {
     const label = SHEETS.find((s) => s.id === sheetId)?.label ?? sheetId;
     return sheetId === "rates"
-      ? `A rate named “${nm || "—"}” is already in the ${label} sheet. Names must be unique — even if the only difference is upper- or lower-case.`
+      ? `A rate named “${nm || "—"}” with the same code, percentage and dates is already in the ${label} sheet. Change a value to tell them apart — matching on upper- or lower-case counts as the same.`
       : `This rule is identical to one already in the ${label} sheet. Change a value to tell them apart, or remove it.`;
   }
 
@@ -886,6 +922,7 @@ export function BuildView({ country }: { country: Country }) {
                     }}
                     onDeleteColumn={deleteColumn}
                     onCellChange={(r, c, v) => edits.setCell(current.id, r, c, v)}
+                    optionsFor={optionsFor}
                   />
                 )}
                 </StableHeight>

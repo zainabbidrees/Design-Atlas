@@ -22,19 +22,27 @@ interface Rule {
   cells: string[];
 }
 
+const INITIAL_COLUMNS: Record<SheetId, readonly string[]> = {
+  rates: RATES_COLUMNS,
+  sales: SALES_COLUMNS,
+  purchases: PURCHASES_COLUMNS,
+};
+
+/* A source row may hold fewer cells than its sheet has columns — the Sale and
+   Purchase sheets gained Start/End date columns the source rows don't carry.
+   Pad to the column count so every row has a cell under every column, and an
+   edit to a trailing column (a date) lands on a real cell rather than falling
+   off the end of the row. */
+const pad = (cells: string[], width: number): string[] =>
+  cells.length >= width ? cells : [...cells, ...Array(width - cells.length).fill("")];
+
 const withIds = (sheet: SheetId, rows: string[][]): Rule[] =>
-  rows.map((cells, i) => ({ id: `${sheet}-${i}`, cells }));
+  rows.map((cells, i) => ({ id: `${sheet}-${i}`, cells: pad(cells, INITIAL_COLUMNS[sheet].length) }));
 
 const INITIAL: Record<SheetId, Rule[]> = {
   rates: withIds("rates", RATES),
   sales: withIds("sales", SALES),
   purchases: withIds("purchases", PURCHASES),
-};
-
-const INITIAL_COLUMNS: Record<SheetId, readonly string[]> = {
-  rates: RATES_COLUMNS,
-  sales: SALES_COLUMNS,
-  purchases: PURCHASES_COLUMNS,
 };
 
 let added = 0;

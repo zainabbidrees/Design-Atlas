@@ -91,7 +91,8 @@ export type FormCard = {
   publisher: string; // "Belgian Federal Public Service Finance"
   sourceUrl: string;
   // When this edition applies. validFrom is required in the UI and prefilled from
-  // an exact "Month YYYY" edition label; validTo is optional — empty = still valid.
+  // the period the form states — a "Month YYYY", else the bare year on its edition,
+  // title or footer; validTo is optional — empty = still valid.
   // Stored ISO ("2026-01-01"). Seeded at runtime (seedValidity) so fixtures need none.
   validFrom?: string;
   validTo?: string;

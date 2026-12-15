@@ -1,12 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { ChevronLeft, Sparkles, Loader2, CheckCheck, X, CircleAlert, RotateCcw, Pencil } from "lucide-react";
+import { ChevronLeft, Sparkles, Loader2, CheckCheck, X, CircleAlert, RotateCcw, Pencil, CalendarDays } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Pager } from "@/components/pager";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import {
   Select,
   SelectTrigger,
@@ -102,6 +104,13 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
   );
   const [calc, setCalc] = React.useState<Record<string, string>>(initialCalc);
   const [savedCalc, setSavedCalc] = React.useState<Record<string, string>>(initialCalc);
+  // The period each query reports over — a start and end date the editor picks per
+  // box (ISO yyyy-mm-dd strings, empty until set). Saved alongside the draft so a
+  // picked date counts as unsaved work like the SQL and calculation do.
+  const [startDate, setStartDate] = React.useState<Record<string, string>>({});
+  const [endDate, setEndDate] = React.useState<Record<string, string>>({});
+  const [savedStart, setSavedStart] = React.useState<Record<string, string>>({});
+  const [savedEnd, setSavedEnd] = React.useState<Record<string, string>>({});
   const [selected, setSelected] = React.useState<ReadonlySet<string>>(new Set());
   const [generating, setGenerating] = React.useState<ReadonlySet<string>>(new Set());
   const [status, setStatus] = React.useState<QBStatus>(fx.status);
@@ -150,7 +159,9 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
   const dirty = rows.some(
     (r) =>
       (sql[r.id] ?? "") !== (saved[r.id] ?? "") ||
-      (calc[r.id] ?? "") !== (savedCalc[r.id] ?? ""),
+      (calc[r.id] ?? "") !== (savedCalc[r.id] ?? "") ||
+      (startDate[r.id] ?? "") !== (savedStart[r.id] ?? "") ||
+      (endDate[r.id] ?? "") !== (savedEnd[r.id] ?? ""),
   );
   // A calculation an editor has changed from the AI's original reading.
   const calcEdited = (id: string) => {
@@ -166,6 +177,11 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
   const reviewing = status === "waiting-approval";
   const locked = status === "ready-to-publish" || status === "published";
   const readOnly = reviewing || locked;
+  // Start / end dates stay pickable for whoever currently holds the table: the
+  // editor while drafting, and the developer while reviewing for approval. The SQL
+  // and calculation stay read-only during review — only the dates open up for the
+  // developer. Once approved or published (locked), the dates are read-only too.
+  const canEditDates = !locked && (!reviewing || isDeveloper);
 
   /* Warn before leaving with unsaved work (R5). */
   React.useEffect(() => {
@@ -184,6 +200,13 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
 
   function setRowCalc(id: string, value: string) {
     setCalc((prev) => ({ ...prev, [id]: value }));
+  }
+
+  function setRowStart(id: string, value: string | undefined) {
+    setStartDate((prev) => ({ ...prev, [id]: value ?? "" }));
+  }
+  function setRowEnd(id: string, value: string | undefined) {
+    setEndDate((prev) => ({ ...prev, [id]: value ?? "" }));
   }
 
   /* Put a row's calculation back to the AI's original reading. */
@@ -260,6 +283,8 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
   function onSave() {
     setSaved({ ...sql });
     setSavedCalc({ ...calc });
+    setSavedStart({ ...startDate });
+    setSavedEnd({ ...endDate });
     toast.success("Draft saved", {
       description: isDeveloper
         ? "Your review counts as verified."
@@ -423,7 +448,7 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
 
         {/* The boxes table */}
         <div className="overflow-x-auto">
-          <Table className="w-full min-w-[960px] table-fixed [&_tbody_tr:nth-child(even)]:bg-muted/40">
+          <Table className="w-full min-w-[1240px] table-fixed [&_tbody_tr:nth-child(even)]:bg-muted/40">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 {!readOnly && (
@@ -442,12 +467,14 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
                     />
                   </TableHead>
                 )}
-                <TableHead className="w-[15%] px-6">Return type</TableHead>
-                <TableHead className="w-[16%] px-6">Box name</TableHead>
-                {/* Box ID — the box's database id, for developers only (R: shown
-                    only here, only to the developer, nowhere else in the app). */}
-                {isDeveloper && <TableHead className="w-[11%] px-6">Box ID</TableHead>}
-                <TableHead className="w-[28%] px-6">Calculation</TableHead>
+                <TableHead className="w-[11%] px-6">Return type</TableHead>
+                <TableHead className="w-[12%] px-6">Box name</TableHead>
+                {/* Box ID — the box's database id(s), from its SQL. Shown in the
+                    Query Builder table to the editor and the developer. */}
+                <TableHead className="w-[9%] px-6">Box ID</TableHead>
+                <TableHead className="w-[11%] px-6">Start date</TableHead>
+                <TableHead className="w-[11%] px-6">End date</TableHead>
+                <TableHead className="w-[21%] px-6">Calculation</TableHead>
                 <TableHead className="px-6">SQL Query</TableHead>
               </TableRow>
             </TableHeader>
@@ -486,17 +513,43 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
                         </div>
                       )}
                     </TableCell>
-                    {isDeveloper && (
-                      <TableCell className="px-6 py-4 align-top">
-                        {r.boxIds.length ? (
-                          <span className="block whitespace-normal font-mono text-[12.5px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-                            {r.boxIds.join(", ")}
-                          </span>
-                        ) : (
-                          <span className="text-muted-foreground">—</span>
-                        )}
-                      </TableCell>
-                    )}
+                    <TableCell className="px-6 py-4 align-top">
+                      {r.boxIds.length ? (
+                        <span className="block whitespace-normal font-mono text-[12.5px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                          {r.boxIds.join(", ")}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="px-6 py-4 align-top">
+                      {!canEditDates ? (
+                        <span className="text-[13.5px] text-muted-foreground">
+                          {fmtDate(startDate[r.id]) || "—"}
+                        </span>
+                      ) : (
+                        <RowDatePicker
+                          value={startDate[r.id]}
+                          onChange={(iso) => setRowStart(r.id, iso)}
+                          label={`Start date for ${r.boxName}`}
+                          maxDate={parseISODate(endDate[r.id])}
+                        />
+                      )}
+                    </TableCell>
+                    <TableCell className="px-6 py-4 align-top">
+                      {!canEditDates ? (
+                        <span className="text-[13.5px] text-muted-foreground">
+                          {fmtDate(endDate[r.id]) || "—"}
+                        </span>
+                      ) : (
+                        <RowDatePicker
+                          value={endDate[r.id]}
+                          onChange={(iso) => setRowEnd(r.id, iso)}
+                          label={`End date for ${r.boxName}`}
+                          minDate={parseISODate(startDate[r.id])}
+                        />
+                      )}
+                    </TableCell>
                     <TableCell className="px-6 py-4 align-top">
                       {readOnly ? (
                         <span className="text-[14px] text-muted-foreground">{calc[r.id] ?? r.english}</span>
@@ -551,7 +604,7 @@ export function QueryTable({ code, onBack }: { code: string; onBack: () => void 
               {paged.length === 0 && (
                 <TableRow className="hover:bg-transparent">
                   <TableCell
-                    colSpan={(readOnly ? 4 : 5) + (isDeveloper ? 1 : 0)}
+                    colSpan={readOnly ? 7 : 8}
                     className="px-6 py-14 text-center text-sm text-muted-foreground"
                   >
                     {sqlFilter === "empty"
@@ -705,5 +758,77 @@ function SendButton({
       </TooltipTrigger>
       <TooltipContent>{reason}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/* ISO yyyy-mm-dd ⇄ Date helpers, matching the returns-view date cells so a picked
+   day round-trips the same way across the app. Parsed as a local date (no TZ shift). */
+function parseISODate(iso?: string): Date | undefined {
+  if (!iso) return undefined;
+  const [y, m, d] = iso.split("-").map((n) => parseInt(n, 10));
+  return new Date(y, m - 1, d);
+}
+function toISODate(d: Date): string {
+  const y = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${mo}-${day}`;
+}
+function fmtDate(iso?: string): string {
+  const d = parseISODate(iso);
+  return d
+    ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+    : "";
+}
+
+/* A per-row date cell: shows the picked date (or a placeholder) and opens a calendar
+   popover to set or change it. Empty by default. The start/end bounds keep the period
+   the right way round — end can't fall before start, and start can't fall after end. */
+function RowDatePicker({
+  value,
+  onChange,
+  label,
+  minDate,
+  maxDate,
+}: {
+  value?: string;
+  onChange: (iso: string | undefined) => void;
+  label: string;
+  minDate?: Date;
+  maxDate?: Date;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const disabled = [
+    ...(minDate ? [{ before: minDate }] : []),
+    ...(maxDate ? [{ after: maxDate }] : []),
+  ];
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={label}
+          className={`h-8 w-full justify-start gap-1.5 px-2 font-normal ${
+            value ? "text-foreground" : "text-muted-foreground"
+          }`}
+        >
+          <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="truncate">{value ? fmtDate(value) : "Set date"}</span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto p-0">
+        <Calendar
+          mode="single"
+          selected={parseISODate(value)}
+          onSelect={(d) => {
+            onChange(d ? toISODate(d) : undefined);
+            setOpen(false);
+          }}
+          disabled={disabled.length ? disabled : undefined}
+          autoFocus
+        />
+      </PopoverContent>
+    </Popover>
   );
 }

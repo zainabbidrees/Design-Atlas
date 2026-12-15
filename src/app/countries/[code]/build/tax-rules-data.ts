@@ -15,6 +15,10 @@
  *   rule routes to, read straight off those cells (the _net / _vat base-vs-tax
  *   markers dropped, so 05_net + 05_vat read as one "Box 05"). A rule with no
  *   box code — a 0%-deductible purchase, say — stays blank, as the sheet has it.
+ * - The Sale and Purchase sheets gain "Start date" / "End date" columns, as the
+ *   Rates sheet already has, so a rule can carry its own validity window. The
+ *   source rows don't hold these, so every existing rule starts them not-set
+ *   (padded blank where a row is loaded); nothing is invented.
  *
  * Generated from the sheet's CSV export; regenerate rather than hand-edit.
  */
@@ -63,7 +67,9 @@ export const SALES_COLUMNS = [
   "VIES_net_amount",
   "VIES_vies_indicator",
   "Comments",
-  "Comments2"
+  "Comments2",
+  "Start date",
+  "End date"
 ] as const;
 
 export const SALES: string[][] = [
@@ -130,7 +136,9 @@ export const PURCHASES_COLUMNS = [
   "VIES_vies_indicator",
   "List_purchases",
   "List_purchases_Credit_Notes",
-  "Comments"
+  "Comments",
+  "Start date",
+  "End date"
 ] as const;
 
 export const PURCHASES: string[][] = [

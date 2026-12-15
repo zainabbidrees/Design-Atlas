@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ListFilter } from "lucide-react";
+import { ListFilter, Search } from "lucide-react";
 import { cn } from "cn";
 import {
   DropdownMenu,
@@ -88,6 +88,7 @@ export function ColumnFilterHeader({
   className?: string;
 }) {
   const on = active.size > 0;
+  const [query, setQuery] = React.useState("");
   const toggle = (value: string) => {
     const next = new Set(active);
     if (next.has(value)) next.delete(value);
@@ -95,11 +96,19 @@ export function ColumnFilterHeader({
     onChange(next);
   };
   // Most-used values first, then alphabetical, so the common ones lead.
-  const values = [...facet.entries()].sort(
+  const allValues = [...facet.entries()].sort(
     (a, b) => b[1] - a[1] || valueLabel(a[0]).localeCompare(valueLabel(b[0])),
   );
+  // A long list (e.g. calculation_order, position_nr) gets its own search so it
+  // stays usable; short lists don't need one.
+  const searchable = allValues.length > 8;
+  const q = query.trim().toLowerCase();
+  const values =
+    searchable && q
+      ? allValues.filter(([v]) => valueLabel(v).toLowerCase().includes(q))
+      : allValues;
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={(o) => !o && setQuery("")}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
@@ -130,6 +139,26 @@ export function ColumnFilterHeader({
         <DropdownMenuLabel className="text-xs text-muted-foreground">
           Filter by {label}
         </DropdownMenuLabel>
+        {searchable && (
+          <div className="px-1 pb-1">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.stopPropagation()}
+                placeholder={`Search ${label}…`}
+                className="h-8 w-full rounded-md border border-border bg-background pl-7 pr-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                aria-label={`Search ${label} values`}
+              />
+            </div>
+          </div>
+        )}
+        {values.length === 0 && (
+          <div className="px-2 py-1.5 text-xs text-muted-foreground">
+            {allValues.length === 0 ? "No values to filter yet." : "No values match your search."}
+          </div>
+        )}
         {values.map(([value, count]) => (
           <DropdownMenuCheckboxItem
             key={value}
