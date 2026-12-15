@@ -284,6 +284,51 @@ function fieldMapConfidence(row: string[]): Scored {
   };
 }
 
+/* The concrete signals behind a box's confidence, read from the same mapping cells
+   as fieldMapConfidence — so the detail drawer explains the score honestly, never
+   with an invented number. `good` = settled, `partial` = needs a look, `missing` =
+   not set. */
+type FmSignalState = "good" | "partial" | "missing";
+type FmSignal = { label: string; detail: string; state: FmSignalState };
+
+function fieldMapSignals(row: string[]): FmSignal[] {
+  const val = (key: string) => {
+    const i = BOX_COLUMNS.findIndex((c) => c.key === key);
+    return i >= 0 ? (row[i] ?? "").trim() : "";
+  };
+  const calculated = val("is_calculated") === "1";
+  const hasCalc = val("calculation") !== "";
+  const desc = val("return_box_description") || val("return_box_description_local_language");
+
+  const signals: FmSignal[] = [];
+
+  // What the box reports — the description I carry for it.
+  signals.push(
+    desc
+      ? { label: "Box description", detail: desc, state: "good" }
+      : {
+          label: "Box description",
+          detail: "No description carried — worth confirming what it reports.",
+          state: "missing",
+        },
+  );
+
+  // Its formula — only meaningful for a calculated box.
+  if (calculated)
+    signals.push(
+      hasCalc
+        ? { label: "Calculation", detail: val("calculation"), state: "good" }
+        : {
+            label: "Calculation",
+            detail: "Calculated box with no formula yet — it can't compute.",
+            state: "missing",
+          },
+    );
+  else signals.push({ label: "Calculation", detail: "Direct value — not a calculated box.", state: "good" });
+
+  return signals;
+}
+
 /* ── The screen ────────────────────────────────────────────────────────────── */
 
 export function RulesView({ country }: { country: Country }) {
@@ -1373,6 +1418,8 @@ function BoxMappingCard({
   const [deleteIdx, setDeleteIdx] = React.useState<number | null>(null);
   const [deleteReason, setDeleteReason] = React.useState("");
   const [viewIdx, setViewIdx] = React.useState<number | null>(null);
+  // Clicking a confidence pill opens a drawer explaining how Fin scored that box.
+  const [confIdx, setConfIdx] = React.useState<number | null>(null);
   // Per-column value filters, keyed by column index (reset when the view changes).
   const [colFilters, setColFilters] = React.useState<Record<number, Set<string>>>({});
   // The "apply this row to all filtered rows" confirm. It's a bulk overwrite, so
@@ -2076,7 +2123,11 @@ function BoxMappingCard({
                       <TableCell className="pl-2">
                         <span className="flex flex-col items-start gap-1">
                           {sc ? (
-                            <ConfidenceBadge level={sc.level} reason={sc.reason} />
+                            <ConfidenceBadge
+                              level={sc.level}
+                              reason={sc.reason}
+                              onClick={() => setConfIdx(i)}
+                            />
                           ) : (
                             <span className="text-muted-foreground">–</span>
                           )}
@@ -2186,6 +2237,126 @@ function BoxMappingCard({
                 <p className="text-sm text-muted-foreground">No source detail has been recorded for this box yet.</p>
               )}
             </div>
+          </div>
+        </DrawerContent>
+      </Drawer>
+
+      {/* How Fin scored a box — opened by clicking its confidence pill. Shows the
+          level and Fin's "why", then the mapping signals it read, so the score is
+          never a bare colour. */}
+      <Drawer direction="right" open={confIdx !== null} onOpenChange={(o) => !o && setConfIdx(null)}>
+        <DrawerContent className="data-[vaul-drawer-direction=right]:sm:max-w-lg">
+          <DrawerHeader className="flex flex-row items-start justify-between gap-4 border-b border-border p-6 text-left sm:px-8">
+            <div className="flex min-w-0 items-center gap-3">
+              <Fin state="done" size={48} className="shrink-0 text-primary" decorative />
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <DrawerTitle className="text-xl font-semibold text-foreground">
+                  How I scored this
+                </DrawerTitle>
+                <p className="text-[13px] text-muted-foreground">
+                  For <span className="font-medium text-foreground">{confIdx !== null ? nameOf(confIdx) : "this box"}</span>{" "}
+                  — the signals behind its confidence.
+                </p>
+              </div>
+            </div>
+            <DrawerClose asChild>
+              <button
+                type="button"
+                aria-label="Close"
+                className="shrink-0 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                <X className="size-5" aria-hidden />
+              </button>
+            </DrawerClose>
+          </DrawerHeader>
+          <div className="flex-1 overflow-auto">
+            {confIdx !== null &&
+              (() => {
+                const sc = fieldMapConfidence(baseRows[confIdx]);
+                if (!sc) return null;
+                const signals = fieldMapSignals(baseRows[confIdx]);
+                return (
+                  <div className="flex w-full flex-col gap-6 p-6 sm:p-8">
+                    {/* the level and Fin's reason */}
+                    <div className="flex flex-col gap-3 rounded-xl border border-border p-4">
+                      <div className="flex items-center gap-2">
+                        <ConfidenceBadge level={sc.level} />
+                        <span className="text-sm font-medium text-foreground">confidence</span>
+                      </div>
+                      <p className="text-sm leading-relaxed text-muted-foreground">{sc.reason}</p>
+                    </div>
+
+                    {/* the concrete signals that set it */}
+                    <div className="flex flex-col gap-3">
+                      <h3 className="text-sm font-semibold text-foreground">What this is based on</h3>
+                      <dl className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border">
+                        {signals.map((s) => (
+                          <div key={s.label} className="flex items-start gap-3 p-4">
+                            <span
+                              className={cn(
+                                "mt-1.5 size-2 shrink-0 rounded-full",
+                                s.state === "good"
+                                  ? "bg-settled"
+                                  : s.state === "partial"
+                                    ? "bg-attention"
+                                    : "bg-muted-foreground",
+                              )}
+                              aria-hidden
+                            />
+                            <div className="flex min-w-0 flex-col gap-0.5">
+                              <dt className="text-[13px] text-muted-foreground">{s.label}</dt>
+                              <dd className="text-sm text-foreground">{s.detail}</dd>
+                            </div>
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+
+                    {/* how the three levels are set — a short, honest legend */}
+                    <div className="flex flex-col gap-3">
+                      <h3 className="text-sm font-semibold text-foreground">How I set the level</h3>
+                      <ul className="flex flex-col gap-2.5 text-[13px] leading-relaxed text-muted-foreground">
+                        <li className="flex items-start gap-2.5">
+                          <span className="mt-1 size-1.5 shrink-0 rounded-full bg-settled" aria-hidden />
+                          <span>
+                            <span className="font-medium text-foreground">High</span> — the mapping is
+                            filled, with a description (and its formula, for a calculated box).
+                          </span>
+                        </li>
+                        <li className="flex items-start gap-2.5">
+                          <span className="mt-1 size-1.5 shrink-0 rounded-full bg-attention" aria-hidden />
+                          <span>
+                            <span className="font-medium text-foreground">Medium</span> — mapped, but with
+                            no description to confirm what it reports.
+                          </span>
+                        </li>
+                        <li className="flex items-start gap-2.5">
+                          <span className="mt-1 size-1.5 shrink-0 rounded-full bg-risk" aria-hidden />
+                          <span>
+                            <span className="font-medium text-foreground">Low</span> — a calculated box
+                            with no formula yet, so it can&apos;t compute.
+                          </span>
+                        </li>
+                      </ul>
+                    </div>
+
+                    {/* a way through to where the box's values came from */}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-fit gap-1.5"
+                      onClick={() => {
+                        const idx = confIdx;
+                        setConfIdx(null);
+                        setViewIdx(idx);
+                      }}
+                    >
+                      Where these values came from
+                      <ChevronRight className="size-4" aria-hidden />
+                    </Button>
+                  </div>
+                );
+              })()}
           </div>
         </DrawerContent>
       </Drawer>

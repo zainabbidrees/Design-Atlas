@@ -57,17 +57,21 @@ export type Scored = { level: Confidence; reason: string } | null;
 /* The badge: a dot + the level, tinted on the meaning layer. When `reason` is
    given it sits behind a tooltip (hover / focus), so the score always carries its
    "why", never a bare colour. `showLabel={false}` drops the word for tight rows,
-   keeping the dot and an accessible name. */
+   keeping the dot and an accessible name. Pass `onClick` to make the pill a button
+   that opens the full scoring detail — the tooltip still shows the short "why" on
+   hover. */
 export function ConfidenceBadge({
   level,
   reason,
   showLabel = true,
   className,
+  onClick,
 }: {
   level: Confidence;
   reason?: string;
   showLabel?: boolean;
   className?: string;
+  onClick?: () => void;
 }) {
   const m = META[level];
   const badge = (
@@ -80,20 +84,38 @@ export function ConfidenceBadge({
       {showLabel && m.label}
     </Badge>
   );
-  if (!reason) return badge;
+
+  // The focusable wrapper: a button when clickable (opens scoring detail), else a
+  // plain focusable span that exists only to anchor the tooltip.
+  const wrapClass = cn(
+    "inline-flex rounded-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+    onClick && "cursor-pointer transition-opacity hover:opacity-80",
+  );
+  const trigger = onClick ? (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`${m.label} confidence — see how I scored this`}
+      className={wrapClass}
+    >
+      {badge}
+    </button>
+  ) : (
+    <span tabIndex={0} className={wrapClass}>
+      {badge}
+    </span>
+  );
+
+  if (!reason) return onClick ? trigger : badge;
   return (
     <TooltipProvider>
       <Tooltip>
-        <TooltipTrigger asChild>
-          <span
-            tabIndex={0}
-            className="inline-flex rounded-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-          >
-            {badge}
-          </span>
-        </TooltipTrigger>
+        <TooltipTrigger asChild>{trigger}</TooltipTrigger>
         <TooltipContent className="max-w-xs text-left leading-relaxed">
           <span className="font-semibold">{m.label} confidence</span> — {reason}
+          {onClick && (
+            <span className="mt-1 block text-muted-foreground">Click for the full breakdown.</span>
+          )}
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

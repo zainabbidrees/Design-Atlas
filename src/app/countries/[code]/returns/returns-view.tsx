@@ -369,6 +369,50 @@ function rowConfidence(r: Row): Scored {
   return { level: "medium", reason: "I have the return type, but not its schedule yet — set the frequency and deadline." };
 }
 
+/* The concrete signals behind a row's confidence, read from the same data as
+   rowConfidence — so the detail drawer explains the score honestly, never with an
+   invented number. `good` = settled, `partial` = needs a look, `missing` = not
+   set / no basis. */
+type SignalState = "good" | "partial" | "missing";
+type ConfidenceSignal = { label: string; detail: string; state: SignalState };
+
+function confidenceSignals(r: Row): ConfidenceSignal[] {
+  const ev = EVIDENCE[r.ret] ?? [];
+  const authoritative = ev.some((e) => e.source.kind !== "note");
+  const byHand = r.sources.some((s) => s.label === "Added by hand");
+  const hasFreq = !!r.freq && r.freq !== "Not set";
+  const hasDeadline = r.deadline !== null;
+
+  const signals: ConfidenceSignal[] = [];
+
+  // What the row rests on — an official source, secondary commentary, or nothing.
+  if (byHand)
+    signals.push({ label: "Source", detail: "Added by hand — I didn't fill this one.", state: "missing" });
+  else if (authoritative)
+    signals.push({ label: "Source", detail: "Cross-checked against an official source.", state: "good" });
+  else if (ev.length > 0)
+    signals.push({ label: "Source", detail: "Rests on secondary commentary, not an official source.", state: "partial" });
+  else
+    signals.push({ label: "Source", detail: "No source evidence recorded yet.", state: "missing" });
+
+  // The two values the score turns on.
+  signals.push({
+    label: "Filing frequency",
+    detail: hasFreq ? r.freq : "Not set yet.",
+    state: hasFreq ? "good" : "missing",
+  });
+  signals.push({
+    label: "Filing deadline",
+    detail: hasDeadline ? (r.deadline ?? "") : "Not set yet.",
+    state: hasDeadline ? "good" : "missing",
+  });
+
+  // A concern I raised always pulls the score down.
+  if (r.concern) signals.push({ label: "Flagged for review", detail: r.concern, state: "partial" });
+
+  return signals;
+}
+
 const rowSlug = (s: string) =>
   s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 
@@ -479,6 +523,8 @@ export function ReturnTypesView({ code }: { code: string }) {
   const [openRow, setOpenRow] = useState<Row | null>(null);
   // The eye icon opens a read-only drawer listing every deadline on a row.
   const [deadlinesRow, setDeadlinesRow] = useState<Row | null>(null);
+  // Clicking a confidence pill opens a drawer explaining how Fin scored that row.
+  const [confidenceRow, setConfidenceRow] = useState<Row | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   // Row selection — a checkbox per row plus a select-all / clear-all header box,
   // matching the other list screens. Every return type is selected by default.
@@ -747,7 +793,6 @@ export function ReturnTypesView({ code }: { code: string }) {
   // The deadlines on the row the eye icon opened, one model per EOP it carries.
   const drawerModels = deadlinesRow
     ? seedModels({
-        freq: deadlinesRow.freq,
         deadline: deadlinesRow.deadline,
         weekendRule: deadlinesRow.weekendRule,
         deadlineShift: deadlinesRow.deadlineShift,
@@ -1067,7 +1112,11 @@ export function ReturnTypesView({ code }: { code: string }) {
                           {(() => {
                             const sc = rowConfidence(r);
                             return sc ? (
-                              <ConfidenceBadge level={sc.level} reason={sc.reason} />
+                              <ConfidenceBadge
+                                level={sc.level}
+                                reason={sc.reason}
+                                onClick={() => setConfidenceRow(r)}
+                              />
                             ) : (
                               <span className="text-sm text-muted-foreground">—</span>
                             );
@@ -1292,6 +1341,9 @@ export function ReturnTypesView({ code }: { code: string }) {
                 {deadlinesRow?.ret} — deadlines
               </DrawerTitle>
               <p className="text-[13px] text-muted-foreground">
+                {deadlinesRow?.freq && deadlinesRow.freq !== "Not set"
+                  ? `${deadlinesRow.freq} · `
+                  : ""}
                 {drawerModels.length} filing deadline{drawerModels.length === 1 ? "" : "s"} on this return.
               </p>
             </div>
@@ -1328,16 +1380,12 @@ export function ReturnTypesView({ code }: { code: string }) {
                   <div className="flex flex-col gap-5 p-4">
                     <dl className="grid grid-cols-2 items-start gap-x-5 gap-y-4 text-[13px]">
                       <div className="flex flex-col gap-1">
-                        <dt className="text-muted-foreground">Filing frequency</dt>
-                        <dd className="font-medium text-foreground">{m.freq || "—"}</dd>
-                      </div>
-                      <div className="flex flex-col gap-1">
                         <dt className="text-muted-foreground">Deadline — workdays only</dt>
                         <dd className="font-medium text-foreground">
                           {WEEKEND_RULES.find((r) => r.value === m.weekendRule)?.label ?? "—"}
                         </dd>
                       </div>
-                      <div className="col-span-2 flex flex-col gap-1">
+                      <div className="flex flex-col gap-1">
                         <dt className="text-muted-foreground">If deadline is a non-working day</dt>
                         <dd className="font-medium text-foreground">
                           {DEADLINE_SHIFT_RULES.find((r) => r.value === m.deadlineShift)?.label ?? "—"}
@@ -1368,6 +1416,130 @@ export function ReturnTypesView({ code }: { code: string }) {
                 <p className="text-sm text-muted-foreground">No deadlines added yet.</p>
               )}
             </div>
+          </div>
+        </DrawerContent>
+      </Drawer>
+
+      {/* How Fin scored a row — opened by clicking its confidence pill. Shows the
+          level and Fin's "why", then the concrete signals it read, so the score is
+          never a bare colour. */}
+      <Drawer direction="right" open={!!confidenceRow} onOpenChange={(o) => !o && setConfidenceRow(null)}>
+        <DrawerContent className="data-[vaul-drawer-direction=right]:sm:max-w-lg">
+          <DrawerHeader className="flex flex-row items-start justify-between gap-4 border-b border-border p-6 text-left sm:px-8">
+            <div className="flex min-w-0 items-center gap-3">
+              <Fin state="done" size={48} className="shrink-0 text-primary" decorative />
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <DrawerTitle className="text-xl font-semibold text-foreground">
+                  How I scored this
+                </DrawerTitle>
+                <p className="text-[13px] text-muted-foreground">
+                  For <span className="font-medium text-foreground">{confidenceRow?.ret}</span>
+                  {confidenceRow?.freq && confidenceRow.freq !== "Not set" ? ` · ${confidenceRow.freq}` : ""} — the
+                  signals behind its confidence.
+                </p>
+              </div>
+            </div>
+            <DrawerClose asChild>
+              <button
+                type="button"
+                aria-label="Close"
+                className="shrink-0 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                <X className="size-5" aria-hidden />
+              </button>
+            </DrawerClose>
+          </DrawerHeader>
+          <div className="flex-1 overflow-auto">
+            {confidenceRow &&
+              (() => {
+                const sc = rowConfidence(confidenceRow);
+                if (!sc) return null;
+                const signals = confidenceSignals(confidenceRow);
+                return (
+                  <div className="flex w-full flex-col gap-6 p-6 sm:p-8">
+                    {/* the level and Fin's reason */}
+                    <div className="flex flex-col gap-3 rounded-xl border border-border p-4">
+                      <div className="flex items-center gap-2">
+                        <ConfidenceBadge level={sc.level} />
+                        <span className="text-sm font-medium text-foreground">confidence</span>
+                      </div>
+                      <p className="text-sm leading-relaxed text-muted-foreground">{sc.reason}</p>
+                    </div>
+
+                    {/* the concrete signals that set it */}
+                    <div className="flex flex-col gap-3">
+                      <h3 className="text-sm font-semibold text-foreground">What this is based on</h3>
+                      <dl className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border">
+                        {signals.map((s) => (
+                          <div key={s.label} className="flex items-start gap-3 p-4">
+                            <span
+                              className={`mt-1.5 size-2 shrink-0 rounded-full ${
+                                s.state === "good"
+                                  ? "bg-settled"
+                                  : s.state === "partial"
+                                    ? "bg-attention"
+                                    : "bg-muted-foreground"
+                              }`}
+                              aria-hidden
+                            />
+                            <div className="flex min-w-0 flex-col gap-0.5">
+                              <dt className="text-[13px] text-muted-foreground">{s.label}</dt>
+                              <dd className="text-sm text-foreground" data-numeric>
+                                {s.detail}
+                              </dd>
+                            </div>
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+
+                    {/* how the three levels are set — a short, honest legend */}
+                    <div className="flex flex-col gap-3">
+                      <h3 className="text-sm font-semibold text-foreground">How I set the level</h3>
+                      <ul className="flex flex-col gap-2.5 text-[13px] leading-relaxed text-muted-foreground">
+                        <li className="flex items-start gap-2.5">
+                          <span className="mt-1 size-1.5 shrink-0 rounded-full bg-settled" aria-hidden />
+                          <span>
+                            <span className="font-medium text-foreground">High</span> — cross-checked
+                            against an official source, with the schedule and deadline both set.
+                          </span>
+                        </li>
+                        <li className="flex items-start gap-2.5">
+                          <span className="mt-1 size-1.5 shrink-0 rounded-full bg-attention" aria-hidden />
+                          <span>
+                            <span className="font-medium text-foreground">Medium</span> — only part is
+                            filled, or it rests on commentary rather than an official source.
+                          </span>
+                        </li>
+                        <li className="flex items-start gap-2.5">
+                          <span className="mt-1 size-1.5 shrink-0 rounded-full bg-risk" aria-hidden />
+                          <span>
+                            <span className="font-medium text-foreground">Low</span> — I flagged it, or it
+                            rests on secondary commentary I couldn&apos;t confirm.
+                          </span>
+                        </li>
+                      </ul>
+                    </div>
+
+                    {/* a way through to the underlying sources */}
+                    {(EVIDENCE[confidenceRow.ret]?.length ?? 0) > 0 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="w-fit gap-1.5"
+                        onClick={() => {
+                          const r = confidenceRow;
+                          setConfidenceRow(null);
+                          setOpenRow(r);
+                        }}
+                      >
+                        View the sources I used
+                        <ChevronRight className="size-4" aria-hidden />
+                      </Button>
+                    )}
+                  </div>
+                );
+              })()}
           </div>
         </DrawerContent>
       </Drawer>
@@ -1803,10 +1975,10 @@ function parseEopList(value: string): EopEntry[] {
 }
 
 /* A deadline model — one card's worth of fields. Each deadline a return carries
-   is its own self-contained model: its frequency, the EOP offset, the two
-   working-day rules and the staged offset. A return can hold several. */
+   is its own self-contained model: the EOP offset, the two working-day rules and
+   the staged offset. Frequency is shared by the whole row, so it lives on the
+   dialog, not here. A return can hold several deadlines. */
 type DeadlineModel = {
-  freq: string;
   months: string;
   days: string;
   before: boolean;
@@ -1823,7 +1995,6 @@ const EMPTY_OFFSET: Record<keyof OffsetStages, string> = {
   submit: "",
 };
 const emptyModel = (): DeadlineModel => ({
-  freq: "",
   months: "",
   days: "",
   before: false,
@@ -1833,9 +2004,8 @@ const emptyModel = (): DeadlineModel => ({
 });
 
 /* Seed one model per EOP entry parsed from a stored deadline string, each
-   sharing the row's frequency, working-day rules and offset. */
+   sharing the row's working-day rules and offset. */
 function seedModels(opts: {
-  freq?: string;
   deadline?: string | null;
   weekendRule?: string;
   deadlineShift?: string;
@@ -1852,7 +2022,6 @@ function seedModels(opts: {
       }
     : { ...EMPTY_OFFSET };
   return parseEopList(opts.deadline ?? "").map((e) => ({
-    freq: opts.freq && opts.freq !== "Not set" ? opts.freq : "",
     months: e.months,
     days: e.days,
     before: e.before,
@@ -1862,9 +2031,10 @@ function seedModels(opts: {
   }));
 }
 
-/* Is a model filled enough to save — frequency, a deadline, and both rules. */
+/* Is a model filled enough to save — a deadline and both working-day rules.
+   Frequency is checked once, at the dialog level, since the row shares it. */
 const modelComplete = (m: DeadlineModel) =>
-  Boolean(m.freq && (m.months.trim() || m.days.trim()) && m.weekendRule && m.deadlineShift);
+  Boolean((m.months.trim() || m.days.trim()) && m.weekendRule && m.deadlineShift);
 
 /* The deadline a model resolves to, e.g. "EOP + 10 Days" (or null when empty). */
 const modelEop = (m: DeadlineModel) =>
@@ -1874,8 +2044,7 @@ const modelEop = (m: DeadlineModel) =>
 
 /* A one-line summary for a collapsed card. */
 function modelSummary(m: DeadlineModel): string {
-  const eop = modelEop(m) ?? "No deadline set";
-  return m.freq ? `${m.freq} · ${eop}` : eop;
+  return modelEop(m) ?? "No deadline set";
 }
 
 /* One collapsible card holding every field for a single deadline model:
@@ -1888,6 +2057,7 @@ function DeadlineModelCard({
   onChange,
   open,
   onToggle,
+  onDelete,
   manualOffset = false,
 }: {
   idBase: string;
@@ -1896,6 +2066,9 @@ function DeadlineModelCard({
   onChange: (next: DeadlineModel) => void;
   open: boolean;
   onToggle: () => void;
+  /** Only passed for a deadline added in this session and not yet saved — a saved
+   *  deadline can't be deleted, so it gets no handler and no trash button. */
+  onDelete?: () => void;
   manualOffset?: boolean;
 }) {
   // Months are uncapped; days take a max.
@@ -1925,50 +2098,46 @@ function DeadlineModelCard({
 
   return (
     <div className="rounded-lg border border-border">
-      {/* card header — chevron collapses the card; the first deadline is default. */}
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={open}
-        className="flex w-full items-center gap-2 px-4 py-3 text-left"
-      >
-        <ChevronDown
-          className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? "" : "-rotate-90"}`}
-          aria-hidden
-        />
-        <span className="shrink-0 text-sm font-medium text-foreground">Deadline {index + 1}</span>
-        {index === 0 && (
-          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
-            Default
-          </span>
+      {/* card header — chevron collapses the card; the first deadline is default.
+          A not-yet-saved deadline also carries a trash button on the right. */}
+      <div className="flex w-full items-center gap-2 px-4 py-3">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none"
+        >
+          <ChevronDown
+            className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? "" : "-rotate-90"}`}
+            aria-hidden
+          />
+          <span className="shrink-0 text-sm font-medium text-foreground">Deadline {index + 1}</span>
+          {index === 0 && (
+            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
+              Default
+            </span>
+          )}
+          {!open && (
+            <span className="truncate text-[13px] text-muted-foreground">{modelSummary(model)}</span>
+          )}
+        </button>
+        {onDelete && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={onDelete}
+            aria-label={`Delete deadline ${index + 1}`}
+            className="shrink-0 text-muted-foreground hover:text-destructive"
+          >
+            <Trash2 className="size-4" />
+          </Button>
         )}
-        {!open && (
-          <span className="truncate text-[13px] text-muted-foreground">{modelSummary(model)}</span>
-        )}
-      </button>
+      </div>
 
       {open && (
       <div className="grid grid-cols-1 items-stretch gap-x-5 gap-y-7 border-t border-border p-4 sm:grid-cols-2">
           <div className="flex flex-col gap-7">
-            {/* filing frequency */}
-            <Field>
-              <FieldLabel htmlFor={`${idBase}-freq`} className="text-sm">
-                Filing frequency <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-              </FieldLabel>
-              <Select value={model.freq} onValueChange={(v) => set({ freq: v })}>
-                <SelectTrigger id={`${idBase}-freq`} className="w-full text-sm">
-                  <SelectValue placeholder="Select a frequency" />
-                </SelectTrigger>
-                <SelectContent>
-                  {FREQUENCIES.map((f) => (
-                    <SelectItem key={f} value={f}>
-                      {f}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-
             {/* deadline — workdays only */}
             <Field>
               <FieldLabel htmlFor={`${idBase}-weekend`} className="text-sm">
@@ -2102,11 +2271,15 @@ function DeadlineModelCards({
   idBase,
   models,
   onModelsChange,
+  lockedCount = 0,
   manualOffset = false,
 }: {
   idBase: string;
   models: DeadlineModel[];
   onModelsChange: (next: DeadlineModel[]) => void;
+  /** How many leading cards are already saved and so can't be deleted. Cards from
+   *  this index on were added in this session and carry a trash button. */
+  lockedCount?: number;
   manualOffset?: boolean;
 }) {
   // Only one card is open at a time; start with the first expanded.
@@ -2119,6 +2292,17 @@ function DeadlineModelCards({
   }, [models.length]);
   const toggle = (i: number) => setOpenIndex((cur) => (cur === i ? null : i));
 
+  // Drop a not-yet-saved card, keeping the open one pointing at the right card.
+  const remove = (i: number) => {
+    onModelsChange(models.filter((_, ix) => ix !== i));
+    setOpenIndex((cur) => {
+      if (cur === null) return null;
+      if (i < cur) return cur - 1;
+      if (i === cur) return models.length - 1 > 0 ? Math.max(0, i - 1) : null;
+      return cur;
+    });
+  };
+
   return (
     <div className="flex flex-col gap-4">
       {models.map((m, i) => (
@@ -2130,6 +2314,9 @@ function DeadlineModelCards({
           onChange={(next) => onModelsChange(models.map((x, ix) => (ix === i ? next : x)))}
           open={openIndex === i}
           onToggle={() => toggle(i)}
+          // A card is deletable only when it's one added this session (index at or
+          // past the saved count) and at least one card would remain.
+          onDelete={i >= lockedCount && models.length > 1 ? () => remove(i) : undefined}
           manualOffset={manualOffset}
         />
       ))}
@@ -2158,6 +2345,8 @@ function AddRowDialog({
   onAdd: (data: NewReturn) => void;
 }) {
   const [name, setName] = useState("");
+  // Frequency is shared by the whole return, so it sits above the deadline cards.
+  const [freq, setFreq] = useState("");
   // One card per deadline model; the bottom bar's "Add another deadline" appends
   // (up to MAX_EOP). The cards accordion opens the newly added one on its own.
   const [models, setModels] = useState<DeadlineModel[]>(() => [emptyModel()]);
@@ -2171,15 +2360,15 @@ function AddRowDialog({
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
 
-  // A return type, and every deadline card filled in, are required.
-  const canAdd = Boolean(name) && models.every(modelComplete);
+  // A return type, a frequency, and every deadline card filled in, are required.
+  const canAdd = Boolean(name) && Boolean(freq) && models.every(modelComplete);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!canAdd) return;
-    // NOTE (prototype): persistence still writes one row. The first card drives
-    // the row's frequency / rules / offset, and every card's EOP is joined into
-    // the deadline. Writing each card as its own row is the next step.
+    // NOTE (prototype): persistence still writes one row. The row's shared
+    // frequency plus the first card's rules / offset drive it, and every card's
+    // EOP is joined into the deadline. Writing each card as its own row is next.
     const first = models[0];
     const deadline = models
       .map(modelEop)
@@ -2187,7 +2376,7 @@ function AddRowDialog({
       .join(EOP_SEP);
     onAdd({
       name,
-      freq: first.freq,
+      freq,
       deadline: deadline || null,
       weekendRule: first.weekendRule || undefined,
       deadlineShift: first.deadlineShift || undefined,
@@ -2241,9 +2430,30 @@ function AddRowDialog({
               />
             </Field>
 
-            {/* one collapsible card per deadline — each carries its own frequency,
-                filing deadline, working-day rules and offset. */}
-            <DeadlineModelCards idBase="a-dl" models={models} onModelsChange={setModels} />
+            {/* filing frequency — shared by the whole return, so it sits once
+                above the deadline cards rather than inside each one. */}
+            <Field>
+              <FieldLabel htmlFor="a-freq" className="text-sm">
+                Filing frequency <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+              </FieldLabel>
+              <Select value={freq} onValueChange={setFreq}>
+                <SelectTrigger id="a-freq" className="w-full text-sm sm:w-80">
+                  <SelectValue placeholder="Select a frequency" />
+                </SelectTrigger>
+                <SelectContent>
+                  {FREQUENCIES.map((f) => (
+                    <SelectItem key={f} value={f}>
+                      {f}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+
+            {/* one collapsible card per deadline — each carries its filing
+                deadline, working-day rules and offset. The base card is locked;
+                any deadline added here can be removed before saving. */}
+            <DeadlineModelCards idBase="a-dl" models={models} onModelsChange={setModels} lockedCount={1} />
 
             {/* attachments — real files the user picks, shown as chips */}
             <Field className="sm:col-span-2">
@@ -2353,16 +2563,22 @@ function EditRowDialog({
 }) {
   // Preserve the row's stored default flag; it's no longer toggled from the dialog.
   const isDefault = row?.isDefault === 1;
+  // Frequency is shared by the whole return, so it sits above the deadline cards.
+  const [freq, setFreq] = useState(() =>
+    row?.freq && row.freq !== "Not set" ? row.freq : "",
+  );
   // One card per deadline model, seeded from the row (one per EOP it carries).
   const [models, setModels] = useState<DeadlineModel[]>(() =>
     seedModels({
-      freq: row?.freq,
       deadline: row?.deadline,
       weekendRule: row?.weekendRule,
       deadlineShift: row?.deadlineShift,
       offset: row?.offsetStages,
     }),
   );
+  // The deadlines the row opened with are already saved, so they can't be deleted;
+  // only ones added in this session can. Frozen at the initial seeded count.
+  const lockedCount = useRef(models.length).current;
 
   if (!row) return null;
 
@@ -2374,19 +2590,19 @@ function EditRowDialog({
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
 
-  // Every deadline card must be filled in before saving.
-  const canSave = models.every(modelComplete);
+  // A frequency and every deadline card filled in are required before saving.
+  const canSave = Boolean(freq) && models.every(modelComplete);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!canSave) return;
-    // NOTE (prototype): persistence still writes one row. The first card drives
-    // the row's frequency / rules / offset, and every card's EOP is joined into
-    // the deadline. Writing each card as its own row is the next step.
+    // NOTE (prototype): persistence still writes one row. The row's shared
+    // frequency plus the first card's rules / offset drive it, and every card's
+    // EOP is joined into the deadline. Writing each card as its own row is next.
     const first = models[0];
     const deadline = models.map(modelEop).filter(Boolean).join(EOP_SEP);
     onSave({
-      freq: first.freq,
+      freq,
       deadline: deadline || null,
       deadlineNote: row?.deadlineNote,
       weekendRule: first.weekendRule || undefined,
@@ -2420,9 +2636,36 @@ function EditRowDialog({
 
         <form id="edit-row-form" className="min-h-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8" onSubmit={submit}>
           <FieldGroup className="flex flex-col gap-7">
-            {/* one collapsible card per deadline — each carries its own frequency,
-                filing deadline, working-day rules and offset. */}
-            <DeadlineModelCards idBase="er-dl" models={models} onModelsChange={setModels} manualOffset />
+            {/* filing frequency — shared by the whole return, so it sits once
+                above the deadline cards rather than inside each one. */}
+            <Field>
+              <FieldLabel htmlFor="er-freq" className="text-sm">
+                Filing frequency <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+              </FieldLabel>
+              <Select value={freq} onValueChange={setFreq}>
+                <SelectTrigger id="er-freq" className="w-full text-sm sm:w-80">
+                  <SelectValue placeholder="Select a frequency" />
+                </SelectTrigger>
+                <SelectContent>
+                  {FREQUENCIES.map((f) => (
+                    <SelectItem key={f} value={f}>
+                      {f}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+
+            {/* one collapsible card per deadline — each carries its filing
+                deadline, working-day rules and offset. Saved deadlines are locked;
+                any added here can be removed before saving. */}
+            <DeadlineModelCards
+              idBase="er-dl"
+              models={models}
+              onModelsChange={setModels}
+              lockedCount={lockedCount}
+              manualOffset
+            />
           </FieldGroup>
         </form>
 

@@ -13,6 +13,12 @@ import {
   DropdownMenuLabel,
 } from "@/components/ui/dropdown-menu";
 import {
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  TabsContent,
+} from "@/components/ui/tabs";
+import {
   Search,
   Download,
   Upload,
@@ -43,19 +49,21 @@ export function MandatoryFieldsCard() {
   const fileRef = React.useRef<HTMLInputElement>(null);
   const importFormat = React.useRef<Format>("csv");
 
-  // Fields grouped by return-type group, in the source order, filtered by search.
-  const groups = React.useMemo(() => {
+  // One entry per return-type group, each carrying its full field list and the
+  // subset matching the search. Groups are never dropped — they're the tabs, so
+  // the tab strip stays stable while search only thins each tab's contents.
+  const allGroups = React.useMemo(() => {
     const q = query.trim().toLowerCase();
     const match = (f: MandatoryField) => q === "" || f.field.toLowerCase().includes(q);
-    return MANDATORY_GROUPS.map((group) => ({
-      group,
-      fields: MANDATORY_FIELDS.filter((f) => f.group === group && match(f)),
-    })).filter((g) => g.fields.length > 0);
+    return MANDATORY_GROUPS.map((group) => {
+      const all = MANDATORY_FIELDS.filter((f) => f.group === group);
+      return { group, all, fields: all.filter(match) };
+    });
   }, [query]);
 
   const matchCount = React.useMemo(
-    () => groups.reduce((n, g) => n + g.fields.length, 0),
-    [groups],
+    () => allGroups.reduce((n, g) => n + g.fields.length, 0),
+    [allGroups],
   );
 
   // Header roll-up across all groups (not the filtered view).
@@ -102,10 +110,9 @@ export function MandatoryFieldsCard() {
               </span>
             </span>
           </div>
-          <p className="max-w-[60ch] text-sm text-muted-foreground">
-            The template fields every return must carry, grouped by return type. They&rsquo;re set
-            once per return-type group, so they apply across all return types — not just the one
-            selected above.
+          <p className="max-w-[78ch] text-sm text-muted-foreground">
+            The template fields every return must carry, grouped by return type. Set once per group,
+            they apply across all return types — not just the one selected above.
           </p>
         </div>
 
@@ -159,51 +166,68 @@ export function MandatoryFieldsCard() {
           </div>
         </div>
 
-        {filtering && groups.length > 0 && (
-          <p className="text-xs text-muted-foreground">
-            {matchCount} of {MANDATORY_FIELDS.length} {matchCount === 1 ? "field" : "fields"} match.
-          </p>
-        )}
       </div>
 
-      {groups.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 px-5 py-14 text-center">
-          <Search className="size-5 text-muted-foreground" aria-hidden />
-          <p className="text-sm font-medium text-foreground">
-            No template fields match &ldquo;{query.trim()}&rdquo;.
-          </p>
-          <Button variant="outline" size="sm" onClick={() => setQuery("")}>
-            Clear search
-          </Button>
-        </div>
-      ) : (
-        <div className="flex flex-col divide-y divide-border">
-          {groups.map(({ group, fields }) => {
-            const activeN = fields.filter((f) => f.active).length;
+      {/* One tab per return-type group — switch tab to see that type's fields.
+          The tab strip is always the full set of groups; search only thins each
+          tab's contents (and dims a tab with no matches). */}
+      <Tabs defaultValue={MANDATORY_GROUPS[0]} className="gap-4 p-5">
+        <TabsList
+          variant="line"
+          className="w-full justify-start gap-1 overflow-x-auto border-b border-border"
+        >
+          {allGroups.map(({ group, all, fields }) => {
+            const dim = filtering && fields.length === 0;
             return (
-              <section key={group} className="p-5">
-                {/* Return-type group header: name, count, and a status roll-up so
-                    the per-field dots don't need a repeated "Active" label. */}
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <h4 className="text-sm font-semibold text-foreground">{group}</h4>
-                    <Badge variant="neutral" data-numeric>
-                      {fields.length}
-                    </Badge>
-                  </div>
-                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <span
-                      className={cn(
-                        "size-1.5 rounded-full",
-                        activeN === fields.length ? "bg-settled" : "bg-muted-foreground",
-                      )}
-                      aria-hidden
-                    />
-                    {activeN === fields.length
-                      ? "All active"
-                      : `${activeN} of ${fields.length} active`}
+              <TabsTrigger
+                key={group}
+                value={group}
+                className={cn("flex-none gap-2", dim && "opacity-40")}
+              >
+                {group}
+                <Badge variant="neutral" data-numeric>
+                  {filtering ? fields.length : all.length}
+                </Badge>
+              </TabsTrigger>
+            );
+          })}
+        </TabsList>
+
+        {allGroups.map(({ group, all, fields }) => {
+          const activeN = all.filter((f) => f.active).length;
+          return (
+            <TabsContent key={group} value={group} className="flex flex-col gap-3">
+              {/* Status roll-up for the group, plus a match count while searching,
+                  so the per-field dots don't need a repeated "Active" label. */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <span
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      activeN === all.length ? "bg-settled" : "bg-muted-foreground",
+                    )}
+                    aria-hidden
+                  />
+                  {activeN === all.length ? "All active" : `${activeN} of ${all.length} active`}
+                </span>
+                {filtering && (
+                  <span className="text-xs text-muted-foreground">
+                    {fields.length} of {all.length} {fields.length === 1 ? "field" : "fields"} match
                   </span>
+                )}
+              </div>
+
+              {fields.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 py-12 text-center">
+                  <Search className="size-5 text-muted-foreground" aria-hidden />
+                  <p className="text-sm font-medium text-foreground">
+                    No fields in this group match &ldquo;{query.trim()}&rdquo;.
+                  </p>
+                  <Button variant="outline" size="sm" onClick={() => setQuery("")}>
+                    Clear search
+                  </Button>
                 </div>
+              ) : (
                 <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                   {fields.map((f) => (
                     <li
@@ -229,11 +253,11 @@ export function MandatoryFieldsCard() {
                     </li>
                   ))}
                 </ul>
-              </section>
-            );
-          })}
-        </div>
-      )}
+              )}
+            </TabsContent>
+          );
+        })}
+      </Tabs>
 
       {/* Hidden picker shared by the Import menu items */}
       <input ref={fileRef} type="file" className="hidden" onChange={onFilePicked} aria-hidden tabIndex={-1} />
