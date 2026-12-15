@@ -741,28 +741,27 @@ export default function CountriesPage() {
                   <Table className="w-full min-w-[1120px] table-fixed [&_td]:px-5 [&_td]:py-5 [&_th]:px-5 [&_th]:py-4 [&_tbody_tr:last-child]:border-0">
                     <TableHeader>
                       <TableRow className="border-b border-border hover:bg-transparent">
-                        <TableHead className="w-[12%]" aria-sort={ariaSort("name")}>
+                        <TableHead className="w-[13%]" aria-sort={ariaSort("name")}>
                           <SortHeader label="Country" k="name" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
-                        <TableHead className="w-[15%] text-center">Status</TableHead>
-                        <TableHead className="w-[14%]" aria-sort={ariaSort("stageDone")}>
+                        <TableHead className="w-[14%] text-center">Status</TableHead>
+                        <TableHead className="w-[13%]" aria-sort={ariaSort("stageDone")}>
                           <SortHeader label="Step" k="stageDone" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
-                        <TableHead className="w-[10%] text-center">Return types</TableHead>
-                        <TableHead className="w-[8%] text-center" aria-sort={ariaSort("review")}>
+                        <TableHead className="w-[9%] text-center" aria-sort={ariaSort("review")}>
                           <SortHeader label="Review" k="review" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
-                        <TableHead className="w-[12%]">Owner</TableHead>
-                        <TableHead className="w-[12%]" aria-sort={ariaSort("recency")}>
+                        <TableHead className="w-[15%]">Owner</TableHead>
+                        <TableHead className="w-[16%]" aria-sort={ariaSort("recency")}>
                           <SortHeader label="Last activity" k="recency" sortKey={sortKey} dir={dir} onSort={onSort} />
                         </TableHead>
-                        <TableHead className="w-[17%] text-right">Action</TableHead>
+                        <TableHead className="w-[20%] text-right">Action</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {pageRows.length === 0 ? (
                         <TableRow className="hover:bg-transparent">
-                          <TableCell colSpan={8} className="p-0">
+                          <TableCell colSpan={7} className="p-0">
                             <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
                               <span className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
                                 <Inbox className="size-5" />
@@ -815,17 +814,6 @@ export default function CountriesPage() {
                                 <span className="whitespace-normal text-sm leading-tight text-foreground">
                                   {c.stage.replace(/ (\S+)$/, " $1")}
                                 </span>
-                              </TableCell>
-                              <TableCell className="text-center text-muted-foreground" data-numeric>
-                                {c.found === 0 ? (
-                                  "—"
-                                ) : (
-                                  <>
-                                    <span className="text-foreground">{c.confirmed}</span>
-                                    <span className="mx-0.5 text-border">/</span>
-                                    {c.found}
-                                  </>
-                                )}
                               </TableCell>
                               <TableCell className="text-center">
                                 {c.review > 0 ? (
