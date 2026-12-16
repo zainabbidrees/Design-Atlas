@@ -19,6 +19,7 @@ import {
   FileText,
   ArrowUpRight,
   X,
+  OctagonX,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Pager } from "@/components/pager";
@@ -159,6 +160,46 @@ const rateOptions = (col: string): readonly string[] | null =>
    so it's never dropped into the distinct-value dropdowns; it keeps free text
    until the mapped-box picker is wired in. */
 const isBoxColumn = (col: string): boolean => /return box|return_box_name/i.test(col);
+
+/** A row's identity for duplicate detection: two rows are the same rule when
+    their cells match on every field. Each cell is trimmed and lower-cased so
+    case and stray spaces don't let a repeat slip through, a percentage is read
+    without its "%" so "27" and "27%" count as one, and trailing empty cells are
+    dropped so a ragged row (one padded with blanks, one not) still matches. The
+    whole key — not just the name — must match, so two rates may share a name and
+    code as long as something else (a percentage, a date) really differs. */
+function rowKey(row: readonly string[]): string {
+  const cells = row.map((c) => (c ?? "").trim().toLowerCase().replace(/%$/, ""));
+  while (cells.length > 0 && cells[cells.length - 1] === "") cells.pop();
+  return cells.join("\u0001");
+}
+
+/** A refused duplicate, shown as our own error toast in the risk palette — a red
+    wash, a red edge, a red octagon and red text — so a block reads unmistakably
+    as an error, not the neutral note sonner draws by default. Used wherever a
+    repeat is turned away: a commit, a Save, a Send. */
+function duplicateToast(title: string, description: string) {
+  toast.custom(
+    (id) => (
+      <div className="flex w-[400px] items-start gap-3 rounded-[var(--radius)] border border-risk-edge bg-risk-quiet p-4 shadow-[0_1px_2px_0_rgb(0_0_0/0.05)]">
+        <OctagonX className="mt-0.5 size-5 shrink-0 text-risk" aria-hidden />
+        <div className="min-w-0 flex-1">
+          <p className="text-[0.925rem] font-medium text-risk-foreground">{title}</p>
+          <p className="mt-1 text-[13px] leading-snug text-risk-foreground/85">{description}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => toast.dismiss(id)}
+          aria-label="Dismiss"
+          className="-m-1 rounded p-1 text-risk-foreground/70 hover:bg-risk-edge/40 hover:text-risk-foreground"
+        >
+          <X className="size-4" aria-hidden />
+        </button>
+      </div>
+    ),
+    { duration: 6000 },
+  );
+}
 
 /** One evidence card: the row's own fields, plus an optional plain-language
  *  reading of them with the key values marked for emphasis. */
@@ -481,6 +522,29 @@ export function BuildView({ country }: { country: Country }) {
     current.id === "rates"
       ? (col: string) => rateOptions(col)
       : (_col: string, i: number) => colOptions[i] ?? null;
+  /* The rows of the current sheet that are identical to another row, so both
+     members of every duplicate pair can be flagged in place. Built once per
+     change from the same key `findDuplicate` uses, so the table flag, the commit
+     block and the Save block all agree on what "identical" means. */
+  const dupRows = React.useMemo(() => {
+    const key = (row: readonly string[]) => {
+      const cells = row.map((c) => (c ?? "").trim().toLowerCase().replace(/%$/, ""));
+      while (cells.length > 0 && cells[cells.length - 1] === "") cells.pop();
+      return cells.join("\u0001");
+    };
+    const rows = edits.rows[current.id];
+    const seen = new Map<string, number[]>();
+    rows.forEach((row, i) => {
+      const k = key(row);
+      const group = seen.get(k);
+      if (group) group.push(i);
+      else seen.set(k, [i]);
+    });
+    const out = new Set<number>();
+    for (const group of seen.values()) if (group.length > 1) for (const i of group) out.add(i);
+    return out;
+  }, [edits.rows, current.id]);
+
   const colFilters = colFiltersBySheet[current.id];
   const entries = edits.rows[current.id]
     .map((row, index) => ({ row, index }))
@@ -578,11 +642,8 @@ export function BuildView({ country }: { country: Country }) {
     const rows = edits.rows[sheetId];
     const target = rows[index];
     if (!target) return null;
-    // A duplicate is a row identical on every field — so two rates may share a
-    // name and code as long as something else (the percentage, a date) differs.
-    const key = (rr: string[]) => rr.map((c) => (c ?? "").trim().toLowerCase()).join("\u0001");
-    const k = key(target);
-    for (let i = 0; i < rows.length; i++) if (i !== index && key(rows[i]) === k) return i;
+    const k = rowKey(target);
+    for (let i = 0; i < rows.length; i++) if (i !== index && rowKey(rows[i]) === k) return i;
     return null;
   }
 
@@ -607,9 +668,10 @@ export function BuildView({ country }: { country: Country }) {
      never added. The row stays open for its name (or a value) to be changed. */
   function commitRule(r: number) {
     if (findDuplicate(current.id, r) !== null) {
-      toast.error("You can’t add a duplicate", {
-        description: duplicateMessage(current.id, nameOf(edits.rows[current.id][r] ?? [])),
-      });
+      duplicateToast(
+        "You can’t add a duplicate",
+        duplicateMessage(current.id, nameOf(edits.rows[current.id][r] ?? [])),
+      );
       return;
     }
     edits.commitEdit(current.id, r);
@@ -742,7 +804,7 @@ export function BuildView({ country }: { country: Country }) {
     setViewIdx(null);
     const meta = SHEETS.find((s) => s.id === dup.sheetId)!;
     const nm = ruleName(meta.rowName, edits.columns[dup.sheetId], edits.rows[dup.sheetId][dup.index]);
-    toast.error(`You can’t ${verb} a duplicate`, { description: duplicateMessage(dup.sheetId, nm) });
+    duplicateToast(`You can’t ${verb} a duplicate`, duplicateMessage(dup.sheetId, nm));
     return true;
   }
 
@@ -932,6 +994,7 @@ export function BuildView({ country }: { country: Country }) {
                     }}
                     isEditing={(r) => edits.editing.has(edits.ruleKey(current.id, r))}
                     isChanged={(r) => edits.changed.has(edits.ruleKey(current.id, r))}
+                    isDuplicate={(r) => dupRows.has(r)}
                     onEdit={(r) => edits.openEdit(current.id, r)}
                     onDone={commitRule}
                     onCancel={(r) => edits.cancelEdit(current.id, r)}

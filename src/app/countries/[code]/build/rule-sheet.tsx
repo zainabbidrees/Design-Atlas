@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { CalendarDays, Check, Copy, FileText, Pencil, Trash2, X } from "lucide-react";
+import { AlertTriangle, CalendarDays, Check, Copy, FileText, Pencil, Trash2, X } from "lucide-react";
 import { cn } from "cn";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
@@ -186,6 +186,7 @@ export function RuleSheet({
   onView,
   onCellChange,
   optionsFor,
+  isDuplicate,
   addedColumn,
   onDeleteColumn,
   confidenceOf,
@@ -218,6 +219,12 @@ export function RuleSheet({
       Returns the allowed values for column `col` at index `i`, or null/undefined
       for free text. */
   optionsFor?: (col: string, i: number) => readonly string[] | null | undefined;
+  /** True for a row that is identical, cell for cell, to another row in the
+      sheet — so both members of a duplicate pair are flagged. The row is tinted
+      with the risk colour and its leading cell carries a warning, so a repeat is
+      never left sitting unnoticed however it arose (a copy, an edit that matched,
+      or Apply to all). */
+  isDuplicate?: (row: number) => boolean;
   /** For a column the expert added, what it holds — shown under its name;
       undefined for the sheet's own columns. */
   addedColumn?: (name: string) => { typeLabel?: string } | undefined;
@@ -368,7 +375,14 @@ export function RuleSheet({
         <tbody>
           {entries.map(({ row, index: r }) => {
             const editing = isEditing(r);
-            const background = editing ? "bg-brand-quiet" : "bg-card";
+            /* A committed row identical to another is flagged in place — being
+               edited takes priority (it's on its way to being fixed). */
+            const duplicate = !editing && (isDuplicate?.(r) ?? false);
+            const background = editing
+              ? "bg-brand-quiet"
+              : duplicate
+                ? "bg-risk-quiet"
+                : "bg-card";
             const name = nameOf(row);
             const label = editing ? `Done editing ${name}` : `Edit ${name}`;
             return (
@@ -380,7 +394,15 @@ export function RuleSheet({
                       style={pin(0, background).style}
                       className={cn(CELL, "w-px pl-4 pr-5", pin(0, background).className)}
                     >
-                      {sc ? (
+                      {duplicate ? (
+                        <span
+                          className="inline-flex items-center gap-1 text-risk"
+                          title="Identical to another row — change a value to tell them apart, or remove it."
+                        >
+                          <AlertTriangle className="size-3.5" aria-hidden />
+                          <span className="text-[11px] font-medium">Duplicate</span>
+                        </span>
+                      ) : sc ? (
                         <ConfidenceBadge level={sc.level} reason={sc.reason} />
                       ) : (
                         <span className="text-muted-foreground/70">—</span>

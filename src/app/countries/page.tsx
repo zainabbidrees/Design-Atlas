@@ -841,7 +841,10 @@ export default function CountriesPage() {
                             >
                               <TableCell>
                                 <Link
-                                  href={`/countries/${c.code.toLowerCase()}`}
+                                  // Opening a country goes straight to its current
+                                  // onboarding step (where "Continue onboarding" led),
+                                  // not a separate overview screen.
+                                  href={countryHref(c)}
                                   className="flex min-w-0 items-center gap-2.5 rounded-sm font-medium text-foreground outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring/50"
                                 >
                                   <FlagChip code={c.code} />
