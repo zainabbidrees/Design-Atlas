@@ -1907,6 +1907,10 @@ function BoxMappingCard({
     if (BOOLEAN_BOX_KEYS.has(key) || /^is_/.test(key)) return "boolean";
     if (/_date$/.test(key)) return "date";
     const vals = baseRows.map((r) => (r[ci] ?? "").trim()).filter(Boolean);
+    // A column whose every value is 0 or 1 is a boolean flag (e.g. hide_in_excel,
+    // zero_check_required) even without an is_ name — so it reads as a toggle, not
+    // a number box. Checked before the numeric test, which 0/1 would also pass.
+    if (vals.length > 0 && vals.every((v) => v === "0" || v === "1")) return "boolean";
     if (vals.length > 0 && vals.every((v) => /^-?\d+(\.\d+)?$/.test(v))) return "number";
     return "text";
   };
@@ -2234,35 +2238,47 @@ function BoxMappingCard({
                       </TableCell>
                     );
                   })()}
-                  {cells.map((cell, ci) => (
-                    <TableCell key={ci} className={cn(ci === 0 && tab !== "field-map" && "pl-5")}>
-                      {ci === isActiveIdx ? (
-                        <Checkbox
-                          checked={cell === "1"}
-                          disabled={!isEdit}
-                          onCheckedChange={(v) => setDraftCell(ci, v === true ? "1" : "0")}
-                          aria-label="is_active"
-                        />
-                      ) : isEdit ? (
-                        <Input
-                          value={cell}
-                          onChange={(e) => setDraftCell(ci, e.target.value)}
-                          className="h-8 min-w-[7rem]"
-                          aria-label={active.columns[ci]}
-                        />
-                      ) : cell === "" ? (
-                        <span className="text-muted-foreground">–</span>
-                      ) : (
-                        <span
-                          className="text-foreground"
-                          data-numeric={/^[\d.]+$/.test(cell) ? "" : undefined}
-                          title={cell.length > 60 ? cell : undefined}
-                        >
-                          {cell.length > 60 ? cell.slice(0, 60) + "…" : cell}
-                        </span>
-                      )}
-                    </TableCell>
-                  ))}
+                  {cells.map((cell, ci) => {
+                    // The cell's editor matches its field type (the same read used
+                    // by the multi-box editor): a boolean shows a Yes/No toggle, a
+                    // *_date a date picker, an all-numeric column a number box, and
+                    // everything else a text box — so a field can't be typed with a
+                    // value its type wouldn't allow.
+                    const kind = fieldKind(ci);
+                    return (
+                      <TableCell key={ci} className={cn(ci === 0 && tab !== "field-map" && "pl-5")}>
+                        {kind === "boolean" ? (
+                          // A boolean reads as a checkbox in both states, disabled
+                          // until the row is being edited — like the is_active cell.
+                          <Checkbox
+                            checked={cell === "1"}
+                            disabled={!isEdit}
+                            onCheckedChange={(v) => setDraftCell(ci, v === true ? "1" : "0")}
+                            aria-label={active.columns[ci]}
+                          />
+                        ) : isEdit ? (
+                          <Input
+                            type={kind === "date" ? "date" : kind === "number" ? "number" : "text"}
+                            inputMode={kind === "number" ? "decimal" : undefined}
+                            value={cell}
+                            onChange={(e) => setDraftCell(ci, e.target.value)}
+                            className={cn("h-8", kind === "date" ? "min-w-[9rem]" : "min-w-[7rem]")}
+                            aria-label={active.columns[ci]}
+                          />
+                        ) : cell === "" ? (
+                          <span className="text-muted-foreground">–</span>
+                        ) : (
+                          <span
+                            className="text-foreground"
+                            data-numeric={/^[\d.]+$/.test(cell) ? "" : undefined}
+                            title={cell.length > 60 ? cell : undefined}
+                          >
+                            {cell.length > 60 ? cell.slice(0, 60) + "…" : cell}
+                          </span>
+                        )}
+                      </TableCell>
+                    );
+                  })}
                   <TableCell className="sticky right-0 z-10 bg-card shadow-[inset_1px_0_0_var(--border)]">
                     <div className="flex items-center gap-0.5">
                       <RowAction icon={FileText} label={`View ${nameOf(i)}`} onClick={() => setViewIdx(i)} />
