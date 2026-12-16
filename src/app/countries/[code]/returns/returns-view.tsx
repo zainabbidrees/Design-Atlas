@@ -118,6 +118,7 @@ import {
   Globe,
   FileText,
   CircleAlert,
+  Undo2,
   PanelRight,
 } from "lucide-react";
 
@@ -172,6 +173,10 @@ type Row = {
   freqNote?: string;
   isDefault: 0 | 1;
   deadline: string | null; // null → "Set deadline"
+  /** Which of the row's deadlines (0-based index into the "·"-joined deadline
+   *  string) is the default — the one the column highlights and the drawer badges.
+   *  Absent = the first, the standing assumption before a default was chosen. */
+  defaultDeadline?: number;
   deadlineNote?: string;
   weekendRule?: string; // how weekends count when the deadline is a working-day count
   deadlineShift?: string; // what happens when the deadline lands on a non-working day
@@ -805,6 +810,7 @@ export function ReturnTypesView({ code }: { code: string }) {
       nwd: number | null;
       offsetStages: OffsetStages;
       isDefault: boolean;
+      defaultDeadline: number;
       applyOffsetToOthers: boolean;
     },
   ) {
@@ -822,6 +828,7 @@ export function ReturnTypesView({ code }: { code: string }) {
             nwd: data.nwd,
             offsetStages: data.offsetStages,
             isDefault: data.isDefault ? 1 : 0,
+            defaultDeadline: data.defaultDeadline,
           };
         if (data.applyOffsetToOthers && offsetTotal(r.offsetStages) === 0)
           return { ...r, offsetStages: { ...data.offsetStages } };
@@ -1117,6 +1124,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                           {r.deadline ? (
                             <DeadlineCell
                               deadline={r.deadline}
+                              defaultIndex={r.defaultDeadline ?? 0}
                               deadlineNote={r.deadlineNote}
                               nextDue={r.nextDue}
                             />
@@ -1470,7 +1478,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                   <div className="flex items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-3">
                     <span className="flex items-center gap-2">
                       <span className="text-sm font-semibold text-foreground">Deadline {i + 1}</span>
-                      {i === 0 && (
+                      {i === (deadlinesRow?.defaultDeadline ?? 0) && (
                         <span className="rounded-full bg-background px-2 py-0.5 text-[11px] font-medium text-foreground ring-1 ring-inset ring-border">
                           Default
                         </span>
@@ -1807,50 +1815,30 @@ function RowDeleteDialog({
   );
 }
 
-/* The filing-deadline note is long, so it hides behind a chevron beside the
-   value — the value and next-due stay visible, the detail expands on demand. */
+/* The filing-deadline column shows just the (default) deadline value and the
+   next-due date. The full per-deadline detail lives in the eye-icon drawer, so
+   the column stays a plain read — no inline expander. */
 function DeadlineCell({
   deadline,
-  deadlineNote,
+  defaultIndex = 0,
   nextDue,
 }: {
   deadline: string;
+  /** Which of the "·"-joined deadlines is the default — the one this column shows. */
+  defaultIndex?: number;
+  /** Carried on the row and shown in the deadlines drawer; the column no longer
+   *  expands it inline, so it isn't read here. */
   deadlineNote?: string;
   nextDue?: string | null;
 }) {
-  const [showNote, setShowNote] = useState(false);
-  // A return can carry more than one deadline (joined by " · "), but the column
-  // shows only the default one — the first. The rest live in the eye-icon drawer.
+  // A return can carry more than one deadline (joined by " · "); the column shows
+  // only the default one. The rest live in the eye-icon drawer.
   const parts = deadline.split("·").map((p) => p.trim()).filter(Boolean);
-  const valueEl = (
-    <span className="whitespace-nowrap" data-numeric>
-      {parts[0] ?? deadline}
-    </span>
-  );
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="flex items-center gap-2">
-        {deadlineNote ? (
-          <button
-            type="button"
-            onClick={() => setShowNote((v) => !v)}
-            aria-expanded={showNote}
-            aria-label={showNote ? `Hide deadline detail` : `Show deadline detail`}
-            className="group -mx-1 inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
-          >
-            {valueEl}
-            <ChevronRight
-              className={`size-4 shrink-0 text-muted-foreground transition-transform group-hover:text-primary ${showNote ? "rotate-90" : ""}`}
-              aria-hidden
-            />
-          </button>
-        ) : (
-          <span className="text-foreground">{valueEl}</span>
-        )}
+      <span className="whitespace-nowrap text-foreground" data-numeric>
+        {parts[defaultIndex] ?? parts[0] ?? deadline}
       </span>
-      {deadlineNote && showNote && (
-        <span className="text-[13px] text-muted-foreground">{deadlineNote}</span>
-      )}
       {nextDue && (
         <span className="mt-0.5 whitespace-nowrap text-[13px] font-medium text-foreground">
           Next due <span data-numeric>{nextDue}</span>
@@ -2163,6 +2151,11 @@ function DeadlineModelCard({
   open,
   onToggle,
   onDelete,
+  isDefault,
+  defaultChosen,
+  showDefaultControl,
+  onSetDefault,
+  onClearDefault,
   manualOffset = false,
 }: {
   idBase: string;
@@ -2174,6 +2167,16 @@ function DeadlineModelCard({
   /** Only passed for a deadline added in this session and not yet saved — a saved
    *  deadline can't be deleted, so it gets no handler and no trash button. */
   onDelete?: () => void;
+  /** Is this the card currently chosen as the default deadline. */
+  isDefault: boolean;
+  /** Has any card been chosen as default — when true, only the default card shows
+   *  its (Undo) control and the rest show none. */
+  defaultChosen: boolean;
+  /** Whether to show the set/undo control at all — hidden when there's a single
+   *  deadline (it's default by necessity, nothing to choose). */
+  showDefaultControl: boolean;
+  onSetDefault: () => void;
+  onClearDefault: () => void;
   manualOffset?: boolean;
 }) {
   // Months are uncapped; days take a max.
@@ -2195,7 +2198,18 @@ function DeadlineModelCard({
         0,
       );
       const max = Math.max(0, windowDays - others);
-      if (Number(v) > max) v = String(max);
+      // The stages still can't total more than the deadline window, but don't
+      // silently rewrite what was typed — cap it and say why, so the number
+      // jumping back isn't a mystery.
+      if (Number(v) > max) {
+        v = String(max);
+        const label = OFFSET_STAGES.find((s) => s.key === key)?.label ?? "This stage";
+        const days = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
+        toast.error(`${label} can't go past ${days(max)}`, {
+          id: `offset-cap-${idBase}-${key}`,
+          description: `The stages share the ${windowDays}-day deadline window${eopPreview ? ` (${eopPreview})` : ""}. The other stages already use ${days(others)}, so ${days(max)} ${max === 1 ? "is" : "are"} left here — lower another stage to add more.`,
+        });
+      }
     }
     onChange({ ...model, offset: { ...model.offset, [key]: v } });
   };
@@ -2203,7 +2217,8 @@ function DeadlineModelCard({
 
   return (
     <div className="rounded-lg border border-border">
-      {/* card header — chevron collapses the card; the first deadline is default.
+      {/* card header — chevron collapses the card; the Default badge marks the
+          chosen default and the control to its right sets/undoes that choice.
           A not-yet-saved deadline also carries a trash button on the right. */}
       <div className="flex w-full items-center gap-2 px-4 py-3">
         <button
@@ -2217,8 +2232,8 @@ function DeadlineModelCard({
             aria-hidden
           />
           <span className="shrink-0 text-sm font-medium text-foreground">Deadline {index + 1}</span>
-          {index === 0 && (
-            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
+          {isDefault && (
+            <span className="shrink-0 rounded-full bg-brand-quiet px-2 py-0.5 text-[11px] font-medium text-primary">
               Default
             </span>
           )}
@@ -2226,6 +2241,31 @@ function DeadlineModelCard({
             <span className="truncate text-[13px] text-muted-foreground">{modelSummary(model)}</span>
           )}
         </button>
+        {/* Set-as-default / Undo control. Once a card is default, only that card
+            keeps its (Undo) control; the rest show nothing until it's undone. */}
+        {showDefaultControl && isDefault && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onClearDefault}
+            className="shrink-0 text-muted-foreground"
+          >
+            <Undo2 className="size-3.5" aria-hidden />
+            Undo
+          </Button>
+        )}
+        {showDefaultControl && !isDefault && !defaultChosen && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onSetDefault}
+            className="shrink-0"
+          >
+            Set as default
+          </Button>
+        )}
         {onDelete && (
           <Button
             type="button"
@@ -2384,6 +2424,8 @@ function DeadlineModelCards({
   onModelsChange,
   lockedCount = 0,
   manualOffset = false,
+  defaultIndex: defaultIndexProp,
+  onDefaultIndexChange,
 }: {
   idBase: string;
   models: DeadlineModel[];
@@ -2392,9 +2434,24 @@ function DeadlineModelCards({
    *  this index on were added in this session and carry a trash button. */
   lockedCount?: number;
   manualOffset?: boolean;
+  /** Which deadline is the default. Pass both to control it (so the choice can be
+   *  saved); omit them and the component tracks it internally. null = none chosen. */
+  defaultIndex?: number | null;
+  onDefaultIndexChange?: (next: number | null) => void;
 }) {
   // Only one card is open at a time; start with the first expanded.
   const [openIndex, setOpenIndex] = useState<number | null>(models.length ? 0 : null);
+  // Which deadline is the default. Research hands over the first as default; the
+  // user can move it to another card or undo it entirely (null = none chosen, so
+  // every card offers "Set as default" again). Controlled when the parent passes
+  // onDefaultIndexChange (so it can persist the choice), internal otherwise.
+  const [internalDefault, setInternalDefault] = useState<number | null>(models.length ? 0 : null);
+  const controlled = onDefaultIndexChange !== undefined;
+  const defaultIndex = controlled ? defaultIndexProp ?? null : internalDefault;
+  const setDefaultIndex = (next: number | null) => {
+    if (controlled) onDefaultIndexChange(next);
+    else setInternalDefault(next);
+  };
   // When a card is appended, open it and collapse the rest.
   const prevLen = useRef(models.length);
   useEffect(() => {
@@ -2412,6 +2469,12 @@ function DeadlineModelCards({
       if (i === cur) return models.length - 1 > 0 ? Math.max(0, i - 1) : null;
       return cur;
     });
+    // Keep the default pointing at the same card; removing the default card
+    // leaves no default (the user re-picks one).
+    if (defaultIndex !== null) {
+      if (i < defaultIndex) setDefaultIndex(defaultIndex - 1);
+      else if (i === defaultIndex) setDefaultIndex(null);
+    }
   };
 
   return (
@@ -2428,6 +2491,13 @@ function DeadlineModelCards({
           // A card is deletable only when it's one added this session (index at or
           // past the saved count) and at least one card would remain.
           onDelete={i >= lockedCount && models.length > 1 ? () => remove(i) : undefined}
+          isDefault={defaultIndex === i}
+          defaultChosen={defaultIndex !== null}
+          // With a single deadline there's nothing to choose — it's default by
+          // necessity, so the set/undo control is hidden.
+          showDefaultControl={models.length > 1}
+          onSetDefault={() => setDefaultIndex(i)}
+          onClearDefault={() => setDefaultIndex(null)}
           manualOffset={manualOffset}
         />
       ))}
@@ -2686,6 +2756,7 @@ function EditRowDialog({
     nwd: number | null;
     offsetStages: OffsetStages;
     isDefault: boolean;
+    defaultDeadline: number;
     applyOffsetToOthers: boolean;
   }) => void;
 }) {
@@ -2703,6 +2774,11 @@ function EditRowDialog({
       deadlineShift: row?.deadlineShift,
       offset: row?.offsetStages,
     }),
+  );
+  // Which deadline is the default — seeded from the row (first if it never set one),
+  // controlled here so the choice is saved and reflected in the column and drawer.
+  const [defaultIndex, setDefaultIndex] = useState<number | null>(
+    () => row?.defaultDeadline ?? 0,
   );
   // The deadlines the row opened with are already saved, so they can't be deleted;
   // only ones added in this session can. Frozen at the initial seeded count.
@@ -2750,6 +2826,10 @@ function EditRowDialog({
         submit: num(first.offset.submit),
       },
       isDefault,
+      // Clamp to the deadlines that survive, and fall back to the first when the
+      // user left no default chosen — the column and drawer always show one.
+      defaultDeadline:
+        defaultIndex !== null && defaultIndex < models.length ? defaultIndex : 0,
       applyOffsetToOthers: false,
     });
   }
@@ -2802,6 +2882,8 @@ function EditRowDialog({
             <DeadlineModelCards
               idBase="er-dl"
               models={models}
+              defaultIndex={defaultIndex}
+              onDefaultIndexChange={setDefaultIndex}
               onModelsChange={setModels}
               lockedCount={lockedCount}
               manualOffset
