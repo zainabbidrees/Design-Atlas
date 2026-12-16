@@ -11,7 +11,6 @@ import {
   FileSpreadsheet,
   Pencil,
   Copy,
-  Rows3,
   Trash2,
   Plus,
   Search,
@@ -107,7 +106,6 @@ import {
   ColumnFilterHeader,
   columnFacets,
   matchesColumnFilters,
-  valueLabel,
 } from "@/components/column-filter";
 import { useWizardData, applyOverlay } from "@/lib/wizard-data";
 import { EmptyState } from "@/components/states/empty-state";
@@ -716,18 +714,20 @@ export function RulesView({ country }: { country: Country }) {
                 Save changes
               </Button>
               {/* An incomplete box blocks the step — the expert can't send a
-                  half-filled mapping for approval. The message says how many and
-                  points back to the field map. */}
-              {incompleteCount > 0 && !review && (
-                <span className="flex items-center gap-1.5 text-[13px] font-medium text-destructive">
-                  <TriangleAlert className="size-4 shrink-0" aria-hidden />
-                  {incompleteCount} {incompleteCount === 1 ? "box is" : "boxes are"} missing required
-                  fields
-                </span>
-              )}
+                  half-filled mapping for approval. Trying to continue while any box
+                  is incomplete pops an error toast (consistent with this step's other
+                  validation), rather than an inline banner. */}
               <Button
-                onClick={() => setApproveOpen(true)}
-                disabled={incompleteCount > 0 && !review}
+                onClick={() => {
+                  if (incompleteCount > 0 && !review) {
+                    toast.error(
+                      `${incompleteCount} ${incompleteCount === 1 ? "box is" : "boxes are"} missing required fields`,
+                      { description: "Fill every parameter before you can continue." },
+                    );
+                    return;
+                  }
+                  setApproveOpen(true);
+                }}
               >
                 Continue <ArrowRight />
               </Button>
@@ -1555,19 +1555,13 @@ function BoxMappingCard({
   const [confIdx, setConfIdx] = React.useState<number | null>(null);
   // Per-column value filters, keyed by column index (reset when the view changes).
   const [colFilters, setColFilters] = React.useState<Record<number, Set<string>>>({});
-  // The "apply this row to all filtered rows" confirm. It's a bulk overwrite, so
-  // the dialog spells out exactly what changes and the Apply button stays locked
-  // behind an explicit acknowledgement (applyConfirm) — no two-click accidents.
-  const [applyOpen, setApplyOpen] = React.useState(false);
-  const [applyConfirm, setApplyConfirm] = React.useState(false);
   // A persistent way back from the last bulk change — a banner stays above the
   // table (not just a fleeting toast) until it's undone, dismissed, or superseded
-  // by any other edit. Scoped to the tab+return-type it happened on; `note` is what
-  // the banner says (apply-to-filtered vs. multi-box edit).
+  // by any other edit. Scoped to the tab+return-type it happened on.
   const [lastBulk, setLastBulk] = React.useState<{ key: string; prev: string[][]; count: number; note: string } | null>(null);
   // Multi-box editing: the set of selected field-map rows (by index) and the
-  // "set these fields on all of them" dialog. One box at a time stays the norm;
-  // this is for changing many at once. (Zainab.)
+  // "set one field on all of them" dialog. One box at a time stays the norm; this
+  // is for setting a single field across many boxes at once. (Zainab.)
   const [selected, setSelected] = React.useState<Set<number>>(new Set());
   const [bulkEditOpen, setBulkEditOpen] = React.useState(false);
   const [bulkAssign, setBulkAssign] = React.useState<{ col: number; value: string }[]>([
@@ -1757,7 +1751,7 @@ function BoxMappingCard({
   function commit(next: string[][]) {
     setOverrides((o) => ({ ...o, [key]: next }));
     // Any fresh edit invalidates the last bulk snapshot, so its undo banner can't
-    // revert changes made after it. applyToFiltered re-arms it right after.
+    // revert changes made after it. A bulk edit re-arms it right after.
     setLastBulk(null);
   }
   function startEdit(i: number) {
@@ -1887,53 +1881,6 @@ function BoxMappingCard({
     setPage(0);
   }
 
-  // The rows "Apply to all filtered" would write to — every filtered row but the
-  // one being edited (which is the source).
-  const applyTargets = editing === null ? [] : filtered.filter(({ i }) => i !== editing);
-  // The source row split for the confirm dialog's preview: the fields that carry a
-  // value (copied onto every target) and the blank ones (which CLEAR the same field
-  // on every target — the behaviour that surprised people). Names are never touched.
-  const applyFields =
-    editing === null
-      ? { set: [] as { col: string; value: string }[], clears: [] as string[] }
-      : active.columns.reduce(
-          (acc, col, ci) => {
-            if (ci === nameIdx) return acc;
-            const v = (draft[ci] ?? "").trim();
-            if (v === "") acc.clears.push(col);
-            else acc.set.push({ col, value: v });
-            return acc;
-          },
-          { set: [] as { col: string; value: string }[], clears: [] as string[] },
-        );
-
-  /** Copies the row being edited into every other filtered row, keeping each
-   *  row's own name so they stay distinct. The edit itself is saved too. */
-  function applyToFiltered() {
-    if (editing === null) return;
-    const source = draft;
-    const targets = new Set(applyTargets.map(({ i }) => i));
-    const prev = baseRows;
-    const next = baseRows.map((r, idx) => {
-      if (idx === editing) return source;
-      if (!targets.has(idx)) return r;
-      return r.map((cell, ci) => (ci === nameIdx ? cell : (source[ci] ?? cell)));
-    });
-    commit(next);
-    setEditing(null);
-    setApplyOpen(false);
-    setApplyConfirm(false);
-    const n = targets.size;
-    // Arm the persistent undo banner (commit cleared it) so there's a way back that
-    // outlives the toast.
-    setLastBulk({ key, prev, count: n, note: `Overwrote ${n} ${n === 1 ? "row" : "rows"} with another row’s values.` });
-    toast.success(`Overwrote ${n} ${n === 1 ? "row" : "rows"}`, {
-      description: "The filtered rows now match this one — each keeps its own name.",
-      icon: finDone,
-      action: { label: "Undo", onClick: () => commit(prev) },
-    });
-  }
-
   // ── Multi-box editing ──────────────────────────────────────────────────────────
   // Columns you can set in bulk — everything except the name (each box keeps its
   // own) and the derived is_required flag.
@@ -1965,7 +1912,7 @@ function BoxMappingCard({
     setBulkAssign([{ col: bulkEditableCols[0]?.ci ?? -1, value: "" }]);
     setBulkEditOpen(true);
   }
-  /** Sets the chosen field(s) on every selected box at once, with a persistent undo. */
+  /** Sets the chosen field on every selected box at once, with a persistent undo. */
   function applyBulkEdit() {
     const assigns = bulkAssign.filter((a) => a.col >= 0);
     if (selected.size === 0 || assigns.length === 0) return;
@@ -2068,18 +2015,6 @@ function BoxMappingCard({
                 aria-label="Search rows"
               />
             </div>
-            {/* Copy the row being edited into every other filtered row — set one
-                up, filter to the group it should match, then apply it to them all. */}
-            {editing !== null && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setApplyOpen(true)}
-                disabled={applyTargets.length === 0}
-              >
-                <Rows3 /> Apply to all filtered
-              </Button>
-            )}
             <Button variant="outline" size="sm" onClick={() => setExportOpen(true)}>
               <Download /> Export
             </Button>
@@ -2111,28 +2046,6 @@ function BoxMappingCard({
           </div>
         </div>
       </div>
-
-      {/* Incomplete boxes block the step. The error names how many and offers a
-          one-click filter to just those boxes so they're quick to finish. */}
-      {tab === "field-map" && fmIncompleteCount > 0 && (
-        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-2.5 text-[13px] text-destructive">
-          <TriangleAlert className="size-4 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1">
-            {fmIncompleteCount} {fmIncompleteCount === 1 ? "box is" : "boxes are"} missing required
-            fields. Fill every parameter before you can continue.
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setShowIncompleteOnly((v) => !v);
-              setPage(0);
-            }}
-          >
-            {showIncompleteOnly ? "Show all boxes" : "Show incomplete"}
-          </Button>
-        </div>
-      )}
 
       {/* Persistent way back from the last bulk overwrite — stays until undone,
           dismissed, or replaced by any other edit, so a bulk change is never a
@@ -2559,82 +2472,6 @@ function BoxMappingCard({
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Apply the edited row to every other filtered row. */}
-      <AlertDialog
-        open={applyOpen}
-        onOpenChange={(o) => {
-          setApplyOpen(o);
-          if (!o) setApplyConfirm(false);
-        }}
-      >
-        <AlertDialogContent className="gap-5 p-6 data-[size=default]:sm:max-w-xl">
-          <AlertDialogHeader className="gap-3">
-            <div className="flex items-center gap-3">
-              <TriangleAlert className="size-9 shrink-0 text-attention-foreground" aria-hidden />
-              <AlertDialogTitle className="text-xl">
-                Overwrite {applyTargets.length} other{" "}
-                {applyTargets.length === 1 ? "row" : "rows"} with the values from &ldquo;
-                {(draft[nameIdx] ?? "").trim() || "this row"}&rdquo;?
-              </AlertDialogTitle>
-            </div>
-            <AlertDialogDescription className="text-[15px] leading-relaxed">
-              Every other row that matches your current filter will be changed to carry this
-              row&rsquo;s field values. Each row keeps its own name — everything else below is
-              replaced. This is a bulk change, but you can undo it afterwards.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-
-          {/* Spell out exactly what lands on those rows, so it's never a mystery. */}
-          <div className="max-h-56 overflow-y-auto rounded-lg border border-border bg-muted/30 p-3 text-sm">
-            {applyFields.set.length > 0 && (
-              <div className="flex flex-col gap-1.5">
-                <p className="text-xs font-medium text-muted-foreground">
-                  These fields will be set on all {applyTargets.length}{" "}
-                  {applyTargets.length === 1 ? "row" : "rows"}:
-                </p>
-                {applyFields.set.map(({ col, value }) => (
-                  <div key={col} className="flex items-baseline justify-between gap-3">
-                    <span className="shrink-0 text-muted-foreground" data-numeric>
-                      {col}
-                    </span>
-                    <span className="min-w-0 truncate text-right font-medium text-foreground" title={valueLabel(value)}>
-                      {valueLabel(value)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-            {applyFields.clears.length > 0 && (
-              <p className={cn("text-[13px] text-attention-foreground", applyFields.set.length > 0 && "mt-3 border-t border-border pt-3")}>
-                <span className="font-medium">{applyFields.clears.length}</span>{" "}
-                {applyFields.clears.length === 1 ? "field is" : "fields are"} empty on this row, so{" "}
-                {applyFields.clears.length === 1 ? "it" : "they"} will be <strong>cleared</strong> on
-                those rows too: <span className="text-muted-foreground">{applyFields.clears.join(", ")}</span>
-              </p>
-            )}
-          </div>
-
-          <label className="flex cursor-pointer items-start gap-2.5 text-sm text-foreground">
-            <Checkbox
-              checked={applyConfirm}
-              onCheckedChange={(v) => setApplyConfirm(v === true)}
-              className="mt-0.5"
-            />
-            <span>
-              I understand this replaces the fields of {applyTargets.length}{" "}
-              {applyTargets.length === 1 ? "row" : "rows"}.
-            </span>
-          </label>
-
-          <AlertDialogFooter className="-mx-6 -mb-6 p-6">
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={applyToFiltered} disabled={!applyConfirm}>
-              Overwrite {applyTargets.length} {applyTargets.length === 1 ? "row" : "rows"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
       {/* Multi-box edit — set one or more fields across every selected box at once. */}
       <Dialog open={bulkEditOpen} onOpenChange={setBulkEditOpen}>
         <DialogContent className="gap-5 p-6 sm:max-w-lg">
@@ -2643,66 +2480,37 @@ function BoxMappingCard({
               Edit {selected.size} {selected.size === 1 ? "box" : "boxes"}
             </DialogTitle>
             <DialogDescription>
-              Set one or more fields on every selected box at once. Each box keeps its own name —
-              only the fields you pick change. You can undo it afterwards.
+              Set one field on every selected box at once. Each box keeps its own name —
+              only the field you pick changes. You can undo it afterwards.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-3">
-            {bulkAssign.map((a, idx) => (
-              <div key={idx} className="flex items-center gap-2">
-                <Select
-                  value={a.col >= 0 ? String(a.col) : undefined}
-                  onValueChange={(v) =>
-                    setBulkAssign((list) => list.map((x, k) => (k === idx ? { ...x, col: Number(v) } : x)))
-                  }
-                >
-                  <SelectTrigger className="w-[13rem] shrink-0">
-                    <SelectValue placeholder="Choose a field" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {bulkEditableCols.map(({ c, ci }) => (
-                      <SelectItem key={ci} value={String(ci)}>
-                        {c}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Input
-                  value={a.value}
-                  onChange={(e) =>
-                    setBulkAssign((list) => list.map((x, k) => (k === idx ? { ...x, value: e.target.value } : x)))
-                  }
-                  placeholder="New value (blank clears it)"
-                  className="flex-1"
-                  aria-label="New value"
-                />
-                {bulkAssign.length > 1 && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => setBulkAssign((list) => list.filter((_, k) => k !== idx))}
-                    aria-label="Remove this field"
-                  >
-                    <X />
-                  </Button>
-                )}
-              </div>
-            ))}
-            <div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  setBulkAssign((list) => [
-                    ...list,
-                    { col: bulkEditableCols.find((c) => !list.some((a) => a.col === c.ci))?.ci ?? -1, value: "" },
-                  ])
-                }
-                disabled={bulkAssign.length >= bulkEditableCols.length}
-              >
-                <Plus /> Add another field
-              </Button>
-            </div>
+          <div className="flex items-center gap-2">
+            <Select
+              value={bulkAssign[0]?.col >= 0 ? String(bulkAssign[0].col) : undefined}
+              onValueChange={(v) =>
+                setBulkAssign((list) => [{ ...list[0], col: Number(v) }])
+              }
+            >
+              <SelectTrigger className="w-[13rem] shrink-0">
+                <SelectValue placeholder="Choose a field" />
+              </SelectTrigger>
+              <SelectContent>
+                {bulkEditableCols.map(({ c, ci }) => (
+                  <SelectItem key={ci} value={String(ci)}>
+                    {c}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Input
+              value={bulkAssign[0]?.value ?? ""}
+              onChange={(e) =>
+                setBulkAssign((list) => [{ ...list[0], value: e.target.value }])
+              }
+              placeholder="New value (blank clears it)"
+              className="flex-1"
+              aria-label="New value"
+            />
           </div>
           <DialogFooter>
             <DialogClose asChild>

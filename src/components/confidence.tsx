@@ -13,12 +13,6 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
-import {
-  Tooltip,
-  TooltipProvider,
-  TooltipTrigger,
-  TooltipContent,
-} from "@/components/ui/tooltip";
 
 /* ── Confidence ────────────────────────────────────────────────────────────────
    One shared way to show how sure Fin is of a value it filled, used on every step
@@ -26,7 +20,8 @@ import {
    Rules Generation and the Query Builder. Three levels sit on the product's own
    meaning layer — high = settled (green), medium = attention (amber), low = risk
    (red) — and never rest on colour alone: each carries its word and a dot, with
-   the reason Fin gives on hover and to assistive tech.
+   the reason Fin gives to assistive tech and, where the badge is clickable, the
+   full breakdown on click.
 
    The level is always DERIVED from signals already in that step's data (a box's
    match state, a rule's target box, a query's shape), never an invented number —
@@ -54,12 +49,11 @@ export function confidenceLabel(level: Confidence): string {
    this one (added by hand), so no score is shown. */
 export type Scored = { level: Confidence; reason: string } | null;
 
-/* The badge: a dot + the level, tinted on the meaning layer. When `reason` is
-   given it sits behind a tooltip (hover / focus), so the score always carries its
-   "why", never a bare colour. `showLabel={false}` drops the word for tight rows,
-   keeping the dot and an accessible name. Pass `onClick` to make the pill a button
-   that opens the full scoring detail — the tooltip still shows the short "why" on
-   hover. */
+/* The badge: a dot + the level, tinted on the meaning layer. The `reason` rides in
+   the accessible name (no hover tooltip), so the score always carries its "why" to
+   assistive tech without a floating popup. `showLabel={false}` drops the word for
+   tight rows, keeping the dot and an accessible name. Pass `onClick` to make the
+   pill a button that opens the full scoring detail. */
 export function ConfidenceBadge({
   level,
   reason,
@@ -85,40 +79,18 @@ export function ConfidenceBadge({
     </Badge>
   );
 
-  // The focusable wrapper: a button when clickable (opens scoring detail), else a
-  // plain focusable span that exists only to anchor the tooltip.
-  const wrapClass = cn(
-    "inline-flex rounded-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-    onClick && "cursor-pointer transition-opacity hover:opacity-80",
-  );
-  const trigger = onClick ? (
+  // Not clickable → the plain badge (its accessible name still carries the "why").
+  if (!onClick) return badge;
+  // Clickable → a button that opens the full scoring detail.
+  return (
     <button
       type="button"
       onClick={onClick}
       aria-label={`${m.label} confidence — see how I scored this`}
-      className={wrapClass}
+      className="inline-flex cursor-pointer rounded-4xl outline-none transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring/50"
     >
       {badge}
     </button>
-  ) : (
-    <span tabIndex={0} className={wrapClass}>
-      {badge}
-    </span>
-  );
-
-  if (!reason) return onClick ? trigger : badge;
-  return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-        <TooltipContent className="max-w-xs text-left leading-relaxed">
-          <span className="font-semibold">{m.label} confidence</span> — {reason}
-          {onClick && (
-            <span className="mt-1 block text-muted-foreground">Click for the full breakdown.</span>
-          )}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
   );
 }
 
