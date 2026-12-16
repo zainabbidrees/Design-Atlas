@@ -233,6 +233,17 @@ const DEFAULT_RECT: BoxRect = { x1: 35, y1: 45, x2: 65, y2: 55 };
 const finDone = <Fin state="done" size={18} decorative className="text-settled" />;
 const finWorking = <Fin state="working" size={18} decorative className="text-primary" />;
 
+/* Field-map columns that hold a 0/1 boolean — the bulk editor shows these as a
+   Yes/No toggle (like the is_active cell), rather than a free-text box. Other
+   kinds are read from the key/data: *_date → date, all-numeric → number, else
+   text. The `is_*` columns are caught by prefix; these are the rest. */
+const BOOLEAN_BOX_KEYS = new Set([
+  "is_active", "is_calculated", "is_list", "is_rounded", "is_condition_checked",
+  "is_non_numerical", "is_editable", "is_mask", "is_required",
+  "convert_to_positive", "accepts_values_from_list", "client_can_set_default_value",
+  "mandatory_for_txt_xml", "trigger_numerical_calculation",
+]);
+
 /* ── Status → pill classes (mapped = green, look = amber, nomatch = red) ─────── */
 
 function pillClasses(s: Status) {
@@ -1887,6 +1898,21 @@ function BoxMappingCard({
   const bulkEditableCols = active.columns
     .map((c, ci) => ({ c, ci }))
     .filter(({ c, ci }) => ci !== nameIdx && c !== "is_required");
+  // What kind of input a bulk value needs, read from the chosen column so the
+  // value field matches the field's type (boolean toggle / date / number / text).
+  // For the field map the column label IS the key, so we read it straight.
+  type FieldKind = "boolean" | "date" | "number" | "text";
+  const fieldKind = (ci: number): FieldKind => {
+    const key = active.columns[ci] ?? "";
+    if (BOOLEAN_BOX_KEYS.has(key) || /^is_/.test(key)) return "boolean";
+    if (/_date$/.test(key)) return "date";
+    const vals = baseRows.map((r) => (r[ci] ?? "").trim()).filter(Boolean);
+    if (vals.length > 0 && vals.every((v) => /^-?\d+(\.\d+)?$/.test(v))) return "number";
+    return "text";
+  };
+  // A sensible starting value for a freshly-picked field: booleans default to "0"
+  // (an explicit No), everything else to empty (which clears the field on apply).
+  const defaultFor = (ci: number) => (ci >= 0 && fieldKind(ci) === "boolean" ? "0" : "");
   // The filtered rows' indices, for the header "select all" box.
   const filteredIdxs = filtered.map(({ i }) => i);
   const allFilteredSelected =
@@ -1909,7 +1935,8 @@ function BoxMappingCard({
     });
   }
   function openBulkEdit() {
-    setBulkAssign([{ col: bulkEditableCols[0]?.ci ?? -1, value: "" }]);
+    const first = bulkEditableCols[0]?.ci ?? -1;
+    setBulkAssign([{ col: first, value: defaultFor(first) }]);
     setBulkEditOpen(true);
   }
   /** Sets the chosen field on every selected box at once, with a persistent undo. */
@@ -2487,9 +2514,12 @@ function BoxMappingCard({
           <div className="flex items-center gap-2">
             <Select
               value={bulkAssign[0]?.col >= 0 ? String(bulkAssign[0].col) : undefined}
-              onValueChange={(v) =>
-                setBulkAssign((list) => [{ ...list[0], col: Number(v) }])
-              }
+              onValueChange={(v) => {
+                const ci = Number(v);
+                // Picking a new field resets the value to that type's default, so a
+                // boolean never carries a stale text value, and vice versa.
+                setBulkAssign([{ col: ci, value: defaultFor(ci) }]);
+              }}
             >
               <SelectTrigger className="w-[13rem] shrink-0">
                 <SelectValue placeholder="Choose a field" />
@@ -2502,15 +2532,64 @@ function BoxMappingCard({
                 ))}
               </SelectContent>
             </Select>
-            <Input
-              value={bulkAssign[0]?.value ?? ""}
-              onChange={(e) =>
-                setBulkAssign((list) => [{ ...list[0], value: e.target.value }])
+            {/* The value input matches the chosen field's type. */}
+            {(() => {
+              const col = bulkAssign[0]?.col ?? -1;
+              const value = bulkAssign[0]?.value ?? "";
+              const setVal = (nv: string) => setBulkAssign((list) => [{ ...list[0], value: nv }]);
+              if (col < 0) {
+                return (
+                  <Input disabled placeholder="Choose a field first" className="flex-1" aria-label="New value" />
+                );
               }
-              placeholder="New value (blank clears it)"
-              className="flex-1"
-              aria-label="New value"
-            />
+              const kind = fieldKind(col);
+              if (kind === "boolean") {
+                const on = value === "1";
+                return (
+                  <label className="flex h-9 flex-1 cursor-pointer items-center gap-2 rounded-md border border-input bg-background px-3 text-sm">
+                    <Checkbox
+                      checked={on}
+                      onCheckedChange={(v) => setVal(v === true ? "1" : "0")}
+                      aria-label="New value"
+                    />
+                    <span className="text-foreground">{on ? "Yes (1)" : "No (0)"}</span>
+                  </label>
+                );
+              }
+              if (kind === "date") {
+                return (
+                  <Input
+                    type="date"
+                    value={value}
+                    onChange={(e) => setVal(e.target.value)}
+                    className="flex-1"
+                    aria-label="New value"
+                  />
+                );
+              }
+              if (kind === "number") {
+                return (
+                  <Input
+                    type="number"
+                    inputMode="decimal"
+                    value={value}
+                    onChange={(e) => setVal(e.target.value)}
+                    placeholder="New value (blank clears it)"
+                    className="flex-1"
+                    aria-label="New value"
+                  />
+                );
+              }
+              return (
+                <Input
+                  value={value}
+                  onChange={(e) => setVal(e.target.value)}
+                  placeholder="New value (blank clears it)"
+                  className="flex-1"
+                  aria-label="New value"
+                />
+              );
+            })()}
           </div>
           <DialogFooter>
             <DialogClose asChild>
