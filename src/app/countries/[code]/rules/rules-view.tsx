@@ -1833,6 +1833,22 @@ function BoxMappingCard({
   const uniqueNames = tab === "field-map";
   const nameTaken = (name: string, exceptIdx: number) =>
     baseRows.some((r, idx) => idx !== exceptIdx && (r[nameIdx] ?? "").trim() === name.trim());
+  // Live validation for the box-name cell — the field map's one identifier column.
+  // A box name must be code-safe (letters, numbers, underscores), unique, and set.
+  // An "error" blocks the save (saveEdit re-checks it); a "warn" (empty) only flags
+  // the box as incomplete. Other tabs legitimately repeat names, so they're exempt.
+  const nameCellError = (
+    name: string,
+    idx: number | null,
+  ): { kind: "error" | "warn"; msg: string } | null => {
+    if (!uniqueNames) return null;
+    const v = name.trim();
+    if (v === "") return { kind: "warn", msg: "Box name is required" };
+    if (!/^[A-Za-z0-9_]+$/.test(v))
+      return { kind: "error", msg: "Letters, numbers and underscores only — no spaces or symbols" };
+    if (idx !== null && nameTaken(v, idx)) return { kind: "error", msg: "Another box already uses this name" };
+    return null;
+  };
   /** The next free `${stem}_copyN` for a duplicated box, so copies never collide. */
   function uniqueCopyName(sourceName: string): string {
     const stem = sourceName.trim().replace(/_copy\d*$/, "");
@@ -2330,14 +2346,44 @@ function BoxMappingCard({
                             aria-label={active.columns[ci]}
                           />
                         ) : isEdit ? (
-                          <Input
-                            type={kind === "date" ? "date" : kind === "number" ? "number" : "text"}
-                            inputMode={kind === "number" ? "decimal" : undefined}
-                            value={cell}
-                            onChange={(e) => setDraftCell(ci, e.target.value)}
-                            className={cn("h-8", kind === "date" ? "min-w-[9rem]" : "min-w-[7rem]")}
-                            aria-label={active.columns[ci]}
-                          />
+                          (() => {
+                            // The name cell validates live (code-safe, unique, set),
+                            // so a bad value is flagged as you type — not only via a
+                            // toast when you hit Save.
+                            const err = ci === nameIdx ? nameCellError(cell, editing) : null;
+                            return (
+                              <div className="flex min-w-[7rem] flex-col gap-1">
+                                <Input
+                                  type={kind === "date" ? "date" : kind === "number" ? "number" : "text"}
+                                  inputMode={kind === "number" ? "decimal" : undefined}
+                                  value={cell}
+                                  onChange={(e) => setDraftCell(ci, e.target.value)}
+                                  aria-invalid={err?.kind === "error" || undefined}
+                                  aria-describedby={err ? `cell-err-${i}-${ci}` : undefined}
+                                  className={cn(
+                                    "h-8",
+                                    kind === "date" ? "min-w-[9rem]" : "min-w-[7rem]",
+                                    err?.kind === "warn" && "border-attention",
+                                  )}
+                                  aria-label={active.columns[ci]}
+                                />
+                                {err && (
+                                  <span
+                                    id={`cell-err-${i}-${ci}`}
+                                    className={cn(
+                                      "flex items-start gap-1 text-[11px] leading-tight",
+                                      err.kind === "error"
+                                        ? "text-risk-foreground"
+                                        : "text-attention-foreground",
+                                    )}
+                                  >
+                                    <TriangleAlert className="mt-px size-3 shrink-0" aria-hidden />
+                                    {err.msg}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()
                         ) : cell === "" ? (
                           <span className="text-muted-foreground">–</span>
                         ) : (
