@@ -507,6 +507,9 @@ export function RulesView({ country }: { country: Country }) {
   // always fills; while any is incomplete, Continue is blocked — the step can't be
   // sent for approval with a half-filled box. (Zainab: an error must stop progress.)
   const [incompleteCount, setIncompleteCount] = React.useState(0);
+  // Bumped when Continue is blocked by an incomplete box — the box table watches
+  // it to open its "which fields are missing" modal (it holds the per-box detail).
+  const [revealIncomplete, setRevealIncomplete] = React.useState(0);
   const [approveOpen, setApproveOpen] = React.useState(false);
 
   // Build the annotated forms at runtime so they reflect the expert's Step-3 forms
@@ -692,6 +695,7 @@ export function RulesView({ country }: { country: Country }) {
                 setOverrides={setTableOverrides}
                 onAddBox={() => setAddBox({ page: null })}
                 onIncomplete={setIncompleteCount}
+                revealIncomplete={revealIncomplete}
               />
 
               {/* Mandatory fields — its own card, decoupled from the return-type
@@ -730,11 +734,11 @@ export function RulesView({ country }: { country: Country }) {
                   validation), rather than an inline banner. */}
               <Button
                 onClick={() => {
+                  // An incomplete box opens the box table's "missing fields" modal
+                  // (which names each box's gaps and jumps to them), rather than a
+                  // bare toast that can't say which fields are missing or where.
                   if (incompleteCount > 0 && !review) {
-                    toast.error(
-                      `${incompleteCount} ${incompleteCount === 1 ? "box is" : "boxes are"} missing required fields`,
-                      { description: "Fill every parameter before you can continue." },
-                    );
+                    setRevealIncomplete((n) => n + 1);
                     return;
                   }
                   setApproveOpen(true);
@@ -1536,6 +1540,7 @@ function BoxMappingCard({
   setOverrides,
   onAddBox,
   onIncomplete,
+  revealIncomplete,
 }: {
   returnType: string;
   // The onboarded country's ISO code, shown in the iso_code column (the source
@@ -1551,10 +1556,18 @@ function BoxMappingCard({
   // Reports up how many field-map boxes are missing a required field, so the
   // footer's Continue blocks until they're all filled in.
   onIncomplete: (n: number) => void;
+  // Bumped by the footer's Continue when it's blocked — opens the modal that
+  // names each incomplete box's missing fields and jumps to them.
+  revealIncomplete: number;
 }) {
+  const cardRef = React.useRef<HTMLDivElement>(null);
   const [filter, setFilter] = React.useState("");
   // Narrow the field map to just the boxes missing a required field.
   const [showIncompleteOnly, setShowIncompleteOnly] = React.useState(false);
+  // The "which fields are missing" modal, and a nonce that, once the field map is
+  // showing, reveals (filters + scrolls to) the incomplete boxes.
+  const [incompleteOpen, setIncompleteOpen] = React.useState(false);
+  const [pendingReveal, setPendingReveal] = React.useState(0);
   const [page, setPage] = React.useState(0);
   const [confLevels, setConfLevels] = React.useState<Set<Confidence>>(new Set());
   const [editing, setEditing] = React.useState<number | null>(null);
@@ -1711,6 +1724,51 @@ function BoxMappingCard({
   React.useEffect(() => {
     if (fmIncompleteCount === 0 && showIncompleteOnly) setShowIncompleteOnly(false);
   }, [fmIncompleteCount, showIncompleteOnly]);
+
+  // The field-map column labels (label === key), in the same order fmView builds
+  // its rows — so an index into a required/missing list names the right field.
+  const fmColumns = React.useMemo(() => {
+    const keepIdx = keptColumnIdx(BOX_COLUMNS.map((c) => c.key));
+    return [...keepIdx.map((i) => BOX_COLUMNS[i].label), "is_required"];
+  }, []);
+  const fmBoxNameIdx = fmColumns.indexOf("box_name");
+  // Each incomplete box with the exact fields it's missing — what the modal shows,
+  // so the expert sees which parameters to fill, not just a count.
+  const incompleteBoxes = fmEffective
+    .map((r, i) => ({ r, i }))
+    .filter(({ r }) => rowIncomplete(r))
+    .map(({ r, i }) => ({
+      name: (r[fmBoxNameIdx] ?? "").trim() || "Unnamed box",
+      missing: fmRequiredIdx
+        .filter((ci) => (r[ci] ?? "").trim() === "")
+        .map((ci) => fmColumns[ci] ?? ""),
+      index: i,
+    }));
+
+  // The footer's Continue bumps `revealIncomplete` when it's blocked — open the
+  // modal (once per bump) while any box is still incomplete.
+  const seenReveal = React.useRef(revealIncomplete);
+  React.useEffect(() => {
+    if (revealIncomplete > seenReveal.current) {
+      seenReveal.current = revealIncomplete;
+      if (fmIncompleteCount > 0) setIncompleteOpen(true);
+    }
+  }, [revealIncomplete, fmIncompleteCount]);
+
+  // "Take me to the fields" bumps pendingReveal and switches to the field map; once
+  // we're on it, narrow to the incomplete boxes and scroll the card into view. Runs
+  // after the tab swap's state reset, so the filter sticks.
+  React.useEffect(() => {
+    if (pendingReveal === 0 || tab !== "field-map") return;
+    setShowIncompleteOnly(true);
+    setPage(0);
+    setFilter("");
+    setConfLevels(new Set());
+    setColFilters({});
+    setSelected(new Set());
+    setPendingReveal(0);
+    cardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [pendingReveal, tab]);
 
   const q = filter.trim().toLowerCase();
   // Confidence counts + filter only apply on the field-map tab (the one with a
@@ -2014,7 +2072,7 @@ function BoxMappingCard({
   }
 
   return (
-    <div className="rounded-xl border border-border bg-card">
+    <div ref={cardRef} className="scroll-mt-28 rounded-xl border border-border bg-card">
       <div className="flex flex-col gap-4 border-b border-border p-5">
         <Tabs value={tab} onValueChange={(v) => onTab(v as TabKey)}>
           <TabsList className="flex-wrap">
@@ -2113,6 +2171,21 @@ function BoxMappingCard({
           </Button>
           <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
             Clear
+          </Button>
+        </div>
+      )}
+
+      {/* Filtered-to-incomplete notice — shown after "Take me to the fields", so
+          the narrowed table reads as deliberate and has a clear way back. */}
+      {tab === "field-map" && showIncompleteOnly && fmIncompleteCount > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-risk-edge bg-risk-quiet px-4 py-2.5 text-[13px] text-risk-foreground">
+          <TriangleAlert className="size-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">
+            Showing only the {fmIncompleteCount} {fmIncompleteCount === 1 ? "box" : "boxes"} missing
+            required fields. Fill each row&rsquo;s empty parameters, then Continue.
+          </span>
+          <Button size="sm" variant="outline" onClick={() => setShowIncompleteOnly(false)}>
+            Show all boxes
           </Button>
         </div>
       )}
@@ -2804,6 +2877,62 @@ function BoxMappingCard({
               }}
             >
               <Download /> Export {exportFormat === "csv" ? "CSV" : "Excel"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Incomplete-box gate — Continue can't send a half-filled mapping for
+          approval. Rather than a bare toast, this modal names each incomplete box
+          and the exact fields it's missing, and jumps the expert straight to them. */}
+      <Dialog open={incompleteOpen} onOpenChange={setIncompleteOpen}>
+        <DialogContent className="gap-5 p-6 sm:max-w-lg">
+          <DialogHeader>
+            <div className="flex items-center gap-3">
+              <Fin state="needs-input" size={36} className="shrink-0 text-primary" decorative />
+              <DialogTitle className="text-xl">
+                {fmIncompleteCount} {fmIncompleteCount === 1 ? "box is" : "boxes are"} missing required fields
+              </DialogTitle>
+            </div>
+            <DialogDescription className="text-[15px] leading-relaxed">
+              Every box must carry all its required fields before this step can go for
+              approval. Here&rsquo;s what&rsquo;s still empty — fill these, then continue.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="flex max-h-[18rem] flex-col gap-2.5 overflow-auto">
+            {incompleteBoxes.map((b) => (
+              <li key={b.index} className="rounded-lg border border-border bg-background p-3">
+                <div className="flex items-center gap-2">
+                  <TriangleAlert className="size-4 shrink-0 text-risk" aria-hidden />
+                  <span className="font-medium text-foreground" data-numeric>
+                    {b.name}
+                  </span>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  <span className="text-xs text-muted-foreground">Missing:</span>
+                  {b.missing.map((f) => (
+                    <Badge key={f} variant="destructive" className="font-normal" data-numeric>
+                      {f}
+                    </Badge>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="ghost">Cancel</Button>
+            </DialogClose>
+            <Button
+              onClick={() => {
+                // Switch to the field map, then let the reveal effect filter to the
+                // incomplete boxes and scroll them into view.
+                onTab("field-map");
+                setPendingReveal((n) => n + 1);
+                setIncompleteOpen(false);
+              }}
+            >
+              Take me to the fields <ArrowRight />
             </Button>
           </DialogFooter>
         </DialogContent>
