@@ -87,7 +87,7 @@ import { matchesConfidence, tallyConfidence, type Scored, type Confidence } from
 import { columnFacets, isFilterable, matchesColumnFilters, FILTER_MAX_VALUES } from "@/components/column-filter";
 import { RuleSheet, columnLetter } from "./rule-sheet";
 import { useRuleEdits, type SheetId, type ColumnType } from "./use-rule-edits";
-import { RATE_NOTES, RATES } from "./tax-rules-data";
+import { RATE_NOTES, RATES, RATES_COLUMNS } from "./tax-rules-data";
 import { FORM_SOURCE, type FormSource } from "../rules/build-annotated";
 
 type Country = { code: string; name: string };
@@ -161,15 +161,26 @@ const rateOptions = (col: string): readonly string[] | null =>
    until the mapped-box picker is wired in. */
 const isBoxColumn = (col: string): boolean => /return box|return_box_name/i.test(col);
 
+/* On the Rates sheet the validity dates don't make a rate distinct: two rates
+   with the same name, code and percentage are the same rate even when their
+   start/end dates differ — or are both blank/NUL. So the duplicate key drops the
+   date columns for rates (identified by header, so column order can shift). */
+const RATES_DATE_COLS = new Set(
+  RATES_COLUMNS.map((c, i) => (/date/i.test(c) ? i : -1)).filter((i) => i >= 0),
+);
+
 /** A row's identity for duplicate detection: two rows are the same rule when
     their cells match on every field. Each cell is trimmed and lower-cased so
     case and stray spaces don't let a repeat slip through, a percentage is read
     without its "%" so "27" and "27%" count as one, and trailing empty cells are
-    dropped so a ragged row (one padded with blanks, one not) still matches. The
-    whole key — not just the name — must match, so two rates may share a name and
-    code as long as something else (a percentage, a date) really differs. */
-function rowKey(row: readonly string[]): string {
-  const cells = row.map((c) => (c ?? "").trim().toLowerCase().replace(/%$/, ""));
+    dropped so a ragged row (one padded with blanks, one not) still matches. On
+    the Rates sheet the start/end date columns are left out, so two rates with the
+    same name, code and percentage match even if only their dates differ. */
+function rowKey(row: readonly string[], sheetId?: SheetId): string {
+  const drop = sheetId === "rates" ? RATES_DATE_COLS : null;
+  const cells = row
+    .map((c, i) => (drop?.has(i) ? null : (c ?? "").trim().toLowerCase().replace(/%$/, "")))
+    .filter((c): c is string => c !== null);
   while (cells.length > 0 && cells[cells.length - 1] === "") cells.pop();
   return cells.join("\u0001");
 }
@@ -527,15 +538,10 @@ export function BuildView({ country }: { country: Country }) {
      change from the same key `findDuplicate` uses, so the table flag, the commit
      block and the Save block all agree on what "identical" means. */
   const dupRows = React.useMemo(() => {
-    const key = (row: readonly string[]) => {
-      const cells = row.map((c) => (c ?? "").trim().toLowerCase().replace(/%$/, ""));
-      while (cells.length > 0 && cells[cells.length - 1] === "") cells.pop();
-      return cells.join("\u0001");
-    };
     const rows = edits.rows[current.id];
     const seen = new Map<string, number[]>();
     rows.forEach((row, i) => {
-      const k = key(row);
+      const k = rowKey(row, current.id);
       const group = seen.get(k);
       if (group) group.push(i);
       else seen.set(k, [i]);
@@ -632,25 +638,26 @@ export function BuildView({ country }: { country: Country }) {
     ruleName(current.rowName, edits.columns[current.id], row) || "New rule";
   const rowLabel = (r: number) => nameOf(edits.rows[current.id][r] ?? []);
 
-  /* A rule is a duplicate when another in the same sheet has the same name — on
-     the Rates sheet, where a rate is named once (case-insensitive) — or is
-     identical cell-for-cell on Sales and Purchases, where a transaction type
-     repeats but a whole rule should not. Returns the clashing row, or null. */
+  /* A rule is a duplicate when another in the same sheet shares its identity. On
+     the Rates sheet that's the same name, code and percentage (dates excluded, so
+     a repeat can't hide behind a different or blank validity date); on Sales and
+     Purchases it's identical cell-for-cell, where a transaction type repeats but a
+     whole rule should not. Returns the clashing row, or null. */
   function findDuplicate(sheetId: SheetId, index: number): number | null {
     const meta = SHEETS.find((s) => s.id === sheetId);
     if (!meta) return null;
     const rows = edits.rows[sheetId];
     const target = rows[index];
     if (!target) return null;
-    const k = rowKey(target);
-    for (let i = 0; i < rows.length; i++) if (i !== index && rowKey(rows[i]) === k) return i;
+    const k = rowKey(target, sheetId);
+    for (let i = 0; i < rows.length; i++) if (i !== index && rowKey(rows[i], sheetId) === k) return i;
     return null;
   }
 
   function duplicateMessage(sheetId: SheetId, nm: string) {
     const label = SHEETS.find((s) => s.id === sheetId)?.label ?? sheetId;
     return sheetId === "rates"
-      ? `A rate named “${nm || "—"}” with the same code, percentage and dates is already in the ${label} sheet. Change a value to tell them apart — matching on upper- or lower-case counts as the same.`
+      ? `A rate named “${nm || "—"}” with the same code and percentage is already in the ${label} sheet — start and end dates aren’t counted. Change the code or percentage to tell them apart; matching on upper- or lower-case counts as the same.`
       : `This rule is identical to one already in the ${label} sheet. Change a value to tell them apart, or remove it.`;
   }
 
