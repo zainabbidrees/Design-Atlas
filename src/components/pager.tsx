@@ -50,13 +50,18 @@ export function Pager({
   pageCount,
   onPageChange,
   className,
+  always = false,
 }: {
   page: number;
   pageCount: number;
   onPageChange: (page: number) => void;
   className?: string;
+  /* By default the pager hides when there's only one page. Pass `always` to keep
+     it on screen anyway — Previous · 1 · Next, with Previous/Next disabled — so a
+     table's controls never look as though they vanished on a short sheet. */
+  always?: boolean;
 }) {
-  if (pageCount <= 1) return null;
+  if (pageCount <= 1 && !always) return null;
   const go = (p: number) => onPageChange(Math.min(Math.max(1, p), pageCount));
   const items = paginationItems(page, pageCount);
 

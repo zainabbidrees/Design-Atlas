@@ -990,7 +990,7 @@ export function ReturnTypesView({ code }: { code: string }) {
               <Table className="w-full min-w-[1640px] [&_td]:whitespace-nowrap [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr]:bg-card [&_tbody_tr:nth-child(even)]:bg-muted/40 [&_tbody_tr:hover]:bg-muted [&_tbody_tr:hover_.rt-actions]:bg-muted [&_tbody_tr:hover_.rt-sticky-l]:bg-muted">
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="sticky left-0 z-20 w-12 !px-2 bg-card">
+                    <TableHead className="sticky left-0 z-20 w-12 min-w-12 !px-2 bg-card">
                       <Checkbox
                         checked={allSel ? true : someSel ? "indeterminate" : false}
                         onCheckedChange={toggleAll}
@@ -1024,7 +1024,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                     </TableHead>
                     {/* actions — pinned to the right so edit / delete stay in view
                         while the rest of the columns scroll horizontally */}
-                    <TableHead className="sticky right-0 z-20 w-[104px] !px-3 text-right bg-card border-l border-border">
+                    <TableHead className="sticky right-0 z-20 w-[72px] !px-3 text-center bg-card border-l border-border">
                       Actions
                     </TableHead>
                   </TableRow>
@@ -1078,7 +1078,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                       >
                         {/* row select — frozen to the left so the row identity
                             stays in view while the columns scroll */}
-                        <TableCell className="rt-sticky-l sticky left-0 z-10 bg-card !px-2">
+                        <TableCell className="rt-sticky-l sticky left-0 z-10 w-12 min-w-12 bg-card !px-2">
                           <Checkbox
                             checked={sel.has(r.id)}
                             onCheckedChange={() => toggleRow(r.id)}
@@ -1225,7 +1225,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                         {/* per-row actions — pinned to the right so edit / delete
                             stay in view while the other columns scroll */}
                         <TableCell className="rt-actions sticky right-0 z-10 bg-card !px-3 border-l border-border">
-                          <div className="flex items-center justify-end">
+                          <div className="flex items-center justify-center">
                             <RowActionsMenu
                               label={`${r.ret} ${r.freq}`}
                               name={r.ret}
@@ -2146,10 +2146,28 @@ function seedModels(opts: {
   }));
 }
 
-/* Is a model filled enough to save — a deadline and both working-day rules.
+/* Days the deadline window spans — a month counts as 30, matching the live cap
+   inside DeadlineModelCard. */
+const windowDaysOf = (m: DeadlineModel) =>
+  Number(m.months || 0) * 30 + Number(m.days || 0);
+
+/* Total staged offset days (the model stores each stage as a string). */
+const modelOffsetTotal = (m: DeadlineModel) =>
+  OFFSET_STAGES.reduce((acc, s) => acc + Number(m.offset[s.key] || 0), 0);
+
+/* The staged offsets live inside the deadline window, so their total can never
+   exceed it. Checked on save as well as on input — otherwise filling the stages
+   against a wide window (e.g. 7 Months) and then shrinking the window back to 0
+   would leave an over-window offset that still saved. */
+const offsetFitsWindow = (m: DeadlineModel) =>
+  modelOffsetTotal(m) <= windowDaysOf(m);
+
+/* Is a model filled enough to save — a deadline, both working-day rules, and a
+   staged offset that fits inside the deadline window.
    Frequency is checked once, at the dialog level, since the row shares it. */
 const modelComplete = (m: DeadlineModel) =>
-  Boolean((m.months.trim() || m.days.trim()) && m.weekendRule && m.deadlineShift);
+  Boolean((m.months.trim() || m.days.trim()) && m.weekendRule && m.deadlineShift) &&
+  offsetFitsWindow(m);
 
 /* The deadline a model resolves to, e.g. "EOP + 10 Days" (or null when empty). */
 const modelEop = (m: DeadlineModel) =>
@@ -2227,6 +2245,11 @@ function DeadlineModelCard({
     onChange({ ...model, offset: { ...model.offset, [key]: v } });
   };
   const eopPreview = modelEop(model);
+  // Standing check (not just on input): if the window was later shrunk below the
+  // staged offsets, the stages no longer fit. Shown inline and blocks save.
+  const hasDeadline = model.months.trim() !== "" || model.days.trim() !== "";
+  const offsetSum = modelOffsetTotal(model);
+  const offsetOverWindow = hasDeadline && offsetSum > windowDays;
 
   return (
     <div className="rounded-lg border border-border">
@@ -2401,11 +2424,22 @@ function DeadlineModelCard({
                       value={model.offset[s.key]}
                       placeholder="0"
                       onChange={(e) => setOff(s.key, e.target.value)}
+                      aria-invalid={offsetOverWindow || undefined}
                       className="h-8 w-full text-center text-sm"
                     />
                   </div>
                 ))}
               </div>
+              {offsetOverWindow && (
+                <p className="mt-2 flex items-start gap-1.5 text-[13px] text-risk-foreground">
+                  <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                  <span>
+                    The stages total {offsetSum} {offsetSum === 1 ? "day" : "days"}, but
+                    the deadline window is only {windowDays} {windowDays === 1 ? "day" : "days"}
+                    {eopPreview ? ` (${eopPreview})` : ""}. Lower a stage so the offset fits.
+                  </span>
+                </p>
+              )}
             </Field>
           </div>
         </div>

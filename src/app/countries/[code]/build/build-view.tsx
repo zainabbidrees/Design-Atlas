@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { StableHeight } from "@/components/stable-height";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
@@ -456,54 +457,13 @@ export function BuildView({ country }: { country: Country }) {
     sales: "",
     purchases: "",
   });
-  /* How many rows fit the table's own slice of the viewport, measured from the
-     rendered rows just below. The sheet pages at exactly this many, so the whole
-     step always sits inside the screen — no inner scroll, no page scroll — and
-     hundreds of rules are moved through a screenful at a time. `null` until
-     measured; a small fallback holds the first paint. */
-  const tableRegionRef = React.useRef<HTMLDivElement>(null);
-  const [fitRows, setFitRows] = React.useState<number | null>(null);
-  const pageSize = fitRows ?? 12;
+  const PAGE_SIZE_OPTIONS = [10, 25, 50] as const;
+  const [pageSize, setPageSize] = React.useState<number>(25);
   const [pages, setPages] = React.useState<Record<SheetId, number>>({
     rates: 1,
     sales: 1,
     purchases: 1,
   });
-  /* Measure how many rows fit, and keep it current as the window resizes. Reads a
-     real rendered row and the header so the count matches the actual density, and
-     floors with a little slack (the header, plus room for a horizontal scrollbar)
-     so a row is never clipped at the fold. The region is a fixed slice of the
-     viewport — changing the count never resizes it — so there's no feedback loop. */
-  React.useLayoutEffect(() => {
-    if (loading) return;
-    const region = tableRegionRef.current;
-    if (!region) return;
-    const recompute = () => {
-      // Everything here is read in layout pixels (clientHeight / offsetHeight).
-      // getBoundingClientRect is avoided on purpose: an embedded viewport can
-      // scale the page, and rect returns *scaled* pixels — mixing the two scales
-      // in one division gives a wrong row count.
-      const regionH = region.clientHeight;
-      if (regionH === 0) return;
-      const headH = (region.querySelector("thead") as HTMLElement | null)?.offsetHeight ?? 0;
-      const rowH = (region.querySelector("tbody tr") as HTMLElement | null)?.offsetHeight ?? 48;
-      if (rowH === 0) return;
-      // The table scrolls sideways when it's wider than the region; leave room for
-      // that horizontal scrollbar so the last row isn't hidden behind it.
-      const wrap = region.firstElementChild as HTMLElement | null;
-      const scrollbar = wrap && wrap.scrollWidth > wrap.clientWidth ? 14 : 0;
-      const n = Math.max(1, Math.floor((regionH - headH - scrollbar) / rowH));
-      setFitRows((prev) => (prev === n ? prev : n));
-    };
-    recompute();
-    const ro = new ResizeObserver(recompute);
-    ro.observe(region);
-    window.addEventListener("resize", recompute);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", recompute);
-    };
-  }, [loading, tab]);
   /* A validity period for the whole sheet — the dates every rule on it is in
      force for, unless a row sets its own Start/End date to override. Empty until
      the expert sets it, so nothing is invented; stored as yyyy-mm-dd like the
@@ -864,11 +824,11 @@ export function BuildView({ country }: { country: Country }) {
   return (
     <SidebarProvider>
       <AppSidebar active="countries" />
-      <SidebarInset className="h-dvh overflow-hidden bg-background">
+      <SidebarInset className="scroll-pt-28 scroll-pb-24 bg-background">
         <Toaster />
 
         {/* Header */}
-        <header className="shrink-0 z-20 border-b border-border bg-background/85 backdrop-blur">
+        <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
           <div className={`${PAGE_FRAME} flex flex-col gap-4 py-4`}>
             <Link
               href="/countries"
@@ -882,7 +842,7 @@ export function BuildView({ country }: { country: Country }) {
         </header>
 
         {/* Body */}
-        <main className={`${PAGE_FRAME} flex min-h-0 flex-1 flex-col py-6`}>
+        <main className={`${PAGE_FRAME} flex-1 py-6`}>
           {loading ? (
             <div className="rounded-xl border border-border bg-card p-6 sm:p-8">
               <AgentWorking
@@ -893,7 +853,7 @@ export function BuildView({ country }: { country: Country }) {
               />
             </div>
           ) : (
-            <div className="flex min-h-0 flex-1 flex-col gap-6">
+            <div className="flex flex-col gap-6">
               {!review && fromApprovals && <BackToApprovalsLink />}
               {review && <ViewOnlyBanner code={country.code} />}
               {review && (
@@ -904,8 +864,8 @@ export function BuildView({ country }: { country: Country }) {
                   country={country.name}
                 />
               )}
-              <ReadOnlyFieldset active={readOnly} mode="explore" className="flex min-h-0 flex-1 flex-col gap-6">
-              <div className="flex shrink-0 flex-wrap items-end justify-between gap-x-8 gap-y-2">
+              <ReadOnlyFieldset active={readOnly} mode="explore" className="flex flex-col gap-6">
+              <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-2">
                 <div className="min-w-0">
                   <h2 className="text-xl font-semibold text-foreground">Tax Rules Generation</h2>
                   <p className="mt-1.5 max-w-[62ch] text-sm leading-relaxed text-muted-foreground">
@@ -916,8 +876,8 @@ export function BuildView({ country }: { country: Country }) {
               </div>
 
               {/* The three generated sheets */}
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border p-5">
+              <div className="rounded-xl border border-border bg-card">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-5">
                   <Tabs
                     value={tab}
                     onValueChange={(v) => {
@@ -968,7 +928,7 @@ export function BuildView({ country }: { country: Country }) {
 
                 {/* What came in by upload, noted above the rows it affected. */}
                 {upload && (
-                  <div className="flex shrink-0 items-start gap-2 border-b border-border px-6 py-2.5 text-[13px] text-muted-foreground">
+                  <div className="flex items-start gap-2 border-b border-border px-6 py-2.5 text-[13px] text-muted-foreground">
                     <FileText className="mt-0.5 size-4 shrink-0" aria-hidden />
                     <span>
                       <span className="font-medium text-foreground">{upload.name}</span>{" "}
@@ -982,7 +942,7 @@ export function BuildView({ country }: { country: Country }) {
 
                 {/* Validity for the whole sheet: the period every {label} rule is
                     in force for. A row's own Start/End date overrides it. */}
-                <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-6 py-2.5 text-[13px]">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-6 py-2.5 text-[13px]">
                   <span className="font-medium text-foreground">
                     All {current.label.toLowerCase()} rules valid
                   </span>
@@ -1006,7 +966,7 @@ export function BuildView({ country }: { country: Country }) {
                   </span>
                 </div>
 
-                <div ref={tableRegionRef} className="min-h-0 flex-1 overflow-hidden">
+                <StableHeight>
                 {sheetEmpty ? (
                   <div className="flex flex-col items-center gap-3 px-6 py-12 text-center text-sm text-muted-foreground">
                     <p className="max-w-[48ch]">
@@ -1079,10 +1039,10 @@ export function BuildView({ country }: { country: Country }) {
                     optionsFor={optionsFor}
                   />
                 )}
-                </div>
+                </StableHeight>
 
                 {current.id === "rates" && RATE_NOTES.length > 0 && (
-                  <div className="shrink-0 px-6 py-4">
+                  <div className="px-6 py-4">
                     <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                       Notes from the sheet
                     </p>
@@ -1095,7 +1055,7 @@ export function BuildView({ country }: { country: Country }) {
                 )}
 
                 {entries.length > 0 && (
-                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-border px-6 py-3 text-[13px] text-muted-foreground">
+                  <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-border px-6 py-3 text-[13px] text-muted-foreground">
                     <div className="flex items-center gap-4">
                       <span data-numeric>
                         {(pageSafe - 1) * pageSize + 1}–
@@ -1103,14 +1063,30 @@ export function BuildView({ country }: { country: Country }) {
                         {entries.length !== edits.rows[current.id].length &&
                           ` (filtered from ${edits.rows[current.id].length})`}
                       </span>
-                      <span className="inline-flex items-center gap-1.5 text-muted-foreground/70">
-                        <Rows3 className="size-3.5" aria-hidden /> Fit to screen
-                      </span>
+                      <label className="flex items-center gap-2">
+                        <span>Rows per page</span>
+                        <NativeSelect
+                          size="sm"
+                          value={pageSize}
+                          onChange={(e) => {
+                            setPageSize(Number(e.target.value));
+                            setPages((p) => ({ ...p, [current.id]: 1 }));
+                          }}
+                          aria-label="Rows per page"
+                        >
+                          {PAGE_SIZE_OPTIONS.map((n) => (
+                            <NativeSelectOption key={n} value={n}>
+                              {n}
+                            </NativeSelectOption>
+                          ))}
+                        </NativeSelect>
+                      </label>
                     </div>
-                    {pageCount > 1 && (
-                      <div className="flex items-center gap-3">
-                        {/* Jump straight to any page — keyed by the current page so
-                            it resets when you page with the controls. */}
+                    <div className="flex items-center gap-3">
+                      {/* Jump straight to any page — only worth showing once there's
+                          more than one page. Keyed by the current page so it resets
+                          when you page with the controls. */}
+                      {pageCount > 1 && (
                         <label className="flex items-center gap-2">
                           <span>Go to page</span>
                           <Input
@@ -1129,9 +1105,11 @@ export function BuildView({ country }: { country: Country }) {
                           />
                           <span data-numeric>of {pageCount}</span>
                         </label>
-                        <Pager page={pageSafe} pageCount={pageCount} onPageChange={goToPage} />
-                      </div>
-                    )}
+                      )}
+                      {/* The pager stays on the right at all times — even a
+                          single-page sheet shows Previous · 1 · Next. */}
+                      <Pager page={pageSafe} pageCount={pageCount} onPageChange={goToPage} always />
+                    </div>
                   </div>
                 )}
               </div>
