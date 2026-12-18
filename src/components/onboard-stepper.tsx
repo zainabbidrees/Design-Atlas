@@ -84,24 +84,33 @@ export function OnboardStepper({
     const rail = railRef.current;
     if (!frame || !rail) return;
     const measure = () => {
-      // Measure against the visible viewport, not the frame's own box: the page
-      // frame can grow past the viewport (e.g. a wide table on the same page),
-      // which would otherwise report "enough room" and let the rail overflow.
-      // Available = from the rail's left edge to the viewport's right edge, less
-      // the content frame's right gutter so the rail keeps the same inset.
+      // The rail must fit the SMALLER of two widths, or a long label clips:
+      //  • the frame's own content box — the real space the rail has. In a
+      //    centred max-width column this is narrower than the viewport, because
+      //    of the column's right-hand margin, so the viewport measure alone
+      //    over-reports the room and the rail overflows (step 5 gets cut off).
+      //  • the viewport from the rail's left edge, less the content gutter — the
+      //    cap for the opposite case, where a wide element (e.g. a big table)
+      //    has stretched the page past the viewport and inflated the frame.
+      // Take the min of both, and keep a 2px margin so the last label never sits
+      // flush against the clip edge.
       const left = frame.getBoundingClientRect().left;
       const viewport = document.documentElement.clientWidth;
       const parent = frame.parentElement;
       const padRight = parent
         ? parseFloat(getComputedStyle(parent).paddingRight) || 0
         : 0;
-      const avail = Math.max(0, viewport - left - padRight);
+      const byViewport = viewport - left - padRight;
+      const avail = Math.max(0, Math.min(frame.clientWidth, byViewport) - 2);
       const natural = rail.scrollWidth;
       const next = natural > 0 && avail > 0 ? Math.min(1, avail / natural) : 1;
       setScale(next);
       setHeight(rail.offsetHeight * next);
     };
     measure();
+    // Web fonts load after first paint and widen the labels; recompute once they
+    // settle so the scale accounts for the final (wider) natural width.
+    if (document.fonts?.ready) document.fonts.ready.then(measure).catch(() => {});
     // Recompute on viewport resize and when the rail or frame reflows (e.g. web
     // fonts load and change label widths, or the page's width changes).
     const ro = new ResizeObserver(measure);
