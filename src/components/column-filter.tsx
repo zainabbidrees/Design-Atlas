@@ -72,6 +72,18 @@ export function valueLabel(value: string): string {
   return value;
 }
 
+/** True only when every distinct value is a genuine boolean (0/1/true/false).
+    A column like return_box_value that also holds a "2" is a code, not a flag,
+    so its "1" must stay "1" rather than being read as "Yes". */
+export function isBooleanFacet(facet: ColumnFacet): boolean {
+  if (facet.size === 0) return false;
+  for (const v of facet.keys()) {
+    const t = v.trim().toLowerCase();
+    if (t !== "0" && t !== "1" && t !== "true" && t !== "false") return false;
+  }
+  return true;
+}
+
 export function ColumnFilterHeader({
   label,
   facet,
@@ -89,6 +101,10 @@ export function ColumnFilterHeader({
 }) {
   const on = active.size > 0;
   const [query, setQuery] = React.useState("");
+  // Only a genuine boolean column reads 1/0 as Yes/No; a code column (e.g.
+  // return_box_value, which also holds a "2") shows its raw digits.
+  const boolean = isBooleanFacet(facet);
+  const label2 = (v: string) => (boolean ? valueLabel(v) : v);
   const toggle = (value: string) => {
     const next = new Set(active);
     if (next.has(value)) next.delete(value);
@@ -97,7 +113,7 @@ export function ColumnFilterHeader({
   };
   // Most-used values first, then alphabetical, so the common ones lead.
   const allValues = [...facet.entries()].sort(
-    (a, b) => b[1] - a[1] || valueLabel(a[0]).localeCompare(valueLabel(b[0])),
+    (a, b) => b[1] - a[1] || label2(a[0]).localeCompare(label2(b[0])),
   );
   // A long list (e.g. calculation_order, position_nr) gets its own search so it
   // stays usable; short lists don't need one.
@@ -105,7 +121,7 @@ export function ColumnFilterHeader({
   const q = query.trim().toLowerCase();
   const values =
     searchable && q
-      ? allValues.filter(([v]) => valueLabel(v).toLowerCase().includes(q))
+      ? allValues.filter(([v]) => label2(v).toLowerCase().includes(q))
       : allValues;
   return (
     <DropdownMenu onOpenChange={(o) => !o && setQuery("")}>
@@ -166,8 +182,8 @@ export function ColumnFilterHeader({
             onCheckedChange={() => toggle(value)}
             onSelect={(e) => e.preventDefault()}
           >
-            <span className="truncate" title={valueLabel(value)}>
-              {valueLabel(value)}
+            <span className="truncate" title={label2(value)}>
+              {label2(value)}
             </span>
             <span data-numeric className="ml-auto pl-2 text-xs text-muted-foreground">
               {count}
