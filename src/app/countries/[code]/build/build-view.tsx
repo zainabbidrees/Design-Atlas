@@ -457,7 +457,7 @@ export function BuildView({ country }: { country: Country }) {
     sales: "",
     purchases: "",
   });
-  const PAGE_SIZE_OPTIONS = [10, 25, 50] as const;
+  const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
   const [pageSize, setPageSize] = React.useState<number>(25);
   const [pages, setPages] = React.useState<Record<SheetId, number>>({
     rates: 1,
