@@ -154,6 +154,8 @@ function buildFrom(ret: ReturnForm | undefined, returnType: string): AnnotatedFo
     title: f.card.title,
     role: f.role,
     addedManually: f.addedManually,
+    validFrom: f.card.validFrom,
+    validTo: f.card.validTo,
     pages: f.card.pages.map((p, i) => ({ ...pageToAnnotated(p, f.card.meta, boxes), n: i + 1 })),
   }));
   const main = withCards[0].card;

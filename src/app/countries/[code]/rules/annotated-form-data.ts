@@ -68,6 +68,11 @@ export type AnnForm = {
   title: string; // the form's document title
   role?: string; // "Main form", "Annex · …", edition label — the tab's label
   addedManually?: boolean;
+  // The period this form applies to, carried from Step 3 so the tab can show it
+  // (e.g. a 2025 form and a 2026 form of the same return type). ISO "YYYY-MM-DD";
+  // validTo empty = still valid.
+  validFrom?: string;
+  validTo?: string;
   pages: AnnPage[];
 };
 

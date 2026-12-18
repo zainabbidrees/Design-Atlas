@@ -67,7 +67,6 @@ import {
 } from "@/components/ui/dialog";
 import {
   AlertDialog,
-  AlertDialogTrigger,
   AlertDialogContent,
   AlertDialogHeader,
   AlertDialogTitle,
@@ -76,6 +75,13 @@ import {
   AlertDialogCancel,
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { AgentWorking, type WorkPhase } from "@/components/agent-working";
 import {
@@ -118,8 +124,8 @@ import {
   Globe,
   FileText,
   CircleAlert,
-  Undo2,
   PanelRight,
+  MoreHorizontal,
 } from "lucide-react";
 
 /* ───────────────────────────────────────────────────────────────────────────
@@ -595,8 +601,9 @@ export function ReturnTypesView({ code }: { code: string }) {
   // Row selection — a checkbox per row plus a select-all / clear-all header box,
   // matching the other list screens. Every return type is selected by default.
   const [sel, setSel] = useState<Set<string>>(() => new Set(rows.map((r) => r.id)));
-  // Continue is a controlled confirm dialog so it can be gated: every return type
-  // must carry a start date before the step can move on (see handleContinue).
+  // Continue is a controlled confirm dialog so it can be gated: every selected
+  // return type must have its schedule filled before the step moves on (see
+  // handleContinue). The start date is optional.
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   // Re-seed the table from the saved overlay once it has hydrated (before any
@@ -786,15 +793,7 @@ export function ReturnTypesView({ code }: { code: string }) {
       return;
     }
 
-    const missing = selected.filter((r) => !r.startDate);
-    if (missing.length > 0) {
-      toast.error("Add a start date first", {
-        description: `You haven't added a start date for ${nameList(
-          missing.map((r) => `${r.ret} (${r.freq})`),
-        )}. Add it before you continue.`,
-      });
-      return;
-    }
+    // Start date is optional — a return type can be configured without one.
     setConfirmOpen(true);
   }
 
@@ -988,17 +987,19 @@ export function ReturnTypesView({ code }: { code: string }) {
               {/* Dashboard-style listing: clean 14px row rhythm, no hard row
                   dividers, white card with alternating gray rows. */}
               <StableHeight>
-              <Table className="w-full min-w-[1640px] [&_td]:whitespace-nowrap [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr]:bg-card [&_tbody_tr:nth-child(even)]:bg-muted/40 [&_tbody_tr:hover]:bg-muted [&_tbody_tr:hover_.rt-actions]:bg-muted">
+              <Table className="w-full min-w-[1640px] [&_td]:whitespace-nowrap [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr]:bg-card [&_tbody_tr:nth-child(even)]:bg-muted/40 [&_tbody_tr:hover]:bg-muted [&_tbody_tr:hover_.rt-actions]:bg-muted [&_tbody_tr:hover_.rt-sticky-l]:bg-muted">
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="w-12 !px-2">
+                    <TableHead className="sticky left-0 z-20 w-12 !px-2 bg-card">
                       <Checkbox
                         checked={allSel ? true : someSel ? "indeterminate" : false}
                         onCheckedChange={toggleAll}
                         aria-label="Select all return types"
                       />
                     </TableHead>
-                    <TableHead className="w-[200px]">Return type</TableHead>
+                    <TableHead className="sticky left-12 z-20 w-[200px] bg-card border-r border-border">
+                      Return type
+                    </TableHead>
                     <TableHead className="w-[140px]">Filing frequency</TableHead>
                     <TableHead className="w-[180px]">Filing deadline</TableHead>
                     <TableHead className="w-[150px]">Start date</TableHead>
@@ -1075,8 +1076,9 @@ export function ReturnTypesView({ code }: { code: string }) {
                         className={`rise${r.concern ? " !bg-attention-quiet/50 hover:!bg-attention-quiet/50" : ""}`}
                         style={{ "--index": i } as React.CSSProperties}
                       >
-                        {/* row select — part of the select-all / clear-all set */}
-                        <TableCell className="!px-2">
+                        {/* row select — frozen to the left so the row identity
+                            stays in view while the columns scroll */}
+                        <TableCell className="rt-sticky-l sticky left-0 z-10 bg-card !px-2">
                           <Checkbox
                             checked={sel.has(r.id)}
                             onCheckedChange={() => toggleRow(r.id)}
@@ -1084,9 +1086,10 @@ export function ReturnTypesView({ code }: { code: string }) {
                           />
                         </TableCell>
 
-                        {/* return type — carries the status tag now that the
-                            Status column is gone */}
-                        <TableCell>
+                        {/* return type — frozen next to the checkbox so the name
+                            stays in view when scrolling; carries the status tag
+                            now that the Status column is gone */}
+                        <TableCell className="rt-sticky-l sticky left-12 z-10 bg-card border-r border-border">
                           <div className="flex flex-col gap-1">
                             <span className="text-[15px] font-medium text-foreground">{r.ret}</span>
                             {r.local && <span className="text-sm text-muted-foreground">{r.local}</span>}
@@ -1222,28 +1225,13 @@ export function ReturnTypesView({ code }: { code: string }) {
                         {/* per-row actions — pinned to the right so edit / delete
                             stay in view while the other columns scroll */}
                         <TableCell className="rt-actions sticky right-0 z-10 bg-card !px-3 border-l border-border">
-                          <div className="flex items-center justify-end gap-2">
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              className="text-muted-foreground hover:text-foreground"
-                              onClick={() => setDeadlinesRow(r)}
-                              aria-label={`View all deadlines for ${r.ret} ${r.freq}`}
-                            >
-                              <Eye className="size-4" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              className="text-muted-foreground hover:text-foreground"
-                              onClick={() => setEditRowId(r.id)}
-                              aria-label={`Edit ${r.ret} ${r.freq}`}
-                            >
-                              <Pencil className="size-4" />
-                            </Button>
-                            <RowDeleteDialog
+                          <div className="flex items-center justify-end">
+                            <RowActionsMenu
+                              label={`${r.ret} ${r.freq}`}
                               name={r.ret}
-                              onConfirm={(reason) => remove(r.id, reason)}
+                              onView={() => setDeadlinesRow(r)}
+                              onEdit={() => setEditRowId(r.id)}
+                              onDelete={(reason) => remove(r.id, reason)}
                             />
                           </div>
                         </TableCell>
@@ -1751,29 +1739,62 @@ function EvidenceSection({ ev }: { ev: Evidence }) {
    event, so Fin asks for one shared reason before the selected rows go. */
 /* Per-row delete — an icon trigger in the row's actions column that asks for a
    removal reason before dropping that one return type. */
-function RowDeleteDialog({
+/* Per-row actions, collapsed behind a three-dots menu so the pinned Actions
+   column stays narrow. The menu lists the same three actions with labels —
+   View all deadlines, Edit, Delete — and Delete opens the reason dialog. */
+function RowActionsMenu({
+  label,
   name,
-  onConfirm,
+  onView,
+  onEdit,
+  onDelete,
 }: {
+  /** "{return} {frequency}" — for the trigger's accessible name. */
+  label: string;
+  /** The return type's name — shown in the delete confirmation. */
   name: string;
-  onConfirm: (reason: string) => void;
+  onView: () => void;
+  onEdit: () => void;
+  onDelete: (reason: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   const valid = reason.trim().length > 0;
   return (
-    <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-          aria-label={`Delete ${name}`}
-        >
-          <Trash2 className="size-4" />
-        </Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="text-muted-foreground hover:text-foreground"
+            aria-label={`Actions for ${label}`}
+          >
+            <MoreHorizontal className="size-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-48">
+          <DropdownMenuItem onSelect={onView}>
+            <Eye className="size-4" /> View all deadlines
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onEdit}>
+            <Pencil className="size-4" /> Edit
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onSelect={() => setOpen(true)}>
+            <Trash2 className="size-4" /> Delete
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <AlertDialog
+        open={open}
+        onOpenChange={(o) => {
+          setOpen(o);
+          if (!o) setReason("");
+        }}
+      >
+        <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
         <AlertDialogHeader>
           <div className="flex items-center gap-3">
             <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
@@ -1803,7 +1824,7 @@ function RowDeleteDialog({
           <AlertDialogAction
             disabled={!valid}
             onClick={() => {
-              onConfirm(reason.trim());
+              onDelete(reason.trim());
               setReason("");
             }}
           >
@@ -1812,6 +1833,7 @@ function RowDeleteDialog({
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+    </>
   );
 }
 
@@ -2152,10 +2174,7 @@ function DeadlineModelCard({
   onToggle,
   onDelete,
   isDefault,
-  defaultChosen,
-  showDefaultControl,
   onSetDefault,
-  onClearDefault,
   manualOffset = false,
 }: {
   idBase: string;
@@ -2167,16 +2186,10 @@ function DeadlineModelCard({
   /** Only passed for a deadline added in this session and not yet saved — a saved
    *  deadline can't be deleted, so it gets no handler and no trash button. */
   onDelete?: () => void;
-  /** Is this the card currently chosen as the default deadline. */
+  /** Is this the card the default deadline — it shows the "Default" marker; every
+   *  other card shows a "Set as default" button that moves the default here. */
   isDefault: boolean;
-  /** Has any card been chosen as default — when true, only the default card shows
-   *  its (Undo) control and the rest show none. */
-  defaultChosen: boolean;
-  /** Whether to show the set/undo control at all — hidden when there's a single
-   *  deadline (it's default by necessity, nothing to choose). */
-  showDefaultControl: boolean;
   onSetDefault: () => void;
-  onClearDefault: () => void;
   manualOffset?: boolean;
 }) {
   // Months are uncapped; days take a max.
@@ -2217,9 +2230,10 @@ function DeadlineModelCard({
 
   return (
     <div className="rounded-lg border border-border">
-      {/* card header — chevron collapses the card; the Default badge marks the
-          chosen default and the control to its right sets/undoes that choice.
-          A not-yet-saved deadline also carries a trash button on the right. */}
+      {/* card header — chevron collapses the card. The right side carries the
+          default control: the current default shows a "Default" marker, every
+          other card a "Set as default" button that moves the default here. A
+          not-yet-saved deadline also carries a trash button on the right. */}
       <div className="flex w-full items-center gap-2 px-4 py-3">
         <button
           type="button"
@@ -2232,30 +2246,15 @@ function DeadlineModelCard({
             aria-hidden
           />
           <span className="shrink-0 text-sm font-medium text-foreground">Deadline {index + 1}</span>
-          {isDefault && (
-            <span className="shrink-0 rounded-full bg-brand-quiet px-2 py-0.5 text-[11px] font-medium text-primary">
-              Default
-            </span>
-          )}
           {!open && (
             <span className="truncate text-[13px] text-muted-foreground">{modelSummary(model)}</span>
           )}
         </button>
-        {/* Set-as-default / Undo control. Once a card is default, only that card
-            keeps its (Undo) control; the rest show nothing until it's undone. */}
-        {showDefaultControl && isDefault && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onClearDefault}
-            className="shrink-0 text-muted-foreground"
-          >
-            <Undo2 className="size-3.5" aria-hidden />
-            Undo
-          </Button>
-        )}
-        {showDefaultControl && !isDefault && !defaultChosen && (
+        {isDefault ? (
+          <span className="shrink-0 rounded-full bg-brand-quiet px-2.5 py-0.5 text-[11px] font-medium text-primary">
+            Default
+          </span>
+        ) : (
           <Button
             type="button"
             variant="outline"
@@ -2434,21 +2433,21 @@ function DeadlineModelCards({
    *  this index on were added in this session and carry a trash button. */
   lockedCount?: number;
   manualOffset?: boolean;
-  /** Which deadline is the default. Pass both to control it (so the choice can be
-   *  saved); omit them and the component tracks it internally. null = none chosen. */
-  defaultIndex?: number | null;
-  onDefaultIndexChange?: (next: number | null) => void;
+  /** Which deadline is the default (0-based). Pass both to control it (so the
+   *  choice can be saved); omit them and the component tracks it internally.
+   *  There's always exactly one default — the first until the user moves it. */
+  defaultIndex?: number;
+  onDefaultIndexChange?: (next: number) => void;
 }) {
   // Only one card is open at a time; start with the first expanded.
   const [openIndex, setOpenIndex] = useState<number | null>(models.length ? 0 : null);
-  // Which deadline is the default. Research hands over the first as default; the
-  // user can move it to another card or undo it entirely (null = none chosen, so
-  // every card offers "Set as default" again). Controlled when the parent passes
+  // Which deadline is the default. Research hands over the first; the user moves it
+  // by clicking "Set as default" on another card. Controlled when the parent passes
   // onDefaultIndexChange (so it can persist the choice), internal otherwise.
-  const [internalDefault, setInternalDefault] = useState<number | null>(models.length ? 0 : null);
+  const [internalDefault, setInternalDefault] = useState<number>(0);
   const controlled = onDefaultIndexChange !== undefined;
-  const defaultIndex = controlled ? defaultIndexProp ?? null : internalDefault;
-  const setDefaultIndex = (next: number | null) => {
+  const defaultIndex = controlled ? defaultIndexProp ?? 0 : internalDefault;
+  const setDefaultIndex = (next: number) => {
     if (controlled) onDefaultIndexChange(next);
     else setInternalDefault(next);
   };
@@ -2469,12 +2468,10 @@ function DeadlineModelCards({
       if (i === cur) return models.length - 1 > 0 ? Math.max(0, i - 1) : null;
       return cur;
     });
-    // Keep the default pointing at the same card; removing the default card
-    // leaves no default (the user re-picks one).
-    if (defaultIndex !== null) {
-      if (i < defaultIndex) setDefaultIndex(defaultIndex - 1);
-      else if (i === defaultIndex) setDefaultIndex(null);
-    }
+    // Keep the default pointing at the same card; if the default card itself is
+    // removed, fall back to the first remaining deadline.
+    if (i < defaultIndex) setDefaultIndex(defaultIndex - 1);
+    else if (i === defaultIndex) setDefaultIndex(0);
   };
 
   return (
@@ -2492,12 +2489,7 @@ function DeadlineModelCards({
           // past the saved count) and at least one card would remain.
           onDelete={i >= lockedCount && models.length > 1 ? () => remove(i) : undefined}
           isDefault={defaultIndex === i}
-          defaultChosen={defaultIndex !== null}
-          // With a single deadline there's nothing to choose — it's default by
-          // necessity, so the set/undo control is hidden.
-          showDefaultControl={models.length > 1}
           onSetDefault={() => setDefaultIndex(i)}
-          onClearDefault={() => setDefaultIndex(null)}
           manualOffset={manualOffset}
         />
       ))}
@@ -2777,7 +2769,7 @@ function EditRowDialog({
   );
   // Which deadline is the default — seeded from the row (first if it never set one),
   // controlled here so the choice is saved and reflected in the column and drawer.
-  const [defaultIndex, setDefaultIndex] = useState<number | null>(
+  const [defaultIndex, setDefaultIndex] = useState<number>(
     () => row?.defaultDeadline ?? 0,
   );
   // The deadlines the row opened with are already saved, so they can't be deleted;
@@ -2826,10 +2818,9 @@ function EditRowDialog({
         submit: num(first.offset.submit),
       },
       isDefault,
-      // Clamp to the deadlines that survive, and fall back to the first when the
-      // user left no default chosen — the column and drawer always show one.
-      defaultDeadline:
-        defaultIndex !== null && defaultIndex < models.length ? defaultIndex : 0,
+      // Clamp to a deadline that actually exists; the column and drawer always
+      // highlight one default.
+      defaultDeadline: defaultIndex < models.length ? defaultIndex : 0,
       applyOffsetToOthers: false,
     });
   }

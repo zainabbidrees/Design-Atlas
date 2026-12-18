@@ -827,6 +827,7 @@ function OnboardCountryInner() {
                           return (
                             <li className="flex items-center gap-3 py-2 text-xs font-medium text-muted-foreground">
                               <Checkbox
+                                data-edit=""
                                 checked={allOn ? true : someOn ? "indeterminate" : false}
                                 onCheckedChange={() => toggleAllSources(!allOn)}
                                 disabled={sources.length === 0}
@@ -844,6 +845,7 @@ function OnboardCountryInner() {
                           <li key={s.url} className="flex items-center gap-3 py-3.5">
                             {/* Select at the start, globe right beside it; delete at the end. */}
                             <Checkbox
+                              data-edit=""
                               checked={!sourceOff.has(s.url)}
                               onCheckedChange={(v) => toggleSource(s.url, v === true)}
                               aria-label={`Include ${s.label}`}
@@ -947,6 +949,7 @@ function OnboardCountryInner() {
                         <li className="flex items-center gap-6 py-2 text-xs font-medium text-muted-foreground">
                           {/* The header checkbox selects or clears every row. */}
                           <Checkbox
+                            data-edit=""
                             checked={
                               allSelected ? true : selectedCount > 0 ? "indeterminate" : false
                             }
@@ -966,6 +969,7 @@ function OnboardCountryInner() {
                           <li key={r.id} className="flex items-start gap-6 py-3.5">
                             {/* Select leads the row; rename + delete sit at the end. */}
                             <Checkbox
+                              data-edit=""
                               checked={!!selected[r.id]}
                               onCheckedChange={(v) => toggle(r.id, v === true)}
                               aria-label={`Carry ${renames[r.id] ?? r.name} forward`}
@@ -1301,6 +1305,7 @@ function DeleteButton({
           <Button
             size="icon-sm"
             variant="ghost"
+            data-edit=""
             aria-label={`Delete ${name}`}
             className={`shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive ${className ?? ""}`}
           >
@@ -1310,6 +1315,7 @@ function DeleteButton({
           <Button
             size="sm"
             variant="ghost"
+            data-edit=""
             className="text-destructive hover:bg-destructive/10 hover:text-destructive"
           >
             <Trash2 /> Delete
@@ -1458,7 +1464,7 @@ function AddReturnTypeDialog({
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="outline">
+        <Button variant="outline" data-edit="">
           <Plus /> Add return type
         </Button>
       </DialogTrigger>
@@ -1565,6 +1571,7 @@ function RenameReturnTypeDialog({
         <Button
           size="icon-xs"
           variant="ghost"
+          data-edit=""
           aria-label={`Rename ${original}`}
           className={`mt-0.5 shrink-0 text-muted-foreground hover:text-foreground ${className ?? ""}`}
         >

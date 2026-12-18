@@ -65,7 +65,7 @@ function fmtCellDate(v: string): string {
    Clear — so the sheet's own sentinels stay reachable. It is always clickable,
    so a date can be set straight from the table, not only with the row's pen
    open; `editing` just switches it from a plain cell to a bordered field. */
-function DateCellEditor({
+export function DateCellEditor({
   value,
   label,
   editing,
@@ -148,7 +148,11 @@ export function columnLetter(index: number): string {
 }
 
 /* Box references and rate codes keep tabular figures so they sit in step. */
-const NUMERIC = /return box|^Rate$|^Code$|Percentage|date/i;
+/* Right-aligned, digits-only columns. A return-box column is NOT here: a box
+   reference is an identifier, often a comma-separated list like "01, 37", so it
+   takes free text — a numeric filter would reject the comma and leave no way to
+   enter it. */
+const NUMERIC = /^Rate$|^Code$|Percentage|date/i;
 
 /* Generous gutters between columns, and the table always spans the card: a
    short sheet like Rates spreads across the width rather than huddling left. */

@@ -510,8 +510,14 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
       const saved = JSON.parse(raw);
       // Only restore a draft in the current shape (each return carries a `forms`
       // array); a draft saved before the multi-form refactor is dropped, not
-      // rendered (which would otherwise throw on `r.forms.map`).
-      const ok = Array.isArray(saved) && saved.every((r) => r && Array.isArray(r.forms));
+      // rendered (which would otherwise throw on `r.forms.map`). An EMPTY array is
+      // rejected too: a degenerate draft (e.g. a transient empty state that got
+      // persisted) would otherwise restore as a permanently blank list with no
+      // recovery on reload — falling through to the fixtures is the safe default.
+      const ok =
+        Array.isArray(saved) &&
+        saved.length > 0 &&
+        saved.every((r) => r && Array.isArray(r.forms));
       // Re-seed the restored draft so forms saved before start dates were derived
       // still pick up the form's year; `??` keeps any date the expert set.
       if (ok) setForms(seedValidity(saved as ReturnForm[]));
@@ -563,6 +569,10 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
       autoSaveReady.current = true;
       return;
     }
+    // Never persist an empty list over a good draft: `forms` can momentarily empty
+    // (an overlay merge that drops every return, a bulk discard) and writing that
+    // would lock the step blank even after reload. Keep the last good draft instead.
+    if (forms.length === 0) return;
     try {
       sessionStorage.setItem(storageKey, JSON.stringify(forms));
     } catch {
@@ -2823,13 +2833,13 @@ function UploadForm({
               date empty while it&apos;s still valid.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-4 py-1">
-            <div className="flex items-center gap-2.5 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
+          <div className="flex min-w-0 flex-col gap-4 py-1">
+            <div className="flex min-w-0 items-center gap-2.5 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
               <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="truncate font-medium text-foreground">{pending}</span>
+              <span className="min-w-0 truncate font-medium text-foreground">{pending}</span>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1.5">
+              <div className="flex min-w-0 flex-col gap-1.5">
                 <Label htmlFor="add-valid-from">
                   Start date <span className="text-risk-foreground">*</span>
                 </Label>
@@ -2837,16 +2847,18 @@ function UploadForm({
                   id="add-valid-from"
                   type="date"
                   value={from}
+                  className="w-full min-w-0"
                   onChange={(e) => setFrom(e.target.value)}
                 />
               </div>
-              <div className="flex flex-col gap-1.5">
+              <div className="flex min-w-0 flex-col gap-1.5">
                 <Label htmlFor="add-valid-to">End date</Label>
                 <Input
                   id="add-valid-to"
                   type="date"
                   value={to}
                   min={from || undefined}
+                  className="w-full min-w-0"
                   onChange={(e) => setTo(e.target.value)}
                 />
               </div>

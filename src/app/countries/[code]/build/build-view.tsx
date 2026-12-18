@@ -19,11 +19,8 @@ import {
   FileText,
   ArrowUpRight,
   X,
-  OctagonX,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Pager } from "@/components/pager";
-import { StableHeight } from "@/components/stable-height";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
@@ -85,7 +82,9 @@ import { Fin } from "@/components/brand/fin";
 import { AgentWorking, type WorkPhase } from "@/components/agent-working";
 import { matchesConfidence, tallyConfidence, type Scored, type Confidence } from "@/components/confidence";
 import { columnFacets, isFilterable, matchesColumnFilters, FILTER_MAX_VALUES } from "@/components/column-filter";
-import { RuleSheet, columnLetter } from "./rule-sheet";
+import { Pager } from "@/components/pager";
+import { errorToast } from "@/components/error-toast";
+import { RuleSheet, columnLetter, DateCellEditor } from "./rule-sheet";
 import { useRuleEdits, type SheetId, type ColumnType } from "./use-rule-edits";
 import { RATE_NOTES, RATES, RATES_COLUMNS } from "./tax-rules-data";
 import { FORM_SOURCE, type FormSource } from "../rules/build-annotated";
@@ -185,31 +184,11 @@ function rowKey(row: readonly string[], sheetId?: SheetId): string {
   return cells.join("\u0001");
 }
 
-/** A refused duplicate, shown as our own error toast in the risk palette — a red
-    wash, a red edge, a red octagon and red text — so a block reads unmistakably
-    as an error, not the neutral note sonner draws by default. Used wherever a
-    repeat is turned away: a commit, a Save, a Send. */
+/** A refused duplicate, shown as the shared red error pop-up (risk palette) so a
+    block reads unmistakably as an error wherever it's turned away — a commit, a
+    Save, a Send. */
 function duplicateToast(title: string, description: string) {
-  toast.custom(
-    (id) => (
-      <div className="flex w-[400px] items-start gap-3 rounded-[var(--radius)] border border-risk-edge bg-risk-quiet p-4 shadow-[0_1px_2px_0_rgb(0_0_0/0.05)]">
-        <OctagonX className="mt-0.5 size-5 shrink-0 text-risk" aria-hidden />
-        <div className="min-w-0 flex-1">
-          <p className="text-[0.925rem] font-medium text-risk-foreground">{title}</p>
-          <p className="mt-1 text-[13px] leading-snug text-risk-foreground/85">{description}</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => toast.dismiss(id)}
-          aria-label="Dismiss"
-          className="-m-1 rounded p-1 text-risk-foreground/70 hover:bg-risk-edge/40 hover:text-risk-foreground"
-        >
-          <X className="size-4" aria-hidden />
-        </button>
-      </div>
-    ),
-    { duration: 6000 },
-  );
+  errorToast(title, description);
 }
 
 /** One evidence card: the row's own fields, plus an optional plain-language
@@ -379,13 +358,6 @@ function ruleConfidence(sheet: SheetId, columns: readonly string[], row: string[
   return { level: "high", reason: `routed to return box ${boxes.join(", ")}.` };
 }
 
-function paginate<T>(items: T[], page: number, size = 10) {
-  const pages = Math.max(1, Math.ceil(items.length / size));
-  const p = Math.min(Math.max(1, page), pages);
-  const start = (p - 1) * size;
-  return { items: items.slice(start, start + size), page: p, pages };
-}
-
 /**
  * Step 5, Tax Rules Generation. The agent generates the tax rules from the
  * confirmed box mapping, visibly, then the rules land as three sheets — rates,
@@ -477,17 +449,72 @@ export function BuildView({ country }: { country: Country }) {
   const [viewIdx, setViewIdx] = React.useState<number | null>(null);
 
   /* Each sheet keeps its own filter and page, so switching tabs keeps your
-     place. Ten rows a page, so the page never runs long. */
+     place. Pages are long on purpose (50 a page by default) so hundreds of rules
+     are a handful of pages, not a dozen — the size is adjustable below. */
   const [terms, setTerms] = React.useState<Record<SheetId, string>>({
     rates: "",
     sales: "",
     purchases: "",
   });
+  /* How many rows fit the table's own slice of the viewport, measured from the
+     rendered rows just below. The sheet pages at exactly this many, so the whole
+     step always sits inside the screen — no inner scroll, no page scroll — and
+     hundreds of rules are moved through a screenful at a time. `null` until
+     measured; a small fallback holds the first paint. */
+  const tableRegionRef = React.useRef<HTMLDivElement>(null);
+  const [fitRows, setFitRows] = React.useState<number | null>(null);
+  const pageSize = fitRows ?? 12;
   const [pages, setPages] = React.useState<Record<SheetId, number>>({
     rates: 1,
     sales: 1,
     purchases: 1,
   });
+  /* Measure how many rows fit, and keep it current as the window resizes. Reads a
+     real rendered row and the header so the count matches the actual density, and
+     floors with a little slack (the header, plus room for a horizontal scrollbar)
+     so a row is never clipped at the fold. The region is a fixed slice of the
+     viewport — changing the count never resizes it — so there's no feedback loop. */
+  React.useLayoutEffect(() => {
+    if (loading) return;
+    const region = tableRegionRef.current;
+    if (!region) return;
+    const recompute = () => {
+      // Everything here is read in layout pixels (clientHeight / offsetHeight).
+      // getBoundingClientRect is avoided on purpose: an embedded viewport can
+      // scale the page, and rect returns *scaled* pixels — mixing the two scales
+      // in one division gives a wrong row count.
+      const regionH = region.clientHeight;
+      if (regionH === 0) return;
+      const headH = (region.querySelector("thead") as HTMLElement | null)?.offsetHeight ?? 0;
+      const rowH = (region.querySelector("tbody tr") as HTMLElement | null)?.offsetHeight ?? 48;
+      if (rowH === 0) return;
+      // The table scrolls sideways when it's wider than the region; leave room for
+      // that horizontal scrollbar so the last row isn't hidden behind it.
+      const wrap = region.firstElementChild as HTMLElement | null;
+      const scrollbar = wrap && wrap.scrollWidth > wrap.clientWidth ? 14 : 0;
+      const n = Math.max(1, Math.floor((regionH - headH - scrollbar) / rowH));
+      setFitRows((prev) => (prev === n ? prev : n));
+    };
+    recompute();
+    const ro = new ResizeObserver(recompute);
+    ro.observe(region);
+    window.addEventListener("resize", recompute);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", recompute);
+    };
+  }, [loading, tab]);
+  /* A validity period for the whole sheet — the dates every rule on it is in
+     force for, unless a row sets its own Start/End date to override. Empty until
+     the expert sets it, so nothing is invented; stored as yyyy-mm-dd like the
+     row dates. Kept per sheet (Rates, Sales, Purchases each own theirs). */
+  const [validity, setValidity] = React.useState<Record<SheetId, { start: string; end: string }>>({
+    rates: { start: "", end: "" },
+    sales: { start: "", end: "" },
+    purchases: { start: "", end: "" },
+  });
+  const setValidityDate = (edge: "start" | "end", value: string) =>
+    setValidity((v) => ({ ...v, [current.id]: { ...v[current.id], [edge]: value } }));
   /* Each sheet also keeps its own confidence-column filter (empty = all). */
   const [confBySheet, setConfBySheet] = React.useState<Record<SheetId, Set<Confidence>>>({
     rates: new Set(),
@@ -557,7 +584,11 @@ export function BuildView({ country }: { country: Country }) {
     .filter(({ row }) => matches(term, row))
     .filter(({ row }) => matchesConfidence(scoreOf(row), confLevels))
     .filter(({ row }) => matchesColumnFilters(row, colFilters));
-  const paged = paginate(entries, pages[current.id]);
+  const pageCount = Math.max(1, Math.ceil(entries.length / pageSize));
+  const pageSafe = Math.min(Math.max(1, pages[current.id]), pageCount);
+  const paged = entries.slice((pageSafe - 1) * pageSize, (pageSafe - 1) * pageSize + pageSize);
+  const goToPage = (n: number) =>
+    setPages((p) => ({ ...p, [current.id]: Math.min(Math.max(1, n), pageCount) }));
   const unsaved = edits.changed.size;
   // Track edits made AFTER the step was sent for approval. The submission is a
   // snapshot, so further changes mean the approver is looking at stale rules — the
@@ -833,11 +864,11 @@ export function BuildView({ country }: { country: Country }) {
   return (
     <SidebarProvider>
       <AppSidebar active="countries" />
-      <SidebarInset className="scroll-pt-28 scroll-pb-24 bg-background">
+      <SidebarInset className="h-dvh overflow-hidden bg-background">
         <Toaster />
 
         {/* Header */}
-        <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
+        <header className="shrink-0 z-20 border-b border-border bg-background/85 backdrop-blur">
           <div className={`${PAGE_FRAME} flex flex-col gap-4 py-4`}>
             <Link
               href="/countries"
@@ -851,7 +882,7 @@ export function BuildView({ country }: { country: Country }) {
         </header>
 
         {/* Body */}
-        <main className={`${PAGE_FRAME} flex-1 py-6`}>
+        <main className={`${PAGE_FRAME} flex min-h-0 flex-1 flex-col py-6`}>
           {loading ? (
             <div className="rounded-xl border border-border bg-card p-6 sm:p-8">
               <AgentWorking
@@ -862,7 +893,7 @@ export function BuildView({ country }: { country: Country }) {
               />
             </div>
           ) : (
-            <div className="flex flex-col gap-6">
+            <div className="flex min-h-0 flex-1 flex-col gap-6">
               {!review && fromApprovals && <BackToApprovalsLink />}
               {review && <ViewOnlyBanner code={country.code} />}
               {review && (
@@ -873,8 +904,8 @@ export function BuildView({ country }: { country: Country }) {
                   country={country.name}
                 />
               )}
-              <ReadOnlyFieldset active={readOnly} mode="explore" className="flex flex-col gap-6">
-              <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-2">
+              <ReadOnlyFieldset active={readOnly} mode="explore" className="flex min-h-0 flex-1 flex-col gap-6">
+              <div className="flex shrink-0 flex-wrap items-end justify-between gap-x-8 gap-y-2">
                 <div className="min-w-0">
                   <h2 className="text-xl font-semibold text-foreground">Tax Rules Generation</h2>
                   <p className="mt-1.5 max-w-[62ch] text-sm leading-relaxed text-muted-foreground">
@@ -885,8 +916,8 @@ export function BuildView({ country }: { country: Country }) {
               </div>
 
               {/* The three generated sheets */}
-              <div className="rounded-xl border border-border bg-card">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-5">
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border p-5">
                   <Tabs
                     value={tab}
                     onValueChange={(v) => {
@@ -937,7 +968,7 @@ export function BuildView({ country }: { country: Country }) {
 
                 {/* What came in by upload, noted above the rows it affected. */}
                 {upload && (
-                  <div className="flex items-start gap-2 border-b border-border px-6 py-2.5 text-[13px] text-muted-foreground">
+                  <div className="flex shrink-0 items-start gap-2 border-b border-border px-6 py-2.5 text-[13px] text-muted-foreground">
                     <FileText className="mt-0.5 size-4 shrink-0" aria-hidden />
                     <span>
                       <span className="font-medium text-foreground">{upload.name}</span>{" "}
@@ -949,7 +980,33 @@ export function BuildView({ country }: { country: Country }) {
                   </div>
                 )}
 
-                <StableHeight>
+                {/* Validity for the whole sheet: the period every {label} rule is
+                    in force for. A row's own Start/End date overrides it. */}
+                <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-6 py-2.5 text-[13px]">
+                  <span className="font-medium text-foreground">
+                    All {current.label.toLowerCase()} rules valid
+                  </span>
+                  <div className="flex items-center gap-1.5" data-edit>
+                    <DateCellEditor
+                      value={validity[current.id].start}
+                      label={`Validity start date for ${current.label} rules`}
+                      editing
+                      onChange={(v) => setValidityDate("start", v)}
+                    />
+                    <span className="text-muted-foreground">→</span>
+                    <DateCellEditor
+                      value={validity[current.id].end}
+                      label={`Validity end date for ${current.label} rules`}
+                      editing
+                      onChange={(v) => setValidityDate("end", v)}
+                    />
+                  </div>
+                  <span className="text-muted-foreground/70">
+                    Applies to every row unless the row sets its own dates.
+                  </span>
+                </div>
+
+                <div ref={tableRegionRef} className="min-h-0 flex-1 overflow-hidden">
                 {sheetEmpty ? (
                   <div className="flex flex-col items-center gap-3 px-6 py-12 text-center text-sm text-muted-foreground">
                     <p className="max-w-[48ch]">
@@ -989,7 +1046,7 @@ export function BuildView({ country }: { country: Country }) {
                 ) : (
                   <RuleSheet
                     columns={edits.columns[current.id]}
-                    entries={paged.items}
+                    entries={paged}
                     pinned={current.pinned}
                     nameOf={nameOf}
                     confidenceOf={scoreOf}
@@ -1022,10 +1079,10 @@ export function BuildView({ country }: { country: Country }) {
                     optionsFor={optionsFor}
                   />
                 )}
-                </StableHeight>
+                </div>
 
                 {current.id === "rates" && RATE_NOTES.length > 0 && (
-                  <div className="px-6 py-4">
+                  <div className="shrink-0 px-6 py-4">
                     <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                       Notes from the sheet
                     </p>
@@ -1037,13 +1094,44 @@ export function BuildView({ country }: { country: Country }) {
                   </div>
                 )}
 
-                {paged.pages > 1 && (
-                  <div className="flex items-center justify-end border-t border-border p-4">
-                    <Pager
-                      page={paged.page}
-                      pageCount={paged.pages}
-                      onPageChange={(n) => setPages((p) => ({ ...p, [current.id]: n }))}
-                    />
+                {entries.length > 0 && (
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-border px-6 py-3 text-[13px] text-muted-foreground">
+                    <div className="flex items-center gap-4">
+                      <span data-numeric>
+                        {(pageSafe - 1) * pageSize + 1}–
+                        {Math.min(pageSafe * pageSize, entries.length)} of {entries.length}
+                        {entries.length !== edits.rows[current.id].length &&
+                          ` (filtered from ${edits.rows[current.id].length})`}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-muted-foreground/70">
+                        <Rows3 className="size-3.5" aria-hidden /> Fit to screen
+                      </span>
+                    </div>
+                    {pageCount > 1 && (
+                      <div className="flex items-center gap-3">
+                        {/* Jump straight to any page — keyed by the current page so
+                            it resets when you page with the controls. */}
+                        <label className="flex items-center gap-2">
+                          <span>Go to page</span>
+                          <Input
+                            key={pageSafe}
+                            type="number"
+                            min={1}
+                            max={pageCount}
+                            defaultValue={pageSafe}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter")
+                                goToPage(Number((e.target as HTMLInputElement).value));
+                            }}
+                            onBlur={(e) => goToPage(Number(e.target.value))}
+                            className="h-8 w-16"
+                            aria-label={`Go to page, 1 to ${pageCount}`}
+                          />
+                          <span data-numeric>of {pageCount}</span>
+                        </label>
+                        <Pager page={pageSafe} pageCount={pageCount} onPageChange={goToPage} />
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

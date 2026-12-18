@@ -382,3 +382,25 @@
   color: var(--muted-foreground) !important;
   opacity: 1 !important;
 }
+/* Error toasts wear the design's red alert treatment, so a failure reads as a
+   failure on every step — a light red wash, a red edge, and red text/icon. This
+   is the same quiet / edge / foreground red used across the app's other alert
+   surfaces, keyed off sonner's own data-type="error", so every toast.error /
+   toastActionError call picks it up without touching a single call site. */
+[data-sonner-toast][data-type="error"] {
+  background: var(--risk-quiet) !important;
+  border-color: var(--risk-edge) !important;
+}
+[data-sonner-toast][data-type="error"] [data-icon],
+[data-sonner-toast][data-type="error"] [data-title] {
+  color: var(--risk-foreground) !important;
+}
+[data-sonner-toast][data-type="error"] [data-description] {
+  color: var(--risk-foreground) !important;
+  opacity: 0.85 !important;
+}
+[data-sonner-toast][data-type="error"] [data-close-button] {
+  color: var(--risk-foreground) !important;
+  background: var(--risk-quiet) !important;
+  border-color: var(--risk-edge) !important;
+}

@@ -22,6 +22,7 @@ import {
   ArrowUpRight,
   MoreHorizontal,
   TriangleAlert,
+  ListFilter,
 } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
@@ -78,6 +79,7 @@ import {
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import { toast } from "sonner";
+import { errorToast } from "@/components/error-toast";
 import { AppSidebar } from "@/components/app-sidebar";
 import { OnboardStepper } from "@/components/onboard-stepper";
 import { PAGE_FRAME } from "@/lib/page-frame";
@@ -841,6 +843,16 @@ export function RulesView({ country }: { country: Country }) {
 
 const PAGES_PER_VIEW = 6;
 
+/* A short period label for a form's validity — the start year, or "2025–2026" when
+   it spans two years. null when the form carries no start date. Lets a tab show
+   which period it annotates (e.g. a 2025 form next to a 2026 one). */
+function periodChip(f: { validFrom?: string; validTo?: string }): string | null {
+  if (!f.validFrom) return null;
+  const startYear = f.validFrom.slice(0, 4);
+  const endYear = f.validTo ? f.validTo.slice(0, 4) : null;
+  return endYear && endYear !== startYear ? `${startYear}–${endYear}` : startYear;
+}
+
 function FormCard({
   returnType,
   form,
@@ -867,6 +879,16 @@ function FormCard({
   const multiForm = groups.length > 1;
   const [activeForm, setActiveForm] = React.useState(0);
   const af = Math.min(activeForm, Math.max(0, groups.length - 1));
+  // The period of the form on screen — shown in the header so it's clear which
+  // period's boxes these are, for a single form as well as the active tab.
+  const activePeriod = groups[af] ? periodChip(groups[af]) : null;
+  // The header title tracks the active form too (not just the return's first form),
+  // so it never reads e.g. the 2025 file's name while the 2026 period is selected.
+  const activeTitle = form
+    ? multiForm && groups[af]
+      ? (groups[af].role ?? groups[af].title)
+      : form.docTitle
+    : "No official PDF retrieved";
 
   // Which window of six pages (within the active form) is on screen. The card is
   // keyed on the return type by its parent, so this resets when the type changes.
@@ -888,7 +910,12 @@ function FormCard({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-5">
         <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
           <span className="font-semibold text-foreground">{returnType}</span>
-          <span className="text-muted-foreground">{form ? form.docTitle : "No official PDF retrieved"}</span>
+          <span className="text-muted-foreground">{activeTitle}</span>
+          {activePeriod && (
+            <span className="text-muted-foreground" data-numeric>
+              · valid {activePeriod}
+            </span>
+          )}
         </p>
         <label className="flex items-center gap-2 text-sm text-foreground">
           <Switch checked={showBoxes} onCheckedChange={onToggleBoxes} aria-label="Show boxes" />
@@ -918,19 +945,28 @@ function FormCard({
               }}
             >
               <TabsList className="h-auto flex-wrap justify-start">
-                {groups.map((g, i) => (
-                  <TabsTrigger key={g.id} value={String(i)} className="gap-1.5">
-                    {g.role ?? g.title}
-                    {g.addedManually && (
-                      <Badge
-                        variant="secondary"
-                        className="h-4 rounded-full px-1.5 text-[10px] leading-none"
-                      >
-                        Added manually
-                      </Badge>
-                    )}
-                  </TabsTrigger>
-                ))}
+                {groups.map((g, i) => {
+                  // An added form has no role and its title is the uploaded file
+                  // name — use the return type as its name so the tab reads, e.g.
+                  // "VAT Return · 2025" rather than the raw file name. The period
+                  // chip is what tells two same-type forms apart.
+                  const label = g.role ?? (g.addedManually ? returnType : g.title);
+                  const period = periodChip(g);
+                  return (
+                    <TabsTrigger key={g.id} value={String(i)} className="gap-1.5">
+                      {label}
+                      {period && (
+                        <Badge
+                          variant="secondary"
+                          className="h-4 rounded-full px-1.5 text-[10px] leading-none"
+                          data-numeric
+                        >
+                          {period}
+                        </Badge>
+                      )}
+                    </TabsTrigger>
+                  );
+                })}
               </TabsList>
             </Tabs>
           )}
@@ -1796,6 +1832,13 @@ function BoxMappingCard({
     setSelected(new Set());
     setPendingReveal(0);
     cardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    // The error itself is a red pop-up, not an inline strip: the table is now
+    // narrowed to the boxes that still need fields, with a way back to all boxes.
+    errorToast(
+      `${fmIncompleteCount} ${fmIncompleteCount === 1 ? "box is" : "boxes are"} missing required fields`,
+      "Showing only those boxes — fill each row's empty parameters, then Continue.",
+      { action: { label: "Show all boxes", onClick: () => setShowIncompleteOnly(false) } },
+    );
   }, [pendingReveal, tab]);
 
   const q = filter.trim().toLowerCase();
@@ -2219,14 +2262,15 @@ function BoxMappingCard({
         </div>
       )}
 
-      {/* Filtered-to-incomplete notice — shown after "Take me to the fields", so
-          the narrowed table reads as deliberate and has a clear way back. */}
+      {/* Filtered-to-incomplete indicator — the error is a red pop-up (fired when
+          the filter turns on); this is just the neutral filter state, with a way
+          back to all boxes, so it never reads as an error strip. */}
       {tab === "field-map" && showIncompleteOnly && fmIncompleteCount > 0 && (
-        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-risk-edge bg-risk-quiet px-4 py-2.5 text-[13px] text-risk-foreground">
-          <TriangleAlert className="size-4 shrink-0" aria-hidden />
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-muted/40 px-4 py-2 text-[13px] text-muted-foreground">
+          <ListFilter className="size-4 shrink-0" aria-hidden />
           <span className="min-w-0 flex-1">
-            Showing only the {fmIncompleteCount} {fmIncompleteCount === 1 ? "box" : "boxes"} missing
-            required fields. Fill each row&rsquo;s empty parameters, then Continue.
+            Filtered to the {fmIncompleteCount} {fmIncompleteCount === 1 ? "box" : "boxes"} still
+            missing required fields.
           </span>
           <Button size="sm" variant="outline" onClick={() => setShowIncompleteOnly(false)}>
             Show all boxes
