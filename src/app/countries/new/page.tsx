@@ -1134,7 +1134,7 @@ function OnboardCountryInner() {
                   // carry `jump` so Step 2 opens straight to its table.
                   <Button asChild>
                     <Link href={`/countries/${code}/returns?jump=1`}>
-                      Continue to Frequencies & Deadlines <ArrowRight />
+                      Continue <ArrowRight />
                     </Link>
                   </Button>
                 ) : (
@@ -1150,7 +1150,7 @@ function OnboardCountryInner() {
                         <AlertDialog>
                           <AlertDialogTrigger asChild>
                             <Button>
-                              Continue to Frequencies & Deadlines <ArrowRight />
+                              Continue <ArrowRight />
                             </Button>
                           </AlertDialogTrigger>
                           <AlertDialogContent className="gap-6 p-6 data-[size=default]:max-w-lg data-[size=default]:sm:max-w-2xl">
@@ -1177,7 +1177,7 @@ function OnboardCountryInner() {
                         </AlertDialog>
                       ) : (
                         <Button disabled>
-                          Continue to Frequencies & Deadlines <ArrowRight />
+                          Continue <ArrowRight />
                         </Button>
                       )}
                     </ReadOnlyFieldset>
