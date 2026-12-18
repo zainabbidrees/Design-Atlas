@@ -113,9 +113,14 @@ function formsForCountry(code: string): ReturnForm[] {
    and removed ones drop. Returns the SAME reference when nothing changes, so it is
    safe to run in an effect without looping. */
 function mergeFormsOverlay(forms: ReturnForm[], o: WizardOverlay): ReturnForm[] {
+  const removed = new Set(o.removedReturnTypes);
   const dropped = new Set([...o.removedReturnTypes, ...o.deselected]);
   const have = new Set(forms.map((f) => f.name));
-  const kept = forms.filter((f) => !dropped.has(f.name));
+  // Safety net: never let a carry-forward de-selection drop EVERY retrieved return
+  // (that blanks the step with no way back). If it would, ignore the de-selection
+  // and keep the retrieved set, still honouring any explicit removals.
+  let kept = forms.filter((f) => !dropped.has(f.name));
+  if (kept.length === 0) kept = forms.filter((f) => !removed.has(f.name));
   const toAdd = o.addedReturnTypes.filter((a) => !have.has(a.name) && !dropped.has(a.name));
   if (kept.length === forms.length && toAdd.length === 0) return forms;
   const added: ReturnForm[] = toAdd.map((a) => ({

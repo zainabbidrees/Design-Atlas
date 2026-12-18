@@ -163,10 +163,15 @@ export function effectiveReturnTypes(code: string, o: WizardOverlay): string[] {
 }
 
 /* What Steps 2–6 actually work on: the effective return types the expert chose to
-   carry forward (Step 1 de-selections drop out here, not from the set itself). */
+   carry forward (Step 1 de-selections drop out here, not from the set itself).
+   Safety net: a de-selection that would carry NOTHING forward is ignored. An empty
+   working set traps the wizard — the Step-2 table, and every later step, go blank
+   with no row left to re-select — which is never what the expert meant. */
 export function carriedForward(code: string, o: WizardOverlay): string[] {
   const de = new Set(o.deselected);
-  return effectiveReturnTypes(code, o).filter((n) => !de.has(n));
+  const eff = effectiveReturnTypes(code, o);
+  const kept = eff.filter((n) => !de.has(n));
+  return kept.length > 0 ? kept : eff;
 }
 
 /* Merge a step's own researched return-type list with the overlay: add the ones
@@ -176,9 +181,16 @@ export function carriedForward(code: string, o: WizardOverlay): string[] {
    items through and honours removals, so Steps 3–6 stay in step with Steps 1–2
    without surfacing canonical types a step never showed. */
 export function applyOverlay(base: string[], o: WizardOverlay): string[] {
-  const dropped = new Set([...o.removedReturnTypes, ...o.deselected]);
   const added = o.addedReturnTypes.map((a) => a.name);
-  return dedupe([...base, ...added]).filter((n) => !dropped.has(n));
+  const all = dedupe([...base, ...added]);
+  const dropped = new Set([...o.removedReturnTypes, ...o.deselected]);
+  const kept = all.filter((n) => !dropped.has(n));
+  // Same safety net as carriedForward: never let a carry-forward de-selection
+  // empty a non-empty set (which would blank the step). Explicit removals are
+  // still honoured in the fall-back; only the fragile de-selection is ignored.
+  if (kept.length > 0) return kept;
+  const removed = new Set(o.removedReturnTypes);
+  return all.filter((n) => !removed.has(n));
 }
 
 /* Whether a return type was added by hand (no researched data behind it), so a

@@ -1335,9 +1335,18 @@ export function ReturnTypesView({ code }: { code: string }) {
                           const next = new Set(
                             o.deselected.filter((n) => !selectedTypes.has(n)),
                           );
-                          rows.forEach((r) => {
-                            if (!selectedTypes.has(r.ret)) next.add(r.ret);
-                          });
+                          // Never carry nothing forward: an empty selection would
+                          // de-select every return type and blank every later step
+                          // with no row left to re-select. Treat "none selected" as
+                          // "carry all" — clear this screen's types from deselected
+                          // rather than adding them. A real subset still flows as-is.
+                          if (selectedTypes.size > 0) {
+                            rows.forEach((r) => {
+                              if (!selectedTypes.has(r.ret)) next.add(r.ret);
+                            });
+                          } else {
+                            rows.forEach((r) => next.delete(r.ret));
+                          }
                           return { ...o, deselected: [...next] };
                         });
                         // Actually record the submission so it reaches the Tax
