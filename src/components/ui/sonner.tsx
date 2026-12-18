@@ -46,6 +46,17 @@ const Toaster = ({ ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast: "cn-toast",
+          // Errors wear the design's red alert everywhere — the risk palette
+          // (red wash, red edge, red icon + text). Applied here as Tailwind
+          // utilities (not only in globals.css) so the styling rides hot reload
+          // and can't be left behind by a stale CSS bundle. The `!` beats
+          // sonner's and globals' own title/description colours.
+          error:
+            "!border-risk-edge !bg-risk-quiet " +
+            "[&_[data-title]]:!text-risk-foreground " +
+            "[&_[data-description]]:!text-risk-foreground [&_[data-description]]:!opacity-90 " +
+            "[&_[data-icon]]:!text-risk-foreground " +
+            "[&_[data-close-button]]:!border-risk-edge [&_[data-close-button]]:!bg-risk-quiet [&_[data-close-button]]:!text-risk-foreground",
         },
         style: {
           padding: "1rem 1.15rem",

@@ -991,7 +991,7 @@ export function ReturnTypesView({ code }: { code: string }) {
               {/* Dashboard-style listing: clean 14px row rhythm, no hard row
                   dividers, white card with alternating gray rows. */}
               <StableHeight>
-              <Table className="w-full min-w-[1640px] [&_td]:whitespace-nowrap [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr]:bg-card [&_tbody_tr:nth-child(even)]:bg-muted/40 [&_tbody_tr:hover]:bg-muted [&_tbody_tr:hover_.rt-actions]:bg-muted [&_tbody_tr:hover_.rt-sticky-l]:bg-muted">
+              <Table className="w-full min-w-[1640px] [&_td]:whitespace-nowrap [&_td]:px-4 [&_td]:py-3.5 [&_td]:align-middle [&_th]:px-4 [&_th]:py-3.5 [&_th]:align-bottom [&_th]:text-xs [&_tbody_tr]:border-0 [&_tbody_tr:nth-child(odd)]:bg-card [&_tbody_tr:nth-child(even)]:bg-background [&_tbody_tr_.rt-sticky-l]:bg-inherit [&_tbody_tr_.rt-actions]:bg-inherit">
                 <TableHeader>
                   <TableRow>
                     <TableHead className="sticky left-0 z-20 w-12 min-w-12 !px-2 bg-card">
