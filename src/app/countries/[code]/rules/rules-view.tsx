@@ -32,6 +32,7 @@ import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import {
   Drawer,
   DrawerContent,
@@ -1576,7 +1577,7 @@ function LineNo({ n }: { n?: number }) {
 
 /* ── The box-mapping card (tabs + table) ────────────────────────────────────── */
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 /* A stable empty selection, so an unfiltered column header doesn't get a new Set
    on every render. */
 const EMPTY_SET: Set<string> = new Set();
@@ -1619,6 +1620,7 @@ function BoxMappingCard({
   const [incompleteOpen, setIncompleteOpen] = React.useState(false);
   const [pendingReveal, setPendingReveal] = React.useState(0);
   const [page, setPage] = React.useState(0);
+  const [pageSize, setPageSize] = React.useState<number>(25);
   const [confLevels, setConfLevels] = React.useState<Set<Confidence>>(new Set());
   const [editing, setEditing] = React.useState<number | null>(null);
   const [draft, setDraft] = React.useState<string[]>([]);
@@ -1884,9 +1886,9 @@ function BoxMappingCard({
         : rowIncomplete(i === editing ? draft : r),
     );
   const anyColFilter = Object.values(colFilters).some((s) => s.size > 0);
-  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const pageSafe = Math.min(page, pageCount - 1);
-  const shown = filtered.slice(pageSafe * PAGE_SIZE, pageSafe * PAGE_SIZE + PAGE_SIZE);
+  const shown = filtered.slice(pageSafe * pageSize, pageSafe * pageSize + pageSize);
 
   function commit(next: string[][]) {
     setOverrides((o) => ({ ...o, [key]: next }));
@@ -2507,14 +2509,42 @@ function BoxMappingCard({
       </Table>
       </StableHeight>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-4">
-        <span className="text-sm text-attention-foreground" aria-live="polite">
-          {dirty ? "Unsaved changes" : null}
-        </span>
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-border p-4 text-[13px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <span data-numeric>
+            {filtered.length === 0
+              ? "0 of 0"
+              : `${pageSafe * pageSize + 1}–${Math.min(pageSafe * pageSize + pageSize, filtered.length)} of ${filtered.length}`}
+          </span>
+          <label className="flex items-center gap-2">
+            <span>Rows per page</span>
+            <NativeSelect
+              size="sm"
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setPage(0);
+              }}
+              aria-label="Rows per page"
+            >
+              {PAGE_SIZE_OPTIONS.map((n) => (
+                <NativeSelectOption key={n} value={n}>
+                  {n}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </label>
+          {dirty ? (
+            <span className="text-attention-foreground" aria-live="polite">
+              Unsaved changes
+            </span>
+          ) : null}
+        </div>
         <Pager
           page={pageSafe + 1}
           pageCount={pageCount}
           onPageChange={(p) => setPage(p - 1)}
+          always
         />
       </div>
 

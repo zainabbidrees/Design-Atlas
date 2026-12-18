@@ -70,11 +70,17 @@ export function DateCellEditor({
   label,
   editing,
   onChange,
+  compact = false,
 }: {
   value: string;
   label: string;
   editing: boolean;
   onChange: (value: string) => void;
+  /* In a table cell the editing field takes a fixed min-width so columns stay
+     aligned; inline (e.g. the set-level validity strip) that min-width just makes
+     an empty "—" field look like a big empty box, so `compact` drops it and the
+     field sizes to its content. */
+  compact?: boolean;
 }) {
   const [open, setOpen] = React.useState(false);
   const date = parseCellDate(value);
@@ -89,7 +95,10 @@ export function DateCellEditor({
           className={cn(
             "group -mx-2 inline-flex h-8 items-center gap-2 rounded-md px-2 text-left text-[13px] focus:outline-none",
             editing
-              ? "min-w-[9.5rem] border border-brand-edge bg-card focus:border-brand"
+              ? cn(
+                  "border border-brand-edge bg-card focus:border-brand",
+                  !compact && "min-w-[9.5rem]",
+                )
               : "border border-transparent hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50",
             date ? "text-foreground" : "text-muted-foreground/70",
           )}

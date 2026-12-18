@@ -951,6 +951,7 @@ export function BuildView({ country }: { country: Country }) {
                       value={validity[current.id].start}
                       label={`Validity start date for ${current.label} rules`}
                       editing
+                      compact
                       onChange={(v) => setValidityDate("start", v)}
                     />
                     <span className="text-muted-foreground">→</span>
@@ -958,6 +959,7 @@ export function BuildView({ country }: { country: Country }) {
                       value={validity[current.id].end}
                       label={`Validity end date for ${current.label} rules`}
                       editing
+                      compact
                       onChange={(v) => setValidityDate("end", v)}
                     />
                   </div>
