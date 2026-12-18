@@ -242,7 +242,21 @@ const BOOLEAN_BOX_KEYS = new Set([
   "is_non_numerical", "is_editable", "is_mask", "is_required",
   "convert_to_positive", "accepts_values_from_list", "client_can_set_default_value",
   "mandatory_for_txt_xml", "trigger_numerical_calculation",
+  // List Columns booleans that don't carry an is_ name.
+  "hide_in_excel", "zero_check_required", "is_numeric",
 ]);
+
+/* Columns whose value comes from a FIXED list, not free text or a flag — shown as
+   a dropdown of exactly those options, so a value its type doesn't allow can't be
+   entered. These take priority over every other kind (a 1-of-14 rounding method is
+   not a checkbox just because a return happens to use only value "1"). The option
+   spellings match the source data so existing values stay selected. */
+const ENUM_BOX_COLUMNS: Record<string, string[]> = {
+  // Rounding method is a 1..14 code, never a tick box.
+  rounding_method: Array.from({ length: 14 }, (_, i) => String(i + 1)),
+  field_type: ["Text Field", "Drop Down", "Checkbox"],
+  return_submission_type: ["Regular", "Amendment", "Supplementary"],
+};
 
 /* ── Status → pill classes (mapped = green, look = amber, nomatch = red) ─────── */
 
@@ -1975,16 +1989,16 @@ function BoxMappingCard({
   // What kind of input a bulk value needs, read from the chosen column so the
   // value field matches the field's type (boolean toggle / date / number / text).
   // For the field map the column label IS the key, so we read it straight.
-  type FieldKind = "boolean" | "date" | "number" | "text";
+  type FieldKind = "boolean" | "enum" | "date" | "number" | "text";
   const fieldKind = (ci: number): FieldKind => {
     const key = active.columns[ci] ?? "";
+    // A fixed-list column is a dropdown first of all — before any value-based guess,
+    // so a column that happens to hold only "1" in one return isn't mistaken for a
+    // flag or a number.
+    if (ENUM_BOX_COLUMNS[key]) return "enum";
     if (BOOLEAN_BOX_KEYS.has(key) || /^is_/.test(key)) return "boolean";
     if (/_date$/.test(key)) return "date";
     const vals = baseRows.map((r) => (r[ci] ?? "").trim()).filter(Boolean);
-    // A column whose every value is 0 or 1 is a boolean flag (e.g. hide_in_excel,
-    // zero_check_required) even without an is_ name — so it reads as a toggle, not
-    // a number box. Checked before the numeric test, which 0/1 would also pass.
-    if (vals.length > 0 && vals.every((v) => v === "0" || v === "1")) return "boolean";
     if (vals.length > 0 && vals.every((v) => /^-?\d+(\.\d+)?$/.test(v))) return "number";
     return "text";
   };
@@ -2345,6 +2359,23 @@ function BoxMappingCard({
                             onCheckedChange={(v) => setDraftCell(ci, v === true ? "1" : "0")}
                             aria-label={active.columns[ci]}
                           />
+                        ) : kind === "enum" ? (
+                          // A fixed-list column is a dropdown of its allowed values in
+                          // both states, disabled until the row is being edited.
+                          isEdit ? (
+                            <EnumSelect
+                              options={ENUM_BOX_COLUMNS[active.columns[ci]] ?? []}
+                              value={cell}
+                              onChange={(v) => setDraftCell(ci, v)}
+                              label={active.columns[ci]}
+                            />
+                          ) : cell === "" ? (
+                            <span className="text-muted-foreground">–</span>
+                          ) : (
+                            <span className="text-foreground" data-numeric={/^\d+$/.test(cell) ? "" : undefined}>
+                              {cell}
+                            </span>
+                          )
                         ) : isEdit ? (
                           (() => {
                             // The name cell validates live (code-safe, unique, set),
@@ -2678,6 +2709,17 @@ function BoxMappingCard({
                 );
               }
               const kind = fieldKind(col);
+              if (kind === "enum") {
+                return (
+                  <EnumSelect
+                    options={ENUM_BOX_COLUMNS[active.columns[col]] ?? []}
+                    value={value}
+                    onChange={setVal}
+                    label="New value"
+                    className="h-9 flex-1"
+                  />
+                );
+              }
               if (kind === "boolean") {
                 const on = value === "1";
                 return (
@@ -3520,6 +3562,43 @@ function PageChoice({
         {sub}
       </span>
     </button>
+  );
+}
+
+/* A dropdown bound to a fixed list of options (ENUM_BOX_COLUMNS), used in both the
+   inline cell editor and the multi-box editor. A "None" item clears the cell —
+   Radix forbids an empty item value, so it rides a sentinel. */
+const ENUM_NONE = "__none__";
+function EnumSelect({
+  options,
+  value,
+  onChange,
+  label,
+  className,
+}: {
+  options: string[];
+  value: string;
+  onChange: (v: string) => void;
+  label: string;
+  className?: string;
+}) {
+  return (
+    <Select
+      value={value === "" ? undefined : value}
+      onValueChange={(v) => onChange(v === ENUM_NONE ? "" : v)}
+    >
+      <SelectTrigger className={cn("h-8 min-w-[9rem]", className)} aria-label={label}>
+        <SelectValue placeholder="Choose…" />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={ENUM_NONE}>None</SelectItem>
+        {options.map((o) => (
+          <SelectItem key={o} value={o} data-numeric={/^\d+$/.test(o) ? "" : undefined}>
+            {o}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 
