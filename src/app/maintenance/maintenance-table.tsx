@@ -208,7 +208,7 @@ export function MaintenanceTable({
               <AlertDialogTitle className="text-xl">Run maintenance for {confirmCountry?.name}?</AlertDialogTitle>
             </div>
             <AlertDialogDescription className="text-[15px] leading-relaxed">
-              Re-checks {confirmCountry?.name}&rsquo;s return types, forms, box mapping and rules.
+              Re-checks {confirmCountry?.name}&rsquo;s return types, forms, return boxes and rules.
               You review anything found before it&apos;s applied.
             </AlertDialogDescription>
           </AlertDialogHeader>

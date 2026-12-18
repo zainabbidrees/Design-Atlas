@@ -769,11 +769,11 @@ export function RulesView({ country }: { country: Country }) {
                     <div className="flex items-center gap-3">
                       <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
                       <AlertDialogTitle className="text-xl">
-                        Send {country.name}&rsquo;s box mapping for approval?
+                        Send {country.name}&rsquo;s form annotations and return boxes for approval?
                       </AlertDialogTitle>
                     </div>
                     <AlertDialogDescription className="text-[15px] leading-relaxed">
-                      Sends this step&rsquo;s annotations and box mapping to your reviewer, then
+                      Sends this step&rsquo;s annotations and return boxes to your reviewer, then
                       continues to Tax Rules Generation.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
@@ -792,12 +792,12 @@ export function RulesView({ country }: { country: Country }) {
                           step: 4,
                           stepLabel: "Form Annotations & Return Boxes",
                           submittedBy: EXPERT,
-                          summary: `Form annotations & box mapping for ${country.name}`,
+                          summary: `Form annotations & return boxes for ${country.name}`,
                           viewHref: `/countries/${country.code}/rules?view`,
                           returnHref: `/countries/${country.code}/rules`,
                         });
                         toast.success("Sent for approval", {
-                          description: `Box mapping · ${country.name}`,
+                          description: `Form Annotations & Return Boxes · ${country.name}`,
                           icon: finDone,
                         });
                       }}

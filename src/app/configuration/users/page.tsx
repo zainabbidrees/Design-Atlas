@@ -565,7 +565,7 @@ export default function ConfigurationUsersPage() {
               <AlertDialogTitle className="text-xl">Remove access for {removeTarget?.name}?</AlertDialogTitle>
             </div>
             <AlertDialogDescription className="text-[15px] leading-relaxed">
-              {removeTarget?.name} is signed out and loses access to Atlas. Their past work
+              {removeTarget?.name} is signed out and loses access to ATLAS. Their past work
               stays under their name.
             </AlertDialogDescription>
           </AlertDialogHeader>

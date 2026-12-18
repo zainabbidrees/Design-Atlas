@@ -26,14 +26,14 @@ const CASES: Record<
   "no-invite": {
     label: "No invite",
     icon: <UserRound className="size-5" />,
-    title: "You don't have access to Atlas",
+    title: "You don't have access to ATLAS",
     body: (
       <>
         You&apos;re signed in with Comply as{" "}
         <span className="font-medium text-foreground" data-numeric>
           {SIGNED_IN_EMAIL}
         </span>
-        , but this account hasn&apos;t been invited to Atlas. Ask your Atlas administrator to
+        , but this account hasn&apos;t been invited to ATLAS. Ask your ATLAS administrator to
         invite this email.
       </>
     ),
@@ -41,10 +41,10 @@ const CASES: Record<
   removed: {
     label: "Access removed",
     icon: <ShieldX className="size-5" />,
-    title: "You don't have access to Atlas",
+    title: "You don't have access to ATLAS",
     body: (
       <>
-        Your access to Atlas was removed. Contact your Atlas administrator if you think this is
+        Your access to ATLAS was removed. Contact your ATLAS administrator if you think this is
         a mistake.
       </>
     ),

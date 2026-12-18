@@ -94,7 +94,7 @@ export function InviteDialog({
     if (user) {
       return user.access === "removed"
         ? { kind: "message", text: "This person's access was removed. Ask the Super Admin to restore it." }
-        : { kind: "message", text: "This person already has access to Atlas." };
+        : { kind: "message", text: "This person already has access to ATLAS." };
     }
     const pending = pendingInviteFor(invites, trimmed);
     if (pending) return { kind: "pending", invite: pending };

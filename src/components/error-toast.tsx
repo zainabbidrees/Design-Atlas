@@ -17,7 +17,7 @@ export function errorToast(
 ) {
   toast.custom(
     (id) => (
-      <div className="flex w-[400px] items-start gap-3 rounded-[var(--radius)] border border-risk-edge bg-risk-quiet p-4 shadow-[0_1px_2px_0_rgb(0_0_0/0.05)]">
+      <div className="flex w-[400px] max-w-[calc(100vw-2rem)] items-start gap-3 rounded-[var(--radius)] border border-risk-edge bg-risk-quiet p-4 shadow-[0_1px_2px_0_rgb(0_0_0/0.05)]">
         <OctagonX className="mt-0.5 size-5 shrink-0 text-risk" aria-hidden />
         <div className="min-w-0 flex-1">
           <p className="text-[0.925rem] font-medium text-risk-foreground">{title}</p>
