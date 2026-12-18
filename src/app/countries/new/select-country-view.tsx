@@ -78,7 +78,7 @@ import {
 } from "lucide-react";
 
 /* ───────────────────────────────────────────────────────────────────────────
-   Step 1 — Select Country   ·   /countries/new
+   Step 1 — Return Types   ·   /countries/new
 
    The deployed flow, restyled onto the ATLAS system.
 
@@ -248,9 +248,9 @@ function hostOf(url: string) {
 
 function stepsFor(code: string | null): WizardStep[] {
   return [
-    { label: "Select Country", state: "current" },
+    { label: "Return Types", state: "current" },
     {
-      label: "Return Types",
+      label: "Frequencies & Deadlines",
       href: code ? `/countries/${code}/returns` : undefined,
       state: "locked",
     },
@@ -597,12 +597,12 @@ export function SelectCountryView() {
             {selectedCount > 0 && code ? (
               <Button size="lg" asChild>
                 <Link href={`/countries/${code}/returns`}>
-                  Continue to Return Types <ArrowRight />
+                  Continue to Frequencies & Deadlines <ArrowRight />
                 </Link>
               </Button>
             ) : (
               <Button size="lg" disabled>
-                Continue to Return Types <ArrowRight />
+                Continue to Frequencies & Deadlines <ArrowRight />
               </Button>
             )}
           </div>

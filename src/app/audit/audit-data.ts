@@ -43,8 +43,8 @@ export type Stage =
   | "configuration";
 
 export const STAGES: { key: Stage; label: string }[] = [
-  { key: "select_country", label: "Select Country" },
-  { key: "return_types", label: "Return Types" },
+  { key: "select_country", label: "Return Types" },
+  { key: "return_types", label: "Frequencies & Deadlines" },
   { key: "tax_form_retrieval", label: "Tax Form Retrieval" },
   { key: "form_mapping", label: "Form Annotations & Return Boxes" },
   { key: "tax_rules", label: "Tax Rules Generation" },
@@ -171,9 +171,9 @@ export const AUDIT_ENTRIES: AuditEntry[] = [
   { id: "c01", user: "Annelies Vermeulen", stage: "configuration", action: "Access revoked", at: "2026-11-27T13:05:00", before: "Query Builder", after: "No access", field: "Søren Dahlgaard — screen access" },
 
   // ── 03 Dec 2026 ──────────────────────────────────────────────────────────────
-  { id: "a34", countryCode: "de", user: "Elena Fischer", stage: "approval", action: "Approved", at: "2026-12-03T15:48:00", before: "Pending", after: "Approved", field: "Return Types — Germany", comment: "Frequencies and return set match the Finanzamt guidance. Signed off." },
-  { id: "a33", countryCode: "de", user: "Marco Rossi", stage: "approval", action: "Resubmitted", at: "2026-12-03T14:22:00", before: "Rejected", after: "Pending", field: "Return Types — Germany", comment: "Switched Annual VAT back on and corrected the VIES frequency as requested." },
-  { id: "a32", countryCode: "de", user: "Elena Fischer", stage: "approval", action: "Rejected", at: "2026-12-03T11:05:00", before: "Pending", after: "Rejected", field: "Return Types — Germany", comment: "Annual VAT return is missing, and VIES should be monthly above the €50k threshold. Please fix and resubmit." },
+  { id: "a34", countryCode: "de", user: "Elena Fischer", stage: "approval", action: "Approved", at: "2026-12-03T15:48:00", before: "Pending", after: "Approved", field: "Frequencies & Deadlines — Germany", comment: "Frequencies and return set match the Finanzamt guidance. Signed off." },
+  { id: "a33", countryCode: "de", user: "Marco Rossi", stage: "approval", action: "Resubmitted", at: "2026-12-03T14:22:00", before: "Rejected", after: "Pending", field: "Frequencies & Deadlines — Germany", comment: "Switched Annual VAT back on and corrected the VIES frequency as requested." },
+  { id: "a32", countryCode: "de", user: "Elena Fischer", stage: "approval", action: "Rejected", at: "2026-12-03T11:05:00", before: "Pending", after: "Rejected", field: "Frequencies & Deadlines — Germany", comment: "Annual VAT return is missing, and VIES should be monthly above the €50k threshold. Please fix and resubmit." },
   { id: "a31", countryCode: "fr", user: "Priya Shah", stage: "return_types", action: "Added", at: "2026-12-03T10:40:00", after: "VAT return (CA3)", field: "France — return set" },
   { id: "a30", countryCode: "fr", user: "Priya Shah", stage: "select_country", action: "Started onboarding", at: "2026-12-03T10:31:00", after: "France", field: "New country workspace" },
   { id: "a29", countryCode: "de", user: "Marco Rossi", stage: "form_mapping", action: "Edited mapping", at: "2026-12-03T09:52:00", before: "Box 12", after: "Box 14", field: "UStVA · Net at 19% → grid box" },
@@ -185,7 +185,7 @@ export const AUDIT_ENTRIES: AuditEntry[] = [
   { id: "a25", countryCode: "be", user: "Marco Rossi", stage: "tax_rules", action: "Edited rule", at: "2026-12-02T13:11:00", before: "Round half up", after: "Round half to even", field: "Rounding rule" },
   { id: "a24", countryCode: "it", user: "Priya Shah", stage: "tax_form_retrieval", action: "Replaced", at: "2026-12-02T11:26:00", before: "modello_iva_2025.pdf", after: "modello_iva_2026.pdf", field: "Source form — annual VAT" },
   { id: "a23", countryCode: "de", user: "Marco Rossi", stage: "return_types", action: "Edited", at: "2026-12-02T10:18:00", before: "Monthly", after: "Quarterly", field: "VAT return frequency", comment: "Prior-year liability below €7,500, so the return moves to quarterly." },
-  { id: "a22", countryCode: "nl", user: "Lucas Moreau", stage: "approval", action: "Commented", at: "2026-12-02T09:03:00", field: "Return Types — Netherlands", comment: "Holding this until the OSS registration is confirmed — don't approve yet." },
+  { id: "a22", countryCode: "nl", user: "Lucas Moreau", stage: "approval", action: "Commented", at: "2026-12-02T09:03:00", field: "Frequencies & Deadlines — Netherlands", comment: "Holding this until the OSS registration is confirmed — don't approve yet." },
 
   // ── 01 Dec 2026 ──────────────────────────────────────────────────────────────
   { id: "a21", countryCode: "nl", user: "Elena Fischer", stage: "approval", action: "Approved", at: "2026-12-01T16:44:00", before: "Pending", after: "Approved", field: "Tax Rules Generation — Netherlands" },
@@ -206,8 +206,8 @@ export const AUDIT_ENTRIES: AuditEntry[] = [
   { id: "a08", countryCode: "no", user: "Lucas Moreau", stage: "select_country", action: "Started onboarding", at: "2026-11-30T10:02:00", after: "Norway", field: "New country workspace" },
 
   // ── 27 Nov 2026 ──────────────────────────────────────────────────────────────
-  { id: "a07", countryCode: "ch", user: "Annelies Vermeulen", stage: "approval", action: "Approved", at: "2026-11-27T16:40:00", before: "Pending", after: "Approved", field: "Return Types — Switzerland" },
-  { id: "a06", countryCode: "ch", user: "Marco Rossi", stage: "approval", action: "Sent for approval", at: "2026-11-27T15:55:00", before: "Draft", after: "Pending", field: "Return Types — Switzerland" },
+  { id: "a07", countryCode: "ch", user: "Annelies Vermeulen", stage: "approval", action: "Approved", at: "2026-11-27T16:40:00", before: "Pending", after: "Approved", field: "Frequencies & Deadlines — Switzerland" },
+  { id: "a06", countryCode: "ch", user: "Marco Rossi", stage: "approval", action: "Sent for approval", at: "2026-11-27T15:55:00", before: "Draft", after: "Pending", field: "Frequencies & Deadlines — Switzerland" },
   { id: "a05", countryCode: "ch", user: "Marco Rossi", stage: "return_types", action: "Added", at: "2026-11-27T15:12:00", after: "VAT return (effective method)", field: "Switzerland — return set" },
   { id: "a04", countryCode: "ch", user: "Marco Rossi", stage: "select_country", action: "Started onboarding", at: "2026-11-27T14:30:00", after: "Switzerland", field: "New country workspace" },
   { id: "a03", countryCode: "gr", user: "Søren Dahlgaard", stage: "query_builder", action: "Edited", at: "2026-11-27T11:48:00", before: "Draft", after: "Draft", field: "Greece — MyDATA reconciliation query" },

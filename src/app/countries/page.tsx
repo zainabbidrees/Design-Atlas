@@ -127,8 +127,8 @@ const STATUS: Record<
    Approved / Published) open the last step read-only so the finished work shows,
    rather than a dead country-root URL. */
 const STAGE_ROUTE: Record<string, string> = {
-  "Select Country": "new",
-  "Return Types": "returns",
+  "Return Types": "new",
+  "Frequencies & Deadlines": "returns",
   "Tax Form Retrieval": "forms",
   "Form Annotations & Return Boxes": "rules",
   "Tax Rules Generation": "build",
@@ -150,13 +150,13 @@ export function isOnboardingStage(stage: string): boolean {
 }
 
 export const COUNTRIES: Country[] = [
-  { code: "DE", name: "Germany", status: "in-progress", stage: "Return Types", stageDone: 1, stageTotal: 6, confirmed: 1, found: 5, review: 2, owner: "Annelies Vermeulen", activity: "Marco Rossi confirmed the VAT Return", activityAgo: "2 hours ago", recency: 16 },
+  { code: "DE", name: "Germany", status: "in-progress", stage: "Frequencies & Deadlines", stageDone: 1, stageTotal: 6, confirmed: 1, found: 5, review: 2, owner: "Annelies Vermeulen", activity: "Marco Rossi confirmed the VAT Return", activityAgo: "2 hours ago", recency: 16 },
   { code: "FR", name: "France", status: "in-progress", stage: "Form Annotations & Return Boxes", stageDone: 3, stageTotal: 6, confirmed: 3, found: 8, review: 1, owner: "Lucas Moreau", activity: "Agent drafted 12 box mappings", activityAgo: "3 hours ago", recency: 15 },
   { code: "IT", name: "Italy", status: "awaiting", stage: "Query Builder", stageDone: 5, stageTotal: 6, confirmed: 4, found: 4, review: 1, owner: "Marco Rossi", activity: "Priya Shah applied SQL to test", activityAgo: "Yesterday", recency: 14, approved: true },
-  { code: "ES", name: "Spain", status: "awaiting", stage: "Return Types", stageDone: 1, stageTotal: 6, confirmed: 2, found: 6, review: 2, owner: "Marco Rossi", activity: "Two reduced rates need your review", activityAgo: "Yesterday", recency: 13 },
+  { code: "ES", name: "Spain", status: "awaiting", stage: "Frequencies & Deadlines", stageDone: 1, stageTotal: 6, confirmed: 2, found: 6, review: 2, owner: "Marco Rossi", activity: "Two reduced rates need your review", activityAgo: "Yesterday", recency: 13 },
   { code: "HU", name: "Hungary", status: "ready", stage: "Approved", stageDone: 6, stageTotal: 6, confirmed: 4, found: 4, review: 0, owner: "Teodora Ilić", activity: "Tax expert approved every step", activityAgo: "4 days ago", recency: 12, approved: true },
-  { code: "CZ", name: "Czechia", status: "draft", stage: "Select Country", stageDone: 0, stageTotal: 6, confirmed: 0, found: 0, review: 0, owner: "Marta Kowalczyk", activity: "Draft created", activityAgo: "20 Oct 2026", recency: 11 },
-  { code: "SE", name: "Sweden", status: "in-progress", stage: "Return Types", stageDone: 2, stageTotal: 6, confirmed: 2, found: 5, review: 1, owner: "Søren Dahlgaard", activity: "Agent researched 5 obligations", activityAgo: "14 Oct 2026", recency: 10 },
+  { code: "CZ", name: "Czechia", status: "draft", stage: "Return Types", stageDone: 0, stageTotal: 6, confirmed: 0, found: 0, review: 0, owner: "Marta Kowalczyk", activity: "Draft created", activityAgo: "20 Oct 2026", recency: 11 },
+  { code: "SE", name: "Sweden", status: "in-progress", stage: "Frequencies & Deadlines", stageDone: 2, stageTotal: 6, confirmed: 2, found: 5, review: 1, owner: "Søren Dahlgaard", activity: "Agent researched 5 obligations", activityAgo: "14 Oct 2026", recency: 10 },
   { code: "PL", name: "Poland", status: "in-test", stage: "Tax Rules Generation", stageDone: 4, stageTotal: 6, confirmed: 6, found: 6, review: 0, owner: "Marta Kowalczyk", activity: "Priya Shah applied SQL to test", activityAgo: "11 Oct 2026", recency: 9 },
   { code: "NL", name: "Netherlands", status: "in-test", stage: "Tax Rules Generation", stageDone: 4, stageTotal: 6, confirmed: 5, found: 5, review: 0, owner: "Priya Shah", activity: "Priya Shah applied SQL to test", activityAgo: "9 Oct 2026", recency: 8 },
   { code: "IE", name: "Ireland", status: "ready", stage: "Approved", stageDone: 6, stageTotal: 6, confirmed: 4, found: 4, review: 0, owner: "Niamh Brennan", activity: "Tax expert approved every step", activityAgo: "8 Oct 2026", recency: 7, approved: true },
@@ -508,7 +508,7 @@ export default function CountriesPage() {
   const maint = useMaintenance();
   const liveCountries = useMemo(() => {
     const existing = new Set(countries.map((c) => c.code.toLowerCase()));
-    // A country appears here the moment its onboarding steps (Return Types, Form
+    // A country appears here the moment its onboarding steps (Frequencies & Deadlines, Form
     // Annotations, Tax Rules) are approved — NOT only after the Query Builder is
     // signed off. The Query Builder is what Send to Comply *starts*, so gating the
     // row on it would hide the very country you need to send. Newest approval first,

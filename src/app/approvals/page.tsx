@@ -884,7 +884,7 @@ function CountryApprovalSection({
       </div>
 
       <p className="text-xs text-muted-foreground">
-        Select Country and Tax Form Retrieval need no approval.
+        Return Types and Tax Form Retrieval need no approval.
       </p>
     </section>
   );

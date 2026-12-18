@@ -102,7 +102,7 @@ export function roleOf(p: Person): Role {
 }
 
 /* ── Approvable screens + their reviewer group ────────────────────────────────
-   Select Country and Tax Form Retrieval carry no judgement, so they're never
+   Return Types and Tax Form Retrieval carry no judgement, so they're never
    reviewed. `step` is the number the store keys a request by (`${code}:step${n}`);
    `route` is the screen's own page. `group` is the DEFAULT assignment that stands
    in for the admin Setting — every screen to the Tax Expert, bar the Query
@@ -113,7 +113,7 @@ export const APPROVABLE_STEPS: {
   route: string;
   group: Group;
 }[] = [
-  { step: 2, label: "Return Types", route: "returns", group: "tax_expert" },
+  { step: 2, label: "Frequencies & Deadlines", route: "returns", group: "tax_expert" },
   { step: 4, label: "Form Annotations & Return Boxes", route: "rules", group: "tax_expert" },
   { step: 5, label: "Tax Rules Generation", route: "build", group: "tax_expert" },
   { step: 6, label: "Query Builder", route: "approval", group: "developer" },
@@ -452,7 +452,7 @@ export function pendingCountForGroup(requests: ApprovalRequest[], group: Group):
 
 /* ── Onboarding completion ────────────────────────────────────────────────────
    A country is fully onboarded only once every approvable screen is Approved.
-   Such a country drops out of the Select Country picker and joins the Countries
+   Such a country drops out of the Return Types picker and joins the Countries
    list. */
 export function isCountryOnboarded(requests: ApprovalRequest[], code: string): boolean {
   return APPROVABLE_STEPS.every(
@@ -460,7 +460,7 @@ export function isCountryOnboarded(requests: ApprovalRequest[], code: string): b
   );
 }
 
-/* Every onboarding screen (Return Types, Form Annotations, Tax Rules) for a
+/* Every onboarding screen (Frequencies & Deadlines, Form Annotations, Tax Rules) for a
    country is approved. The Query Builder is signed off separately by the Developer
    group and isn't part of this — so this is the moment the editor is told their
    onboarding work has cleared approval, even if a Query Builder is still in review.

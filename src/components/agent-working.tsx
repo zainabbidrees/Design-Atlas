@@ -13,7 +13,7 @@ import { Check } from "lucide-react";
    `to`. Steps pass their own so Fin reads thinking → working → done in step. */
 export type WorkPhase = { state: FinState; label: string; to: number };
 
-/* Default = step 1 (Select Country): it only gathers the sources and identifies
+/* Default = step 1 (Return Types): it only gathers the sources and identifies
    the return types — the two things the review screen then shows. Each later
    step passes its own phases/subtasks for exactly what that step does. */
 const DEFAULT_PHASES: WorkPhase[] = [

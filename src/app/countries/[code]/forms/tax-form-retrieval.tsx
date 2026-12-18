@@ -878,7 +878,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
     }));
     setForms((prev) => prev.filter((x) => x.id !== returnId));
     toast("Return type discarded", {
-      description: `${r.name} won’t carry forward. Re-add it on Select Country to bring it back.`,
+      description: `${r.name} won’t carry forward. Re-add it on Return Types to bring it back.`,
       icon: finDone,
     });
   }
@@ -921,7 +921,7 @@ export function TaxFormRetrieval({ country }: { country: Country }) {
     setPicked(new Set());
 
     toast("Return types without a form discarded", {
-      description: `${names.length} return ${names.length === 1 ? "type" : "types"} with no form won’t carry forward. Re-add any on Select Country.`,
+      description: `${names.length} return ${names.length === 1 ? "type" : "types"} with no form won’t carry forward. Re-add any on Return Types.`,
       icon: finDone,
       action: {
         label: "Undo",
@@ -2730,7 +2730,7 @@ function DiscardFormDialog({
           </div>
           <DialogDescription>
             No form came back for this return, so it won’t carry forward. Your reason is kept for the
-            record, and you can re-add it on Select Country later.
+            record, and you can re-add it on Return Types later.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-2">

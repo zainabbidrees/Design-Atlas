@@ -29,8 +29,8 @@ export const STEP_ROUTES = [
 ] as const;
 
 export const ONBOARD_STEPS: { label: string }[] = [
-  { label: "Select Country" },
   { label: "Return Types" },
+  { label: "Frequencies & Deadlines" },
   { label: "Tax Form Retrieval" },
   { label: "Form Annotations & Return Boxes" },
   { label: "Tax Rules Generation" },
@@ -38,11 +38,11 @@ export const ONBOARD_STEPS: { label: string }[] = [
 
 /* Where a step's pill points. In review mode the data steps (1–4) open
    read-only via `?view`; the Query Builder is the live step, so it has no
-   `?view`; Select Country returns to the picker. Outside review mode each step
+   `?view`; Return Types returns to the picker. Outside review mode each step
    links to its own live (editable) route, so the expert can jump to any step —
    back or forward — straight from the bar. */
 function stepHref(index: number, code?: string, review?: boolean): string | undefined {
-  // Select Country carries the country in `review` so that page knows which
+  // Return Types carries the country in `review` so that page knows which
   // onboarding it is reviewing (its own URL has no country code). Outside review,
   // coming back to it from a later step carries `?resume=<code>` — the expert has
   // moved past Step 1, so that page opens it as a read-only (locked) snapshot.

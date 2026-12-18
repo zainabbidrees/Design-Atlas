@@ -183,7 +183,7 @@ function FocusedPreview({
   );
 }
 
-/* Return Types: the real return-type rows for the affected return, in the
+/* Frequencies & Deadlines: the real return-type rows for the affected return, in the
    screen's own columns, with the change's before → after called out. */
 function ReturnTypesPreview({
   code,

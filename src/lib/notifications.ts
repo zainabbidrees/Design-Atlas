@@ -61,8 +61,8 @@ export const ROLE_NOTIFICATIONS: Record<Role, Notification[]> = {
   consultant: [
     {
       id: "c-1",
-      title: "Return Types approved",
-      body: "Elena Fischer approved Germany · Return Types.",
+      title: "Frequencies & Deadlines approved",
+      body: "Elena Fischer approved Germany · Frequencies & Deadlines.",
       time: "1h ago",
       bucket: "today",
       icon: "approved",
@@ -80,7 +80,7 @@ export const ROLE_NOTIFICATIONS: Record<Role, Notification[]> = {
     {
       id: "c-3",
       title: "New comment",
-      body: "Elena Fischer left a note on Germany · Return Types.",
+      body: "Elena Fischer left a note on Germany · Frequencies & Deadlines.",
       time: "5h ago",
       bucket: "today",
       icon: "comment",
@@ -109,7 +109,7 @@ export const ROLE_NOTIFICATIONS: Record<Role, Notification[]> = {
     {
       id: "t-1",
       title: "New screen to review",
-      body: "Priya Shah submitted Netherlands · Return Types for your approval.",
+      body: "Priya Shah submitted Netherlands · Frequencies & Deadlines for your approval.",
       time: "1h ago",
       bucket: "today",
       icon: "pending",
@@ -127,7 +127,7 @@ export const ROLE_NOTIFICATIONS: Record<Role, Notification[]> = {
     {
       id: "t-3",
       title: "New comment",
-      body: "Marco Rossi replied on Germany · Return Types.",
+      body: "Marco Rossi replied on Germany · Frequencies & Deadlines.",
       time: "4h ago",
       bucket: "today",
       icon: "comment",
@@ -203,7 +203,7 @@ export const ROLE_NOTIFICATIONS: Record<Role, Notification[]> = {
     {
       id: "a-2",
       title: "Screen awaiting review",
-      body: "Netherlands · Return Types is pending with the Approver group.",
+      body: "Netherlands · Frequencies & Deadlines is pending with the Approver group.",
       time: "2h ago",
       bucket: "today",
       icon: "pending",

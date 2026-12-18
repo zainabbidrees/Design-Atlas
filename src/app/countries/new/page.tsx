@@ -92,7 +92,7 @@ import {
 import { countryMeta } from "@/lib/countries";
 import { ALL_COUNTRIES } from "@/lib/countries-data";
 
-/* Step 1 — Select Country. Pick a jurisdiction; the agent researches it (the
+/* Step 1 — Return Types. Pick a jurisdiction; the agent researches it (the
    AgentWorking run), then hands back what it found: the sources it consulted,
    and under them the return types it identified — review, select, continue.
    A full screen — the "Onboard country" action lands here, not a dialog. */
@@ -260,7 +260,7 @@ function OnboardCountryInner() {
   // Reached Step 1 again from a later step — the stepper carries `?resume=<code>`.
   // The expert has already moved past this step, so it opens as a read-only
   // snapshot (locked): they can look but not edit, and this applies to Step 1 only.
-  // Reached Step 1 again from a later step — the stepper's Select Country pill and
+  // Reached Step 1 again from a later step — the stepper's Return Types pill and
   // Step 2's Back button both carry `?resume=<code>`. The expert has moved past
   // this step, so it opens as a read-only snapshot (locked): look but don't edit.
   const resumeCode = params.get("resume") ?? "";
@@ -703,7 +703,7 @@ function OnboardCountryInner() {
               <div className="flex items-center gap-2 rounded-xl border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
                 <Lock className="size-4 shrink-0" aria-hidden />
                 <span>
-                  You&rsquo;ve moved on to Return Types, so this step is locked and read-only.
+                  You&rsquo;ve moved on to Frequencies & Deadlines, so this step is locked and read-only.
                 </span>
               </div>
             )}
@@ -1099,7 +1099,7 @@ function OnboardCountryInner() {
         {/* Footer — sticky, consistent with every other onboarding step so the
             action bar stays pinned at the bottom through scroll and paging. Every
             CTA lives here: Add URL and Continue on the sources pass, and Continue
-            to Return Types once the returns are in. */}
+            to Frequencies & Deadlines once the returns are in. */}
         {/* The action bar is on every phase, so it never appears or disappears as
             the step moves — only its CTAs change for what you can do right now. */}
         <footer className="sticky bottom-0 z-20 border-t border-border bg-background/85 backdrop-blur">
@@ -1134,7 +1134,7 @@ function OnboardCountryInner() {
                   // carry `jump` so Step 2 opens straight to its table.
                   <Button asChild>
                     <Link href={`/countries/${code}/returns?jump=1`}>
-                      Continue to Return Types <ArrowRight />
+                      Continue to Frequencies & Deadlines <ArrowRight />
                     </Link>
                   </Button>
                 ) : (
@@ -1150,14 +1150,14 @@ function OnboardCountryInner() {
                         <AlertDialog>
                           <AlertDialogTrigger asChild>
                             <Button>
-                              Continue to Return Types <ArrowRight />
+                              Continue to Frequencies & Deadlines <ArrowRight />
                             </Button>
                           </AlertDialogTrigger>
                           <AlertDialogContent className="gap-6 p-6 data-[size=default]:max-w-lg data-[size=default]:sm:max-w-2xl">
                             <AlertDialogHeader>
                               <div className="flex items-center gap-3">
                                 <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
-                                <AlertDialogTitle className="text-xl">Continue to Return Types?</AlertDialogTitle>
+                                <AlertDialogTitle className="text-xl">Continue to Frequencies & Deadlines?</AlertDialogTitle>
                               </div>
                               <AlertDialogDescription className="text-[15px] leading-relaxed">
                                 Please make sure you&rsquo;ve picked the correct sources and return
@@ -1177,7 +1177,7 @@ function OnboardCountryInner() {
                         </AlertDialog>
                       ) : (
                         <Button disabled>
-                          Continue to Return Types <ArrowRight />
+                          Continue to Frequencies & Deadlines <ArrowRight />
                         </Button>
                       )}
                     </ReadOnlyFieldset>

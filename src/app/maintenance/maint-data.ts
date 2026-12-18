@@ -4,7 +4,7 @@
  *
  * Maintenance re-checks each PUBLISHED country against the internet, on a
  * schedule or on demand, and surfaces the changes an AI found across the four
- * onboarding areas (Return Types, Tax Forms, Form Annotations & Return Boxes, Tax
+ * onboarding areas (Frequencies & Deadlines, Tax Forms, Form Annotations & Return Boxes, Tax
  * Rules). Each change needs a decision — Accept or Keep original — and accepted,
  * approved, published changes are written back into the country's onboarded data.
  *
@@ -68,7 +68,7 @@ export type Schedule = {
 export type Area = "return-types" | "tax-forms" | "box-mapping" | "tax-rules";
 
 export const AREA_LABEL: Record<Area, string> = {
-  "return-types": "Return Types",
+  "return-types": "Frequencies & Deadlines",
   "tax-forms": "Tax Forms",
   "box-mapping": "Form Annotations & Return Boxes",
   "tax-rules": "Tax Rules Generation",

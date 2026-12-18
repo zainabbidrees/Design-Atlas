@@ -75,8 +75,8 @@ export const PERMISSION_GROUPS: PermGroup[] = [
     id: "steps",
     title: "Onboarding steps",
     rows: [
-      pair("step.select-country", "Select Country"),
-      pair("step.return-types", "Return Types"),
+      pair("step.select-country", "Return Types"),
+      pair("step.return-types", "Frequencies & Deadlines"),
       pair("step.form-retrieval", "Tax Form Retrieval"),
       pair("step.box-mapping", "Form Annotations & Return Boxes"),
       pair("step.rules-generation", "Tax Rules Generation"),

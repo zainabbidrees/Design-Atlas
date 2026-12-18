@@ -608,8 +608,8 @@ function IconRailSidebar() {
 }
 
 const WIZARD_STEPS: { label: string; state: "done" | "current" | "pending" }[] = [
-  { label: "Select Country", state: "done" },
   { label: "Return Types", state: "done" },
+  { label: "Frequencies & Deadlines", state: "done" },
   { label: "Specs & Datasets", state: "current" },
   { label: "SQL Review", state: "pending" },
   { label: "Approval & Publish", state: "pending" },

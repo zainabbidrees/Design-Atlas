@@ -129,7 +129,7 @@ import {
 } from "lucide-react";
 
 /* ───────────────────────────────────────────────────────────────────────────
-   Step 2 — Return Types   ·   /countries/[code]/returns
+   Step 2 — Frequencies & Deadlines   ·   /countries/[code]/returns
 
    Rebuilt to match the deployed reference element-for-element, rendered in the
    ATLAS light design language. Every filing schedule × its attributes, with
@@ -565,7 +565,7 @@ const SourceIcon = ({ kind }: { kind: SourceKind }) => {
 };
 
 /* ── Page ──────────────────────────────────────────────────────────────────── */
-/* Step 2 — Return Types. Step 1 already named the returns; here the agent works
+/* Step 2 — Frequencies & Deadlines. Step 1 already named the returns; here the agent works
    out each one's filing detail — deadlines and the filing schedule — which is
    what the table below then shows, so those are the only tasks claimed. */
 const RETURNS_PHASES: WorkPhase[] = [
@@ -929,7 +929,7 @@ export function ReturnTypesView({ code }: { code: string }) {
               <StepReviewPanel
                 code={country.code}
                 step={2}
-                stepLabel="Return Types"
+                stepLabel="Frequencies & Deadlines"
                 country={country.name}
               />
             )}
@@ -983,7 +983,11 @@ export function ReturnTypesView({ code }: { code: string }) {
             </div>
 
             {/* Table */}
-            <div className="overflow-hidden rounded-lg border border-border bg-card">
+            {/* isolate: confine the sticky columns' z-index to this card's own
+                stacking context, so the frozen left/right cells (and the rows'
+                rise-animation transforms) can never paint over the page header /
+                stepper when the table scrolls under it. */}
+            <div className="isolate overflow-hidden rounded-lg border border-border bg-card">
               {/* Dashboard-style listing: clean 14px row rhythm, no hard row
                   dividers, white card with alternating gray rows. */}
               <StableHeight>
@@ -1285,7 +1289,7 @@ export function ReturnTypesView({ code }: { code: string }) {
           <div className={`${PAGE_FRAME} flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between`}>
             <Button variant="ghost" asChild>
               {/* Back to Step 1 — carry the country so it opens as the read-only
-                  snapshot (the expert has moved past Select Country). */}
+                  snapshot (the expert has moved past Return Types). */}
               <Link href={`/countries/new?resume=${country.code}`}>
                 <ChevronLeft /> Back
               </Link>
@@ -1344,7 +1348,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                           code: country.code,
                           country: country.name,
                           step: 2,
-                          stepLabel: "Return Types",
+                          stepLabel: "Frequencies & Deadlines",
                           submittedBy: EXPERT,
                           returnTypesCount: selectedCount,
                           summary: `${selectedCount} return type${selectedCount === 1 ? "" : "s"} for ${country.name}`,
