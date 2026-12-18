@@ -27,7 +27,6 @@ import {
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Pager } from "@/components/pager";
-import { StableHeight } from "@/components/stable-height";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -1620,7 +1619,7 @@ function BoxMappingCard({
   const [incompleteOpen, setIncompleteOpen] = React.useState(false);
   const [pendingReveal, setPendingReveal] = React.useState(0);
   const [page, setPage] = React.useState(0);
-  const [pageSize, setPageSize] = React.useState<number>(25);
+  const [pageSize, setPageSize] = React.useState<number>(10);
   const [confLevels, setConfLevels] = React.useState<Set<Confidence>>(new Set());
   const [editing, setEditing] = React.useState<number | null>(null);
   const [draft, setDraft] = React.useState<string[]>([]);
@@ -2280,7 +2279,6 @@ function BoxMappingCard({
         </div>
       )}
 
-      <StableHeight>
       <Table>
         <TableHeader>
           <TableRow>
@@ -2507,7 +2505,6 @@ function BoxMappingCard({
           )}
         </TableBody>
       </Table>
-      </StableHeight>
 
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-border p-4 text-[13px] text-muted-foreground">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
