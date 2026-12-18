@@ -2128,7 +2128,7 @@ function BoxMappingCard({
                 only. Opens the same Upload dialog as Step 5 (add or replace). */}
             {tab === "field-map" && (
               <Button variant="outline" size="sm" onClick={openUpload} data-edit>
-                <Upload /> Upload CSV
+                <Upload /> Upload
               </Button>
             )}
             {tab === "dropdown" ? (
@@ -2750,9 +2750,9 @@ function BoxMappingCard({
           <DialogHeader>
             <DialogTitle>Upload boxes</DialogTitle>
             <DialogDescription>
-              Choose which set the boxes are for, and whether to add them to what&rsquo;s there or
-              replace it. The file&rsquo;s contents aren&rsquo;t parsed in this prototype — they&rsquo;re
-              read on publish.
+              Upload a CSV or Excel file — the same formats Export produces, so there&rsquo;s no need
+              to convert first. Choose whether to add the boxes to what&rsquo;s there or replace it.
+              The file&rsquo;s contents aren&rsquo;t parsed in this prototype — they&rsquo;re read on publish.
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-4 py-1">
@@ -2818,6 +2818,7 @@ function BoxMappingCard({
                   {upFile ? upFile.name : "No file chosen"}
                 </span>
               </div>
+              <span className="text-[12px] text-muted-foreground">Accepts .csv, .xlsx or .xls.</span>
               {/* A ready-made sample so the uploader can see the expected format. */}
               <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13px] text-muted-foreground">
                 Not sure of the format?
