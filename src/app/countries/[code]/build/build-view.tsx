@@ -954,7 +954,6 @@ export function BuildView({ country }: { country: Country }) {
                       compact
                       onChange={(v) => setValidityDate("start", v)}
                     />
-                    <span className="text-muted-foreground">→</span>
                     <DateCellEditor
                       value={validity[current.id].end}
                       label={`Validity end date for ${current.label} rules`}
