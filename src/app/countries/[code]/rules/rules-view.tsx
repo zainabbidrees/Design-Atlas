@@ -1713,10 +1713,24 @@ function BoxMappingCard({
       ]),
     };
   })();
+  // The column key at each fmView position, so completeness can tell a tick-box from
+  // a value field. Positional: same order fmView builds its rows.
+  const fmColKeys = [
+    ...keptColumnIdx(BOX_COLUMNS.map((c) => c.key)).map((i) => BOX_COLUMNS[i].key),
+    "is_required",
+  ];
+  // A tick-box column (is_rounded, convert_to_positive, …) is never "missing": an
+  // unchecked box is a valid 0, not an empty required field. So it's left out of the
+  // required set even though every original row happens to carry a 0/1 there.
+  const isTickboxCol = (ci: number) => {
+    const key = fmColKeys[ci] ?? "";
+    return BOOLEAN_BOX_KEYS.has(key) || /^is_/.test(key);
+  };
   const fmRequiredIdx =
     fmView.rows.length > 0
-      ? Array.from({ length: fmView.colCount }, (_, ci) => ci).filter((ci) =>
-          fmView.rows.every((r) => (r[ci] ?? "").trim() !== ""),
+      ? Array.from({ length: fmView.colCount }, (_, ci) => ci).filter(
+          (ci) =>
+            !isTickboxCol(ci) && fmView.rows.every((r) => (r[ci] ?? "").trim() !== ""),
         )
       : [];
   const rowIncomplete = (r: string[]) => fmRequiredIdx.some((ci) => (r[ci] ?? "").trim() === "");
