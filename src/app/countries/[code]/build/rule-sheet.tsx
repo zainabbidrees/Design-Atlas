@@ -93,7 +93,10 @@ export function DateCellEditor({
           aria-label={label}
           data-numeric=""
           className={cn(
-            "group -mx-2 inline-flex h-8 items-center gap-2 rounded-md px-2 text-left text-[13px] focus:outline-none",
+            "group inline-flex h-8 items-center gap-2 rounded-md px-2 text-left text-[13px] focus:outline-none",
+            // The negative margin offsets the table cell's own padding; inline
+            // (compact) it would pull the two fields on top of each other.
+            !compact && "-mx-2",
             editing
               ? cn(
                   "border border-brand-edge bg-card focus:border-brand",
