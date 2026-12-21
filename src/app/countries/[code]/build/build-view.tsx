@@ -952,7 +952,10 @@ export function BuildView({ country }: { country: Country }) {
 
               {/* The three generated sheets */}
               <div className="rounded-xl border border-border bg-card">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-5">
+                {/* The sheet tabs + actions stay put while the long table scrolls,
+                    so which sheet you're on (and Add row / Upload / filter) is always
+                    in reach. It sticks just under the page header (its height). */}
+                <div className="sticky top-[135px] z-10 flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-border bg-card p-5">
                   <Tabs
                     value={tab}
                     onValueChange={(v) => {
