@@ -1018,11 +1018,11 @@ export function BuildView({ country }: { country: Country }) {
 
                 {/* Validity for the whole sheet: the period every {label} rule is
                     in force for. A row's own Start/End date overrides it. */}
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-6 py-2.5 text-[13px]">
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-border px-6 py-2.5 text-[13px]">
                   <span className="font-medium text-foreground">
                     All {current.label.toLowerCase()} rules valid
                   </span>
-                  <div className="flex items-center gap-1.5" data-edit>
+                  <div className="flex items-center gap-2.5" data-edit>
                     <DateCellEditor
                       value={validity[current.id].start}
                       label={`Validity start date for ${current.label} rules`}
