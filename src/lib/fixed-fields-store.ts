@@ -6,8 +6,8 @@ import { MANDATORY_FIELDS } from "@/lib/mandatory-fields";
 
 /* ── Fixed-fields catalogues (Settings) ────────────────────
    The editable copy of the canonical option sets: filing frequencies, return
-   types, deadline models, and subcategories. Seeded from src/lib/fixed-fields.ts
-   (subcategories start empty — no source list has been shared yet).
+   types, deadline models, payment deadlines, and subcategories. Seeded from src/lib/fixed-fields.ts
+   (payment deadlines and subcategories start empty — no source list shared yet).
 
    A front-end prototype — kept in sessionStorage behind a versioned key with a
    window-event bus, like the invites store. The Comply sync is not wired. ───── */
@@ -16,6 +16,7 @@ export type CatalogueKey =
   | "frequencies"
   | "returnTypes"
   | "deadlines"
+  | "paymentDeadlines"
   | "subcategories"
   | "mandatoryFields";
 
@@ -31,6 +32,7 @@ const SEED: Catalogues = {
   frequencies: seed(FREQUENCIES, "fr"),
   returnTypes: seed(RETURN_TYPES, "rt"),
   deadlines: seed(DEADLINES, "dl"),
+  paymentDeadlines: [],
   subcategories: [],
   mandatoryFields: MANDATORY_FIELDS.map((f) => ({ id: f.id, name: f.field, group: f.group })),
 };

@@ -85,6 +85,7 @@ const SECTIONS: {
   { key: "frequencies", tab: "Frequencies", singular: "frequency", plural: "frequencies", placeholder: "e.g. Monthly" },
   { key: "returnTypes", tab: "Return types", singular: "return type", plural: "return types", placeholder: "e.g. VAT Return" },
   { key: "deadlines", tab: "Deadline models", singular: "deadline model", plural: "deadline models", placeholder: "e.g. EOP + 10 Days" },
+  { key: "paymentDeadlines", tab: "Payment deadlines", singular: "payment deadline", plural: "payment deadlines", placeholder: "Enter a name" },
   { key: "subcategories", tab: "Subcategories", singular: "subcategory", plural: "subcategories", placeholder: "e.g. Standard rate" },
   { key: "mandatoryFields", tab: "Mandatory fields", singular: "mandatory field", plural: "mandatory fields", placeholder: "e.g. Invoice number", grouped: true },
 ];
@@ -433,7 +434,7 @@ export default function SettingsPage() {
   return (
     <SettingsShell>
       <div className="flex flex-col gap-6">
-        <PageHeader title="Settings" subtitle="Add, edit and delete the frequencies, return types, deadline models, subcategories and mandatory fields used across ATLAS." />
+        <PageHeader title="Settings" subtitle="Add, edit and delete the frequencies, return types, deadline models, payment deadlines, subcategories and mandatory fields used across ATLAS." />
 
         <Tabs defaultValue="frequencies" className="gap-5">
           <TabsList className="h-auto flex-wrap">
