@@ -21,7 +21,6 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { StableHeight } from "@/components/stable-height";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
@@ -1052,7 +1051,6 @@ export function BuildView({ country }: { country: Country }) {
                   </span>
                 </div>
 
-                <StableHeight>
                 {sheetEmpty ? (
                   <div className="flex flex-col items-center gap-3 px-6 py-12 text-center text-sm text-muted-foreground">
                     <p className="max-w-[48ch]">
@@ -1125,7 +1123,6 @@ export function BuildView({ country }: { country: Country }) {
                     optionsFor={optionsFor}
                   />
                 )}
-                </StableHeight>
 
                 {current.id === "rates" && RATE_NOTES.length > 0 && (
                   <div className="px-6 py-4">
