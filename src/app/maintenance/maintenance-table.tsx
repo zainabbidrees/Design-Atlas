@@ -31,7 +31,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Fin } from "@/components/brand/fin";
 import { useRole } from "@/lib/approvals";
-import { useMaintenance, startRun, finishRun } from "./maint-store";
+import { useComply } from "../query-builder/comply-store";
+import { useMaintenance, startRun, finishRun, ensureMaintCountry } from "./maint-store";
 import { AlertSection } from "./alert-section";
 import { ScheduleDialog } from "./schedule-dialog";
 import {
@@ -86,10 +87,20 @@ export function MaintenanceTable({
   onReview: (code: string, runId: string) => void;
 }) {
   const store = useMaintenance();
+  const comply = useComply();
   const [role] = useRole();
   const countries = store.countries;
   const [scheduleCode, setScheduleCode] = React.useState<string | null>(null);
   const [confirmCode, setConfirmCode] = React.useState<string | null>(null);
+
+  // Publish-through: any country that finished onboarding and was published via
+  // the Comply pipeline gets a Maintenance row, so a freshly-onboarded country
+  // (e.g. Belgium) flows straight into this tool without being hardcoded here.
+  React.useEffect(() => {
+    for (const [code, stage] of Object.entries(comply.stages)) {
+      if (stage === "published") ensureMaintCountry(code);
+    }
+  }, [comply.stages]);
 
   // Start a run and, after a short simulated search, finish it with updates. A
   // manual run never touches the next scheduled date (R4).

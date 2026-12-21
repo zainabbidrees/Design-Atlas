@@ -164,7 +164,7 @@ export const COUNTRIES: Country[] = [
   { code: "DK", name: "Denmark", status: "in-test", stage: "Tax Rules Generation", stageDone: 4, stageTotal: 6, confirmed: 6, found: 6, review: 0, owner: "Priya Shah", activity: "SQL applied to test", activityAgo: "5 Oct 2026", recency: 5 },
   { code: "AT", name: "Austria", status: "published", stage: "Published", stageDone: 6, stageTotal: 6, confirmed: 4, found: 4, review: 0, owner: "Niamh Brennan", activity: "Niamh Brennan published v1.2", activityAgo: "12 Jun 2026", recency: 4 },
   { code: "AU", name: "Australia", status: "published", stage: "Published", stageDone: 6, stageTotal: 6, confirmed: 5, found: 5, review: 0, owner: "Niamh Brennan", activity: "Niamh Brennan published v1.2", activityAgo: "2 Apr 2026", recency: 3 },
-  { code: "BE", name: "Belgium", status: "ready", stage: "Approved", stageDone: 6, stageTotal: 6, confirmed: 6, found: 6, review: 0, owner: "Marco Rossi", activity: "Tax expert approved every step", activityAgo: "11 Dec 2026", recency: 2, approved: true },
+  { code: "BE", name: "Belgium", status: "draft", stage: "Return Types", stageDone: 0, stageTotal: 6, confirmed: 0, found: 0, review: 0, owner: "Marco Rossi", activity: "Draft created", activityAgo: "Just now", recency: 17 },
   { code: "PT", name: "Portugal", status: "published", stage: "Published", stageDone: 6, stageTotal: 6, confirmed: 5, found: 5, review: 0, owner: "Lucas Moreau", activity: "Lucas Moreau published v1.1", activityAgo: "2 Feb 2026", recency: 1 },
 ];
 

@@ -27,6 +27,7 @@ import {
 } from "@/lib/approvals";
 import type { AuditEntry } from "../audit/audit-data";
 import type { Notification, NotifIcon, NotifTone } from "@/lib/notifications";
+import { countryName } from "@/lib/countries";
 import {
   maintainedCountries,
   bumpVersion,
@@ -205,7 +206,7 @@ function seedCountries(): MaintCountry[] {
       foundAt: "2026-11-28",
       original: "VIES: Monthly",
       updated: "VIES: Quarterly",
-      decision: "accepted",
+      decision: "pending",
       target: { returnType: "EC Sales List", label: "Recapitulative statement frequency" },
     },
     {
@@ -219,7 +220,7 @@ function seedCountries(): MaintCountry[] {
       foundAt: "2026-11-28",
       original: "Rate: 23%",
       updated: "Rate: 25%",
-      decision: "kept",
+      decision: "pending",
       target: { label: "Autonomous taxation rate" },
     },
   ];
@@ -232,19 +233,8 @@ function seedCountries(): MaintCountry[] {
         id: "pt-r1",
         code: "pt",
         runAt: "2026-11-28T07:30:00",
-        status: "waiting-approval",
+        status: "updates-found",
         changes: ptChanges,
-        decidedByRole: "consultant",
-        sentForApproval: true,
-        approval: "pending",
-        approvalThread: [
-          message(
-            "consultant",
-            "submit",
-            "Two changes reviewed — accepted the VIES frequency change, kept the autonomous-taxation rate (budget not yet enacted).",
-            "2026-11-28T09:10:00",
-          ),
-        ],
       },
     ],
   };
@@ -262,14 +252,14 @@ function seedCountries(): MaintCountry[] {
       foundAt: "2026-11-20",
       original: "Box 022 → grid 4a",
       updated: "Box 022 → grid 4",
-      decision: "accepted",
+      decision: "pending",
       target: { returnType: "VAT Return", label: "Box 022 — standard-rate base" },
     },
   ];
   const austria: MaintCountry = {
     ...byCode("at"),
     schedule: { type: "quarterly", startDate: "2026-04-01", startTime: "08:00" },
-    version: "v1.3",
+    version: "v1.2",
     runs: [
       {
         id: "at-r1",
@@ -277,25 +267,53 @@ function seedCountries(): MaintCountry[] {
         runAt: "2026-11-20T08:00:00",
         status: "updates-found",
         changes: atChanges,
-        decidedByRole: "tax_expert",
-        publishedAt: "2026-11-21T10:15:00",
-        publishedVersion: "v1.3",
       },
     ],
   };
 
-  // ── Australia — no schedule, last run failed ─────────────────────────────────
+  // ── Australia — updates found, all pending (demo values, adjust freely) ───────
+  const auChanges: MaintChange[] = [
+    {
+      id: "au-c1",
+      area: "return-types",
+      changeType: "changed",
+      aiContext:
+        "From the 2027–28 financial year, businesses with turnover under A$20m may lodge their BAS quarterly instead of monthly, per the ATO's updated reporting thresholds.",
+      sourceUrl: "https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst",
+      sourceLabel: "ato.gov.au",
+      foundAt: "2026-12-01",
+      original: "BAS lodgment: Monthly",
+      updated: "BAS lodgment: Quarterly",
+      decision: "pending",
+      target: { returnType: "BAS", label: "BAS lodgment frequency" },
+    },
+    {
+      id: "au-c2",
+      area: "tax-rules",
+      changeType: "changed",
+      aiContext:
+        "The GST registration turnover threshold rises from A$75,000 to A$85,000 from 1 July 2027.",
+      sourceUrl:
+        "https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst/registering-for-gst",
+      sourceLabel: "ato.gov.au",
+      foundAt: "2026-12-01",
+      original: "GST registration threshold: A$75,000",
+      updated: "GST registration threshold: A$85,000",
+      decision: "pending",
+      target: { label: "GST registration threshold" },
+    },
+  ];
   const australia: MaintCountry = {
     ...byCode("au"),
-    schedule: { type: "none" },
+    schedule: { type: "monthly", startDate: "2026-10-01", startTime: "11:00" },
     version: "v1.2",
     runs: [
       {
         id: "au-r1",
         code: "au",
         runAt: "2026-12-01T11:00:00",
-        status: "failed",
-        changes: [],
+        status: "updates-found",
+        changes: auChanges,
       },
     ],
   };
@@ -319,58 +337,16 @@ function seedCountries(): MaintCountry[] {
 }
 
 function seedAudit(): AuditEntry[] {
-  // A couple of historical maintenance entries so the Audit log's Maintenance
-  // stage isn't empty before anything is done this session.
-  return [
-    {
-      id: "m-seed-1",
-      countryCode: "at",
-      user: "Elena Fischer",
-      stage: "maintenance",
-      action: "Published",
-      at: "2026-11-21T10:15:00",
-      before: "v1.2",
-      after: "v1.3",
-      field: "Austria — maintenance changes applied",
-      comment: "Box 022 grid position corrected per the 2026 UVA form.",
-    },
-    {
-      id: "m-seed-2",
-      countryCode: "pt",
-      user: "Marco Rossi",
-      stage: "maintenance",
-      action: "Sent for approval",
-      at: "2026-11-28T09:10:00",
-      before: "Pending decisions",
-      after: "Waiting for approval",
-      field: "Portugal — maintenance run",
-    },
-  ];
+  // Every seeded run starts fresh (all changes pending), so there's no decided
+  // history to show yet — maintenance audit entries are written live as the user
+  // accepts, keeps, sends for approval and publishes during the session.
+  return [];
 }
 
 function seedNotifs(): StoredNotif[] {
-  return [
-    {
-      role: "tax_expert",
-      id: "mn-seed-1",
-      title: "Maintenance run awaiting approval",
-      body: "Marco Rossi sent Portugal's maintenance changes for your approval.",
-      time: "28 Nov",
-      bucket: "week",
-      icon: "pending",
-      tone: "attention",
-    },
-    {
-      role: "consultant",
-      id: "mn-seed-2",
-      title: "Maintenance changes published",
-      body: "Austria's maintenance changes were applied — now v1.3.",
-      time: "21 Nov",
-      bucket: "earlier",
-      icon: "data",
-      tone: "settled",
-    },
-  ];
+  // See seedAudit: nothing has been decided yet, so maintenance notifications
+  // are generated live as the user acts this session.
+  return [];
 }
 
 function freshStore(): MaintStore {
@@ -467,6 +443,25 @@ function notify(
 const MAINTENANCE_VIEWERS: Role[] = ["consultant", "tax_expert", "admin"];
 
 /* ── Mutations ────────────────────────────────────────────────────────────────── */
+
+/** Publish-through: once a country finishes onboarding and is published (via the
+ *  dashboard → Comply → Query Builder → publish pipeline), give it a Maintenance
+ *  row so the tool can re-check it. Adds a fresh, scheduled country with no runs
+ *  yet; no-op if it's already tracked (seeded or added earlier). The Maintenance
+ *  table calls this for every newly-published country on load. */
+export function ensureMaintCountry(code: string) {
+  const lc = code.toLowerCase();
+  const store = loadMaintenance();
+  if (findCountry(store, lc)) return;
+  store.countries.push({
+    code: lc,
+    name: countryName(lc),
+    schedule: { type: "monthly", startDate: "2026-12-01", startTime: "06:00" },
+    version: "v1.0",
+    runs: [],
+  });
+  save(store);
+}
 
 /** R5 — save a country's schedule. Logs "Schedule changed" with before/after. */
 export function saveSchedule(code: string, schedule: Schedule, byRole: Role) {
