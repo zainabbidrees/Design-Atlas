@@ -475,6 +475,82 @@ export function BuildView({ country }: { country: Country }) {
   });
   const setValidityDate = (edge: "start" | "end", value: string) =>
     setValidity((v) => ({ ...v, [current.id]: { ...v[current.id], [edge]: value } }));
+  /* Rows whose Start / End date the expert set by hand on the row itself (keyed by
+     the row's stable ruleKey). "Apply to all" fills every other row with the
+     sheet's generic dates but leaves these alone — a hand-set date is deliberate
+     and must win over the blanket one. */
+  const [manualDates, setManualDates] = React.useState<
+    Record<SheetId, { start: Set<string>; end: Set<string> }>
+  >({
+    rates: { start: new Set(), end: new Set() },
+    sales: { start: new Set(), end: new Set() },
+    purchases: { start: new Set(), end: new Set() },
+  });
+  /* The Start / End date column positions on the current sheet (by header, so a
+     shifted column order still resolves). -1 when the sheet has none. */
+  const dateColsOf = (sheetId: SheetId) => {
+    const cols = edits.columns[sheetId];
+    return {
+      start: cols.findIndex((c) => /start/i.test(c) && /date/i.test(c)),
+      end: cols.findIndex((c) => /end/i.test(c) && /date/i.test(c)),
+    };
+  };
+  /* A per-row cell edit. When it lands on a date column, that row's date is now
+     hand-set, so remember it and keep "Apply to all" off it from here on. */
+  function changeCell(row: number, col: number, value: string) {
+    const name = edits.columns[current.id][col] ?? "";
+    if (/date/i.test(name)) {
+      const edge = /end/i.test(name) ? "end" : /start/i.test(name) ? "start" : null;
+      if (edge) {
+        const key = edits.ruleKey(current.id, row);
+        setManualDates((m) => ({
+          ...m,
+          [current.id]: { ...m[current.id], [edge]: new Set(m[current.id][edge]).add(key) },
+        }));
+      }
+    }
+    edits.setCell(current.id, row, col, value);
+  }
+  /* Push the sheet's generic validity dates onto every row's Start / End date,
+     skipping any row whose date was set by hand (those stay as the expert set
+     them). An empty generic date is left out, so it never wipes a row. Undoable. */
+  function applyValidityToAll() {
+    const { start: startCol, end: endCol } = dateColsOf(current.id);
+    const { start, end } = validity[current.id];
+    if ((startCol < 0 || !start) && (endCol < 0 || !end)) return;
+    const man = manualDates[current.id];
+    const rows = edits.rows[current.id];
+    const prev = rows.map((r) => [...r]);
+    let filled = 0;
+    const next = rows.map((row, i) => {
+      const key = edits.ruleKey(current.id, i);
+      const copy = [...row];
+      let touched = false;
+      if (startCol >= 0 && start && !man.start.has(key)) {
+        copy[startCol] = start;
+        touched = true;
+      }
+      if (endCol >= 0 && end && !man.end.has(key)) {
+        copy[endCol] = end;
+        touched = true;
+      }
+      if (touched) filled += 1;
+      return copy;
+    });
+    edits.setAllCells(current.id, next);
+    toast.success(`Applied to ${filled} ${filled === 1 ? "row" : "rows"}`, {
+      description: "Rows without a date of their own now use the validity dates above; any date set by hand on a row is kept.",
+      icon: finDone,
+      action: { label: "Undo", onClick: () => edits.setAllCells(current.id, prev) },
+    });
+  }
+  /* Whether "Apply to all" has anything to do: a generic date is set for a column
+     the sheet actually has. */
+  const canApplyValidity = (() => {
+    const { start: sc, end: ec } = dateColsOf(current.id);
+    const { start, end } = validity[current.id];
+    return (sc >= 0 && !!start) || (ec >= 0 && !!end);
+  })();
   /* Each sheet also keeps its own confidence-column filter (empty = all). */
   const [confBySheet, setConfBySheet] = React.useState<Record<SheetId, Set<Confidence>>>({
     rates: new Set(),
@@ -962,6 +1038,15 @@ export function BuildView({ country }: { country: Country }) {
                       onChange={(v) => setValidityDate("end", v)}
                     />
                   </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={applyValidityToAll}
+                    disabled={!canApplyValidity}
+                    data-edit
+                  >
+                    <Rows3 /> Apply to all rows
+                  </Button>
                   <span className="text-muted-foreground/70">
                     Applies to every row unless the row sets its own dates.
                   </span>
@@ -1036,7 +1121,7 @@ export function BuildView({ country }: { country: Country }) {
                       };
                     }}
                     onDeleteColumn={deleteColumn}
-                    onCellChange={(r, c, v) => edits.setCell(current.id, r, c, v)}
+                    onCellChange={changeCell}
                     optionsFor={optionsFor}
                   />
                 )}
