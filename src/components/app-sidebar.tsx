@@ -43,6 +43,7 @@ import {
   ShieldCheck,
   MailPlus,
   SlidersHorizontal,
+  Settings,
   ChevronRight,
   ChevronsUpDown,
   LogOut,
@@ -81,6 +82,7 @@ const NAV: { key: NavKey; icon: typeof Globe; label: string; href: string }[] = 
   { key: "maintenance", icon: Wrench, label: "Maintenance", href: "/maintenance" },
   { key: "approvals", icon: ClipboardCheck, label: "Approvals", href: "/approvals" },
   { key: "audit", icon: ScrollText, label: "Audit log", href: "/audit" },
+  { key: "settings", icon: Settings, label: "Settings", href: "/settings" },
 ];
 
 // Configuration's nested sections (admin only) — the spine group's sub-items.
@@ -150,7 +152,8 @@ export function AppSidebar({ active }: { active: NavKey }) {
   const navItems = NAV.filter(
     (item) =>
       (item.key !== "audit" || canSeeAudit) &&
-      (item.key !== "maintenance" || canSeeMaintenance),
+      (item.key !== "maintenance" || canSeeMaintenance) &&
+      (item.key !== "settings" || role === "admin"),
   );
   return (
     <Sidebar collapsible="icon" className="border-r border-sidebar-border">
