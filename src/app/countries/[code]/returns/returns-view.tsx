@@ -32,6 +32,7 @@ import { StableHeight } from "@/components/stable-height";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
 import { Calendar } from "@/components/ui/calendar";
 import {
   Popover,
@@ -47,6 +48,8 @@ import {
 } from "@/components/ui/select";
 import { FREQUENCIES } from "@/lib/fixed-fields";
 import { returnsForCountry, deadlineReading } from "@/lib/country-returns";
+import { formatEopOffset, parseEopOffset } from "@/lib/eop";
+import { useCatalogues } from "@/lib/fixed-fields-store";
 import { ReturnTypeCombobox } from "@/components/return-type-combobox";
 import {
   Table,
@@ -171,6 +174,8 @@ const ZERO_OFFSET: OffsetStages = {
 const offsetTotal = (o: OffsetStages) =>
   o.dataDue + o.prepare + o.review + o.approve + o.submit;
 
+type PaymentFlags = { weekendRule: string; shift: string };
+
 type Row = {
   id: string;
   ret: string;
@@ -183,6 +188,12 @@ type Row = {
    *  string) is the default — the one the column highlights and the drawer badges.
    *  Absent = the first, the standing assumption before a default was chosen. */
   defaultDeadline?: number;
+  /** The payment deadline for each of the row's deadlines (same order as the
+   *  "·"-joined deadline string); "" = no payment before submission. */
+  payments?: string[];
+  /** The payment deadline's own two working-day settings, per deadline (same
+   *  order as `payments`) — they can differ from the filing deadline's. */
+  paymentFlags?: PaymentFlags[];
   deadlineNote?: string;
   weekendRule?: string; // how weekends count when the deadline is a working-day count
   deadlineShift?: string; // what happens when the deadline lands on a non-working day
@@ -206,6 +217,8 @@ type NewReturn = {
   name: string;
   freq: string; // "" → not set yet
   deadline: string | null;
+  payments?: string[];
+  paymentFlags?: PaymentFlags[];
   deadlineNote?: string;
   weekendRule?: string;
   deadlineShift?: string;
@@ -716,6 +729,8 @@ export function ReturnTypesView({ code }: { code: string }) {
         freq: data.freq || "Not set",
         isDefault: 0,
         deadline: data.deadline,
+        payments: data.payments,
+        paymentFlags: data.paymentFlags,
         deadlineNote: data.deadlineNote,
         weekendRule: data.weekendRule,
         deadlineShift: data.deadlineShift,
@@ -802,6 +817,8 @@ export function ReturnTypesView({ code }: { code: string }) {
     data: {
       freq: string;
       deadline: string | null;
+      payments?: string[];
+      paymentFlags?: PaymentFlags[];
       deadlineNote?: string;
       weekendRule?: string;
       deadlineShift?: string;
@@ -820,6 +837,8 @@ export function ReturnTypesView({ code }: { code: string }) {
             ...r,
             freq: data.freq || r.freq,
             deadline: data.deadline,
+            payments: data.payments,
+            paymentFlags: data.paymentFlags,
             deadlineNote: data.deadlineNote,
             weekendRule: data.weekendRule,
             deadlineShift: data.deadlineShift,
@@ -874,6 +893,8 @@ export function ReturnTypesView({ code }: { code: string }) {
         weekendRule: deadlinesRow.weekendRule,
         deadlineShift: deadlinesRow.deadlineShift,
         offset: deadlinesRow.offsetStages,
+        payments: deadlinesRow.payments,
+        paymentFlags: deadlinesRow.paymentFlags,
       })
     : [];
 
@@ -1494,6 +1515,28 @@ export function ReturnTypesView({ code }: { code: string }) {
                   <div className="flex flex-col gap-5 p-4">
                     <dl className="grid grid-cols-2 items-start gap-x-5 gap-y-4 text-[13px]">
                       <div className="flex flex-col gap-1">
+                        <dt className="text-muted-foreground">Payment deadline</dt>
+                        <dd className="font-medium text-foreground">
+                          {m.paymentOn ? m.payment || "—" : "Not required"}
+                        </dd>
+                      </div>
+                      {m.paymentOn && (
+                        <>
+                          <div className="flex flex-col gap-1">
+                            <dt className="text-muted-foreground">Payment — workdays only</dt>
+                            <dd className="font-medium text-foreground">
+                              {WEEKEND_RULES.find((r) => r.value === m.paymentWeekendRule)?.label ?? "—"}
+                            </dd>
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <dt className="text-muted-foreground">If payment deadline is a non-working day</dt>
+                            <dd className="font-medium text-foreground">
+                              {DEADLINE_SHIFT_RULES.find((r) => r.value === m.paymentShift)?.label ?? "—"}
+                            </dd>
+                          </div>
+                        </>
+                      )}
+                      <div className="flex flex-col gap-1">
                         <dt className="text-muted-foreground">Deadline — workdays only</dt>
                         <dd className="font-medium text-foreground">
                           {WEEKEND_RULES.find((r) => r.value === m.weekendRule)?.label ?? "—"}
@@ -2052,28 +2095,6 @@ function RowDatePicker({
   );
 }
 
-/* Build the EOP offset string from a count of months and days, matching the
-   researched deadline format: "EOP + 10 Days", "EOP + 1 Month + 3 Days". When
-   there are no months, the months term is dropped entirely. */
-function formatEopOffset(months: number, days: number, before = false): string {
-  // `before` flips the sign on BOTH terms: the whole offset falls before the end
-  // of the period, e.g. "EOP - 11 Months - 10 Days" / "EOP - 5 Days".
-  const sign = before ? "-" : "+";
-  if (months === 0) return `EOP ${sign} ${days} Days`;
-  return `EOP ${sign} ${months} Month${months === 1 ? "" : "s"} ${sign} ${days} Days`;
-}
-
-/* Pull the month/day counts (and the before-EOP flag) back out of a stored EOP
-   offset string, so editing a row shows the numbers it was built from. Anything
-   that isn't an EOP offset (e.g. an old picked date) comes back as empty boxes. */
-function parseEopOffset(value: string): { months: string; days: string; before: boolean } {
-  // The connector between the months and days terms may be + or - (a "before"
-  // offset carries the sign through to the days), so accept either.
-  const m = value.match(/^EOP\s*([+-])\s*(?:(\d+)\s*Months?\s*[+-]\s*)?(\d+)\s*Days?\s*$/i);
-  if (!m) return { months: "", days: "", before: false };
-  return { months: m[2] ?? "", days: m[3] ?? "", before: m[1] === "-" };
-}
-
 /* A return can carry more than one deadline (e.g. a payment offset and a filing
    offset), so the stored value is one or more EOP expressions joined by " · ".
    These two helpers build and read that list without disturbing the single-value
@@ -2113,6 +2134,17 @@ type DeadlineModel = {
   weekendRule: string;
   deadlineShift: string;
   offset: Record<keyof OffsetStages, string>;
+  /** The filing deadline picked from Settings → Deadline models (its name, e.g.
+   *  "EOP + 10 Days"). months / days / before are read back out of it. */
+  filing: string;
+  /** Does this deadline need a payment before submission? When on, `payment` is a
+   *  name picked from Settings → Payment deadlines. */
+  paymentOn: boolean;
+  payment: string;
+  /** The payment deadline's own working-day settings (same two choices as the
+   *  filing deadline, set separately — a payment can move the other way). */
+  paymentWeekendRule: string;
+  paymentShift: string;
 };
 
 const EMPTY_OFFSET: Record<keyof OffsetStages, string> = {
@@ -2129,6 +2161,11 @@ const emptyModel = (): DeadlineModel => ({
   weekendRule: "",
   deadlineShift: "",
   offset: { ...EMPTY_OFFSET },
+  filing: "",
+  paymentOn: false,
+  payment: "",
+  paymentWeekendRule: "",
+  paymentShift: "",
 });
 
 /* Seed one model per EOP entry parsed from a stored deadline string, each
@@ -2138,6 +2175,9 @@ function seedModels(opts: {
   weekendRule?: string;
   deadlineShift?: string;
   offset?: OffsetStages;
+  /** One payment deadline per deadline (same order), "" = none. */
+  payments?: string[];
+  paymentFlags?: PaymentFlags[];
 }): DeadlineModel[] {
   const off = opts.offset;
   const offStr = off
@@ -2149,20 +2189,37 @@ function seedModels(opts: {
         submit: off.submit ? String(off.submit) : "",
       }
     : { ...EMPTY_OFFSET };
-  return parseEopList(opts.deadline ?? "").map((e) => ({
-    months: e.months,
-    days: e.days,
-    before: e.before,
-    weekendRule: opts.weekendRule ?? "",
-    deadlineShift: opts.deadlineShift ?? "",
-    offset: { ...offStr },
-  }));
+  // One model per stored deadline name — kept verbatim, so a name that isn't a
+  // plain months/days offset ("EOP + 15 Working Days") still seeds its card.
+  const names = (opts.deadline ?? "").split("·").map((p) => p.trim()).filter(Boolean);
+  return names.map((filing, i) => {
+    const e = parseEopOffset(filing);
+    const payment = opts.payments?.[i] ?? "";
+    const pf = opts.paymentFlags?.[i];
+    return {
+      months: e.months,
+      days: e.days,
+      before: e.before,
+      weekendRule: opts.weekendRule ?? "",
+      deadlineShift: opts.deadlineShift ?? "",
+      offset: { ...offStr },
+      filing,
+      paymentOn: payment !== "",
+      payment,
+      paymentWeekendRule: pf?.weekendRule ?? "",
+      paymentShift: pf?.shift ?? "",
+    };
+  });
 }
 
 /* Days the deadline window spans — a month counts as 30, matching the live cap
    inside DeadlineModelCard. */
 const windowDaysOf = (m: DeadlineModel) =>
   Number(m.months || 0) * 30 + Number(m.days || 0);
+
+/* Does the picked deadline carry a months/days window? A name such as
+   "EOP + 15 Working Days" doesn't, so the offset has no window to fit inside. */
+const hasWindow = (m: DeadlineModel) => m.months.trim() !== "" || m.days.trim() !== "";
 
 /* Total staged offset days (the model stores each stage as a string). */
 const modelOffsetTotal = (m: DeadlineModel) =>
@@ -2173,20 +2230,31 @@ const modelOffsetTotal = (m: DeadlineModel) =>
    against a wide window (e.g. 7 Months) and then shrinking the window back to 0
    would leave an over-window offset that still saved. */
 const offsetFitsWindow = (m: DeadlineModel) =>
-  modelOffsetTotal(m) <= windowDaysOf(m);
+  !hasWindow(m) || modelOffsetTotal(m) <= windowDaysOf(m);
 
 /* Is a model filled enough to save — a deadline, both working-day rules, and a
    staged offset that fits inside the deadline window.
    Frequency is checked once, at the dialog level, since the row shares it. */
 const modelComplete = (m: DeadlineModel) =>
-  Boolean((m.months.trim() || m.days.trim()) && m.weekendRule && m.deadlineShift) &&
+  Boolean(m.filing && m.weekendRule && m.deadlineShift) &&
+  (!m.paymentOn || (m.payment !== "" && m.paymentWeekendRule !== "" && m.paymentShift !== "")) &&
   offsetFitsWindow(m);
 
 /* The deadline a model resolves to, e.g. "EOP + 10 Days" (or null when empty). */
-const modelEop = (m: DeadlineModel) =>
-  m.months.trim() !== "" || m.days.trim() !== ""
-    ? formatEopOffset(Number(m.months || "0"), Number(m.days || "0"), m.before)
-    : null;
+const modelEop = (m: DeadlineModel) => m.filing || null;
+
+/* The payment deadline + its two working-day settings, per deadline that has an
+   EOP — the shape a row stores. */
+const paymentsOf = (models: DeadlineModel[]) =>
+  models.filter((m) => modelEop(m)).map((m) => (m.paymentOn ? m.payment : ""));
+const paymentFlagsOf = (models: DeadlineModel[]): PaymentFlags[] =>
+  models
+    .filter((m) => modelEop(m))
+    .map((m) =>
+      m.paymentOn
+        ? { weekendRule: m.paymentWeekendRule, shift: m.paymentShift }
+        : { weekendRule: "", shift: "" },
+    );
 
 /* A one-line summary for a collapsed card. */
 function modelSummary(m: DeadlineModel): string {
@@ -2258,9 +2326,20 @@ function DeadlineModelCard({
     onChange({ ...model, offset: { ...model.offset, [key]: v } });
   };
   const eopPreview = modelEop(model);
+  // The deadline models and payment deadlines an admin keeps in Settings.
+  const { deadlines, paymentDeadlines } = useCatalogues();
+  // A stored deadline that isn't in the Settings list still shows, flagged below.
+  const filingOptions = deadlines.some((d) => d.name === model.filing) || !model.filing
+    ? deadlines.map((d) => d.name)
+    : [model.filing, ...deadlines.map((d) => d.name)];
+  const filingInList = !model.filing || deadlines.some((d) => d.name === model.filing);
+  const pickFiling = (name: string) => {
+    const e = parseEopOffset(name);
+    set({ filing: name, months: e.months, days: e.days, before: e.before });
+  };
   // Standing check (not just on input): if the window was later shrunk below the
   // staged offsets, the stages no longer fit. Shown inline and blocks save.
-  const hasDeadline = model.months.trim() !== "" || model.days.trim() !== "";
+  const hasDeadline = hasWindow(model);
   const offsetSum = modelOffsetTotal(model);
   const offsetOverWindow = hasDeadline && offsetSum > windowDays;
 
@@ -2355,66 +2434,9 @@ function DeadlineModelCard({
                 </SelectContent>
               </Select>
             </Field>
-          </div>
 
-          <div className="flex flex-col gap-7">
-            {/* filing deadline — the EOP offset for this model */}
+            {/* offset — the staged days before submission is due; now under the working-day rules on the left. */}
             <Field>
-              <FieldLabel htmlFor={`${idBase}-months`} className="text-sm">
-                Filing deadline <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
-              </FieldLabel>
-              <div className="flex items-center gap-2">
-                <span className="shrink-0 text-sm text-muted-foreground">
-                  EOP {model.before ? "−" : "+"}
-                </span>
-                <Input
-                  id={`${idBase}-months`}
-                  inputMode="numeric"
-                  value={model.months}
-                  placeholder="0"
-                  onChange={(e) => set({ months: clamp(e.target.value) })}
-                  className="h-8 flex-1 text-sm"
-                  aria-label="Months"
-                />
-                <span className="shrink-0 text-sm text-muted-foreground">Months</span>
-                <Input
-                  id={`${idBase}-days`}
-                  inputMode="numeric"
-                  value={model.days}
-                  placeholder="0"
-                  onChange={(e) => set({ days: clamp(e.target.value, 30) })}
-                  className="h-8 flex-1 text-sm"
-                  aria-label="Days"
-                />
-                <span className="shrink-0 text-sm text-muted-foreground">Days</span>
-              </div>
-              <label className="flex w-fit items-center gap-2 text-sm text-foreground">
-                <Checkbox
-                  id={`${idBase}-before`}
-                  checked={model.before}
-                  onCheckedChange={(v) => set({ before: v === true })}
-                />
-                Deadline falls before the end of the period
-              </label>
-              {eopPreview ? (
-                <p className="text-[13px] text-muted-foreground">
-                  Deadline:{" "}
-                  <span className="font-medium text-foreground" data-numeric>
-                    {eopPreview}
-                  </span>
-                </p>
-              ) : (
-                /* Required field with nothing set yet — say so inline, alongside the
-                   disabled Save, so the missing deadline is obvious on the card. */
-                <p className="text-[13px] text-destructive">
-                  Enter a filing deadline — a month or day count.
-                </p>
-              )}
-            </Field>
-
-            {/* offset — the staged days before submission is due; pushed to the
-                bottom so it lines up with the last field in the left column. */}
-            <Field className="mt-auto">
               <FieldLabel className="flex items-center gap-2 text-sm">
                 Offset
                 {manualOffset && (
@@ -2454,6 +2476,136 @@ function DeadlineModelCard({
                 </p>
               )}
             </Field>
+          </div>
+
+          <div className="flex flex-col gap-7">
+            {/* filing deadline — picked from the deadline models an admin keeps in
+                Settings; the offset below reads its window from the pick. */}
+            <Field>
+              <FieldLabel htmlFor={`${idBase}-filing`} className="text-sm">
+                Filing deadline <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+              </FieldLabel>
+              <Select value={model.filing} onValueChange={pickFiling}>
+                <SelectTrigger id={`${idBase}-filing`} className="w-full text-sm">
+                  <SelectValue placeholder="Select a deadline" />
+                </SelectTrigger>
+                <SelectContent>
+                  {filingOptions.map((n) => (
+                    <SelectItem key={n} value={n}>
+                      {n}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {model.filing && !filingInList ? (
+                <p className="text-[13px] text-attention-foreground">
+                  This deadline isn&rsquo;t in Settings → Deadline models. Pick one from the list, or ask an
+                  admin to add it.
+                </p>
+              ) : null}
+              {!model.filing ? (
+                <p className="text-[13px] text-destructive">
+                  {deadlines.length === 0
+                    ? "No deadline models yet — an admin adds them in Settings."
+                    : "Select a filing deadline."}
+                </p>
+              ) : null}
+            </Field>
+
+            {/* payment deadline — only when the return must be paid before it is
+                submitted; picked from the payment deadlines an admin keeps in
+                Settings. */}
+            <Field>
+              <div className="flex items-center justify-between gap-3">
+                <FieldLabel htmlFor={`${idBase}-pay-on`} className="text-sm">
+                  Payment required before submission
+                </FieldLabel>
+                <Switch
+                  id={`${idBase}-pay-on`}
+                  checked={model.paymentOn}
+                  onCheckedChange={(v) => set({ paymentOn: v, payment: v ? model.payment : "" })}
+                />
+              </div>
+              {model.paymentOn ? (
+                <>
+                  <Select value={model.payment} onValueChange={(v) => set({ payment: v })}>
+                    <SelectTrigger
+                      id={`${idBase}-payment`}
+                      className="w-full text-sm"
+                      aria-label="Payment deadline"
+                    >
+                      <SelectValue placeholder="Select a payment deadline" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(paymentDeadlines.some((d) => d.name === model.payment) || !model.payment
+                        ? paymentDeadlines.map((d) => d.name)
+                        : [model.payment, ...paymentDeadlines.map((d) => d.name)]
+                      ).map((n) => (
+                        <SelectItem key={n} value={n}>
+                          {n}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {paymentDeadlines.length === 0 ? (
+                    <p className="text-[13px] text-muted-foreground">
+                      No payment deadlines yet — an admin adds them in Settings.
+                    </p>
+                  ) : !model.payment ? (
+                    <p className="text-[13px] text-destructive">Select a payment deadline.</p>
+                  ) : null}
+
+                  {/* the payment deadline's own working-day settings — set apart
+                      from the filing deadline's, since a payment can move the
+                      other way when it lands on a non-working day. */}
+                  <div className="mt-2 flex flex-col gap-5">
+                    <div className="flex flex-col gap-2">
+                      <label htmlFor={`${idBase}-pay-weekend`} className="text-sm font-medium text-foreground">
+                        Payment — workdays only{" "}
+                        <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+                      </label>
+                      <Select
+                        value={model.paymentWeekendRule}
+                        onValueChange={(v) => set({ paymentWeekendRule: v })}
+                      >
+                        <SelectTrigger id={`${idBase}-pay-weekend`} className="w-full text-sm">
+                          <SelectValue placeholder="Select a rule" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {WEEKEND_RULES.map((r) => (
+                            <SelectItem key={r.value} value={r.value}>
+                              {r.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <label htmlFor={`${idBase}-pay-shift`} className="text-sm font-medium text-foreground">
+                        If payment deadline is a non-working day{" "}
+                        <span className="align-middle text-lg leading-none text-attention-foreground">*</span>
+                      </label>
+                      <Select
+                        value={model.paymentShift}
+                        onValueChange={(v) => set({ paymentShift: v })}
+                      >
+                        <SelectTrigger id={`${idBase}-pay-shift`} className="w-full text-sm">
+                          <SelectValue placeholder="Select a rule" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {DEADLINE_SHIFT_RULES.map((r) => (
+                            <SelectItem key={r.value} value={r.value}>
+                              {r.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                </>
+              ) : null}
+            </Field>
+
           </div>
         </div>
       )}
@@ -2608,6 +2760,8 @@ function AddRowDialog({
       name,
       freq,
       deadline: deadline || null,
+      payments: paymentsOf(models),
+      paymentFlags: paymentFlagsOf(models),
       weekendRule: first.weekendRule || undefined,
       deadlineShift: first.deadlineShift || undefined,
       nwd: null,
@@ -2788,6 +2942,8 @@ function EditRowDialog({
   onSave: (data: {
     freq: string;
     deadline: string | null;
+    payments?: string[];
+    paymentFlags?: PaymentFlags[];
     deadlineNote?: string;
     weekendRule?: string;
     deadlineShift?: string;
@@ -2812,6 +2968,8 @@ function EditRowDialog({
       weekendRule: row?.weekendRule,
       deadlineShift: row?.deadlineShift,
       offset: row?.offsetStages,
+      payments: row?.payments,
+      paymentFlags: row?.paymentFlags,
     }),
   );
   // Which deadline is the default — seeded from the row (first if it never set one),
@@ -2852,6 +3010,8 @@ function EditRowDialog({
     onSave({
       freq,
       deadline: deadline || null,
+      payments: paymentsOf(models),
+      paymentFlags: paymentFlagsOf(models),
       deadlineNote: row?.deadlineNote,
       weekendRule: first.weekendRule || undefined,
       deadlineShift: first.deadlineShift || undefined,

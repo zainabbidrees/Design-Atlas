@@ -55,12 +55,15 @@ import { Fin } from "@/components/brand/fin";
 import { CircleAlert, ListPlus, MoreHorizontal, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { MANDATORY_GROUPS } from "@/lib/mandatory-fields";
+import { formatEopOffset } from "@/lib/eop";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   useCatalogues,
   addItem,
   editItem,
   deleteItem,
   nameTaken,
+  usageCount,
   type CatalogueKey,
   type CatalogueItem,
 } from "@/lib/fixed-fields-store";
@@ -81,11 +84,15 @@ const SECTIONS: {
   placeholder: string;
   /** Rows belong to a return-type group (mandatory fields). */
   grouped?: boolean;
+  /** Rows are an EOP rule (months + days), and the name is built from it. */
+  rule?: boolean;
+  /** One line on what the list is for — shown on the tab and in its dialogs. */
+  purpose?: string;
 }[] = [
   { key: "frequencies", tab: "Frequencies", singular: "frequency", plural: "frequencies", placeholder: "e.g. Monthly" },
   { key: "returnTypes", tab: "Return types", singular: "return type", plural: "return types", placeholder: "e.g. VAT Return" },
-  { key: "deadlines", tab: "Deadline models", singular: "deadline model", plural: "deadline models", placeholder: "e.g. EOP + 10 Days" },
-  { key: "paymentDeadlines", tab: "Payment deadlines", singular: "payment deadline", plural: "payment deadlines", placeholder: "Enter a name" },
+  { key: "deadlines", tab: "Deadline models", singular: "deadline model", plural: "deadline models", placeholder: "e.g. EOP + 10 Days", rule: true, purpose: "When the return must be filed." },
+  { key: "paymentDeadlines", tab: "Payment deadlines", singular: "payment deadline", plural: "payment deadlines", placeholder: "Enter a name", rule: true, purpose: "When the VAT must be paid — only for returns paid before submission." },
   { key: "subcategories", tab: "Subcategories", singular: "subcategory", plural: "subcategories", placeholder: "e.g. Standard rate" },
   { key: "mandatoryFields", tab: "Mandatory fields", singular: "mandatory field", plural: "mandatory fields", placeholder: "e.g. Invoice number", grouped: true },
 ];
@@ -109,22 +116,43 @@ function ItemDialog({
 }) {
   const [name, setName] = useState("");
   const [group, setGroup] = useState("");
+  const [months, setMonths] = useState("");
+  const [days, setDays] = useState("");
+  const [before, setBefore] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
     if (open) {
       setName(target?.name ?? "");
       setGroup(target?.group ?? "");
+      setMonths(target?.months ? String(target.months) : "");
+      setDays(target?.days ? String(target.days) : "");
+      setBefore(target?.before ?? false);
       setSubmitted(false);
     }
   }, [open, target]);
 
-  const trimmed = name.trim();
+  // A rule section builds its name from months + days. A legacy entry that isn't a
+  // plain months/days offset (e.g. "EOP + 15 Working Days") keeps a text name.
+  const ruleMode = Boolean(section.rule) && (!target || target.months !== undefined);
+  const hasRule = months.trim() !== "" || days.trim() !== "";
+  const trimmed = ruleMode
+    ? hasRule
+      ? formatEopOffset(Number(months || 0), Number(days || 0), before)
+      : ""
+    : name.trim();
   const g = section.grouped ? group : undefined;
+  const used = target ? usageCount(section.key, target.name) : 0;
+  const digits = (raw: string, max?: number) => {
+    const d = raw.replace(/[^0-9]/g, "");
+    return d === "" ? "" : String(max === undefined ? parseInt(d, 10) : Math.min(parseInt(d, 10), max));
+  };
   const error =
     trimmed === ""
       ? submitted
-        ? `Enter a ${section.singular} name.`
+        ? ruleMode
+          ? "Enter a month or day count."
+          : `Enter a ${section.singular} name.`
         : null
       : nameTaken(list, trimmed, target?.id, g)
         ? `A ${section.singular} named “${trimmed}” already exists${g ? " in this group" : ""}.`
@@ -136,11 +164,14 @@ function ItemDialog({
     setSubmitted(true);
     if (trimmed === "" || nameTaken(list, trimmed, target?.id, g)) return;
     if (section.grouped && group === "") return;
+    const extra = ruleMode
+      ? { months: Number(months || 0), days: Number(days || 0), before }
+      : { group: g };
     if (target) {
-      editItem(section.key, target.id, trimmed, g);
-      toast.success(`Renamed to “${trimmed}”.`);
+      editItem(section.key, target.id, trimmed, extra);
+      toast.success(ruleMode ? `Updated to “${trimmed}”.` : `Renamed to “${trimmed}”.`);
     } else {
-      addItem(section.key, trimmed, g);
+      addItem(section.key, trimmed, extra);
       toast.success(`Added “${trimmed}”.`);
     }
     onOpenChange(false);
@@ -155,23 +186,53 @@ function ItemDialog({
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription>
+              {section.purpose ? `${section.purpose} ` : ""}
               {target
-                ? `Rename this ${section.singular}.`
+                ? ruleMode
+                  ? `Change the rule for this ${section.singular}.`
+                  : `Rename this ${section.singular}.`
                 : `Add a new ${section.singular} to the list.`}
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="fixed-field-name">Name</Label>
-            <Input
-              id="fixed-field-name"
-              autoFocus
-              autoComplete="off"
-              placeholder={section.placeholder}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              aria-invalid={!!error}
-              aria-describedby={error ? "fixed-field-error" : undefined}
-            />
+          {ruleMode ? (
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="fixed-field-months">Rule</Label>
+              <div className="flex items-center gap-2">
+                <span className="shrink-0 text-sm text-muted-foreground">EOP {before ? "−" : "+"}</span>
+                <Input
+                  id="fixed-field-months"
+                  autoFocus
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="0"
+                  value={months}
+                  onChange={(e) => setMonths(digits(e.target.value))}
+                  aria-label="Months"
+                  aria-invalid={!!error}
+                  className="flex-1"
+                />
+                <span className="shrink-0 text-sm text-muted-foreground">Months</span>
+                <Input
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="0"
+                  value={days}
+                  onChange={(e) => setDays(digits(e.target.value, 30))}
+                  aria-label="Days"
+                  aria-invalid={!!error}
+                  className="flex-1"
+                />
+                <span className="shrink-0 text-sm text-muted-foreground">Days</span>
+              </div>
+              <label className="flex w-fit items-center gap-2 text-sm text-foreground">
+                <Checkbox checked={before} onCheckedChange={(v) => setBefore(v === true)} />
+                Falls before the end of the period
+              </label>
+              {trimmed ? (
+                <p className="text-[13px] text-muted-foreground">
+                  Name: <span className="font-medium text-foreground" data-numeric>{trimmed}</span>
+                </p>
+              ) : null}
             {error ? (
               <p
                 id="fixed-field-error"
@@ -183,6 +244,40 @@ function ItemDialog({
               </p>
             ) : null}
           </div>
+          ) : (
+          <div className="flex flex-col gap-2">
+              <Label htmlFor="fixed-field-name">Name</Label>
+              <Input
+                id="fixed-field-name"
+                autoFocus
+                autoComplete="off"
+                placeholder={section.placeholder}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                aria-invalid={!!error}
+                aria-describedby={error ? "fixed-field-error" : undefined}
+              />
+              {error ? (
+                <p
+                  id="fixed-field-error"
+                  role="alert"
+                  className="flex items-center gap-1.5 text-xs text-risk-foreground"
+                >
+                  <CircleAlert className="size-3.5 shrink-0" />
+                  {error}
+                </p>
+              ) : null}
+            </div>
+          )}
+          {used > 0 ? (
+            <p className="flex items-start gap-1.5 rounded-lg border border-attention-edge bg-attention-quiet px-3 py-2.5 text-xs text-attention-foreground">
+              <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
+              <span>
+                {used} {used === 1 ? "row uses" : "rows use"} this {section.singular}. Changing it
+                changes the deadline on every one of them.
+              </span>
+            </p>
+          ) : null}
           {section.grouped ? (
             <div className="flex flex-col gap-2">
               <Label htmlFor="fixed-field-group">Return-type group</Label>
@@ -245,6 +340,7 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
     setEditTarget(item);
     setDialogOpen(true);
   }
+  const deleteUsed = deleteTarget ? usageCount(section.key, deleteTarget.name) : 0;
   function confirmDelete() {
     if (!deleteTarget) return;
     deleteItem(section.key, deleteTarget.id);
@@ -254,6 +350,10 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
 
   return (
     <div className="flex flex-col gap-4">
+      {section.purpose ? (
+        <p className="text-sm text-muted-foreground">{section.purpose}</p>
+      ) : null}
+
       {/* Toolbar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative w-full sm:w-72">
@@ -382,26 +482,36 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
         onOpenChange={setDialogOpen}
       />
 
-      {/* Delete confirmation */}
+      {/* Delete confirmation — blocked while rows still use the item */}
       <AlertDialog open={deleteTarget !== null} onOpenChange={(o) => !o && setDeleteTarget(null)}>
         <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
           <AlertDialogHeader>
             <div className="flex items-center gap-3">
               <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
-              <AlertDialogTitle className="text-xl">Delete {section.singular}?</AlertDialogTitle>
+              <AlertDialogTitle className="text-xl">
+                {deleteUsed > 0 ? `Can’t delete this ${section.singular}` : `Delete ${section.singular}?`}
+              </AlertDialogTitle>
             </div>
             <AlertDialogDescription className="text-[15px] leading-relaxed">
-              “{deleteTarget?.name}” will be removed from the list of {section.plural}.
+              {deleteUsed > 0
+                ? `“${deleteTarget?.name}” is used by ${deleteUsed} ${deleteUsed === 1 ? "row" : "rows"}. Switch ${deleteUsed === 1 ? "it" : "them"} to another ${section.singular} first, then delete this one.`
+                : `“${deleteTarget?.name}” will be removed from the list of ${section.plural}.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="-mx-6 -mb-6 p-6">
-            <AlertDialogCancel>Keep {section.singular}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={confirmDelete}
-              className="bg-destructive text-white hover:bg-destructive/90"
-            >
-              Delete
-            </AlertDialogAction>
+            {deleteUsed > 0 ? (
+              <AlertDialogCancel>Close</AlertDialogCancel>
+            ) : (
+              <>
+                <AlertDialogCancel>Keep {section.singular}</AlertDialogCancel>
+                <AlertDialogAction
+                  onClick={confirmDelete}
+                  className="bg-destructive text-white hover:bg-destructive/90"
+                >
+                  Delete
+                </AlertDialogAction>
+              </>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
