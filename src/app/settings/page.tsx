@@ -25,13 +25,6 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
-import {
   Dialog,
   DialogContent,
   DialogHeader,
@@ -52,11 +45,12 @@ import {
 import { Pager } from "@/components/pager";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Fin } from "@/components/brand/fin";
-import { CircleAlert, ListPlus, MoreHorizontal, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { CircleAlert, ListPlus, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { MANDATORY_GROUPS } from "@/lib/mandatory-fields";
 import { formatEopOffset } from "@/lib/eop";
 import { Checkbox } from "@/components/ui/checkbox";
+
 import {
   useCatalogues,
   addItem,
@@ -91,8 +85,7 @@ const SECTIONS: {
 }[] = [
   { key: "frequencies", tab: "Frequencies", singular: "frequency", plural: "frequencies", placeholder: "e.g. Monthly" },
   { key: "returnTypes", tab: "Return types", singular: "return type", plural: "return types", placeholder: "e.g. VAT Return" },
-  { key: "deadlines", tab: "Deadline models", singular: "deadline model", plural: "deadline models", placeholder: "e.g. EOP + 10 Days", rule: true, purpose: "When the return must be filed." },
-  { key: "paymentDeadlines", tab: "Payment deadlines", singular: "payment deadline", plural: "payment deadlines", placeholder: "Enter a name", rule: true, purpose: "When the VAT must be paid — only for returns paid before submission." },
+  { key: "deadlines", tab: "Deadline models", singular: "deadline model", plural: "deadline models", placeholder: "e.g. EOP + 10 Days", rule: true, purpose: "When a return must be filed or its VAT paid. Both the filing and payment deadlines in Step 2 pick from this list." },
   { key: "subcategories", tab: "Subcategories", singular: "subcategory", plural: "subcategories", placeholder: "e.g. Standard rate" },
   { key: "mandatoryFields", tab: "Mandatory fields", singular: "mandatory field", plural: "mandatory fields", placeholder: "e.g. Invoice number", grouped: true },
 ];
@@ -401,7 +394,7 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
               <TableRow>
                 <TableHead>Name</TableHead>
                 {section.grouped ? <TableHead>Return-type group</TableHead> : null}
-                <TableHead className="w-16 text-right">Actions</TableHead>
+                <TableHead className="w-28 text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -412,29 +405,27 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
                     <TableCell className="text-sm text-muted-foreground">{item.group}</TableCell>
                   ) : null}
                   <TableCell className="text-right">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Actions for ${item.name}`}
-                        >
-                          <MoreHorizontal />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-40">
-                        <DropdownMenuItem onSelect={() => openEdit(item)}>
-                          <Pencil /> Edit
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onSelect={() => setDeleteTarget(item)}
-                        >
-                          <Trash2 /> Delete
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                    <div className="flex items-center justify-end gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        title="Edit"
+                        aria-label={`Edit ${item.name}`}
+                        onClick={() => openEdit(item)}
+                      >
+                        <Pencil />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        title="Delete"
+                        aria-label={`Delete ${item.name}`}
+                        onClick={() => setDeleteTarget(item)}
+                        className="text-muted-foreground hover:text-destructive"
+                      >
+                        <Trash2 />
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
@@ -544,7 +535,7 @@ export default function SettingsPage() {
   return (
     <SettingsShell>
       <div className="flex flex-col gap-6">
-        <PageHeader title="Settings" subtitle="Add, edit and delete the frequencies, return types, deadline models, payment deadlines, subcategories and mandatory fields used across ATLAS." />
+        <PageHeader title="Settings" subtitle="Add, edit and delete the frequencies, return types, deadline models, subcategories and mandatory fields used across ATLAS." />
 
         <Tabs defaultValue="frequencies" className="gap-5">
           <TabsList className="h-auto flex-wrap">

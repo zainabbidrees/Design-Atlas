@@ -1,0 +1,86 @@
+"use client";
+
+/* A select with a search box, for lists that can grow long (the deadline models
+   an admin keeps in Settings). Looks like the shadcn Select trigger and picks a
+   single value from `options`. */
+
+import { useState } from "react";
+import { Check, ChevronDown } from "lucide-react";
+import { cn } from "cn";
+import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import {
+  Command,
+  CommandInput,
+  CommandList,
+  CommandEmpty,
+  CommandGroup,
+  CommandItem,
+} from "@/components/ui/command";
+
+export function SearchableSelect({
+  id,
+  value,
+  onValueChange,
+  options,
+  placeholder,
+  searchPlaceholder = "Search…",
+  emptyText = "Nothing found.",
+  ariaLabel,
+}: {
+  id?: string;
+  value: string;
+  onValueChange: (value: string) => void;
+  options: readonly string[];
+  placeholder: string;
+  searchPlaceholder?: string;
+  emptyText?: string;
+  ariaLabel?: string;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          id={id}
+          type="button"
+          role="combobox"
+          aria-expanded={open}
+          aria-label={ariaLabel}
+          data-placeholder={value ? undefined : ""}
+          className="flex h-8 w-full items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2 pl-2.5 text-sm whitespace-nowrap outline-none transition-colors select-none focus-visible:ring-2 focus-visible:ring-ring/50 data-placeholder:text-muted-foreground dark:bg-input/30 dark:hover:bg-input/50"
+        >
+          <span className="line-clamp-1 text-left">{value || placeholder}</span>
+          <ChevronDown className="pointer-events-none size-4 shrink-0 text-muted-foreground" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="w-(--radix-popover-trigger-width) min-w-56 p-0"
+      >
+        {/* plain substring match — cmdk's default fuzzy match lets "1 month" hit "14 months" */}
+        <Command filter={(item, search) => (item.toLowerCase().includes(search.trim().toLowerCase()) ? 1 : 0)}>
+          <CommandInput placeholder={searchPlaceholder} />
+          <CommandList>
+            <CommandEmpty>{emptyText}</CommandEmpty>
+            <CommandGroup>
+              {options.map((name) => (
+                <CommandItem
+                  key={name}
+                  value={name}
+                  onSelect={() => {
+                    onValueChange(name);
+                    setOpen(false);
+                  }}
+                >
+                  {name}
+                  <Check className={cn("ml-auto size-4", name === value ? "opacity-100" : "opacity-0")} />
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}

@@ -18,13 +18,13 @@ export type CatalogueKey =
   | "frequencies"
   | "returnTypes"
   | "deadlines"
-  | "paymentDeadlines"
   | "subcategories"
   | "mandatoryFields";
 
 /* `group` is the return-type group — set only on mandatory fields. `months`,
-   `days` and `before` are the EOP rule — set on deadline models and payment
-   deadlines whose name is a plain months/days offset (the name is built from them). */
+   `days` and `before` are the EOP rule — set on deadline models whose name is a
+   plain months/days offset (the name is built from them). */
+
 export type CatalogueItem = {
   id: string;
   name: string;
@@ -57,12 +57,11 @@ const SEED: Catalogues = {
   frequencies: seed(FREQUENCIES, "fr"),
   returnTypes: seed(RETURN_TYPES, "rt"),
   deadlines: seedRules(DEADLINES, "dl"),
-  paymentDeadlines: [],
   subcategories: [],
   mandatoryFields: MANDATORY_FIELDS.map((f) => ({ id: f.id, name: f.field, group: f.group })),
 };
 
-const KEY = "atlas:config:fixed-fields:v2";
+const KEY = "atlas:config:fixed-fields:v4";
 const EVENT = "atlas:config:fixed-fields:change";
 
 function isCatalogues(v: unknown): v is Catalogues {
@@ -111,31 +110,38 @@ export function useCatalogues(): Catalogues {
   return React.useSyncExternalStore(subscribe, read, () => SEED);
 }
 
-/** True when another item in the list already carries this name (case-insensitive). */
+const norm = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
+
+/** True when another item in the list already carries this name — ignoring case
+ *  and extra spaces. Mandatory fields are compared within their group. */
 export function nameTaken(
   list: CatalogueItem[],
   name: string,
   ignoreId?: string,
   group?: string,
 ) {
-  const n = name.trim().toLowerCase();
-  return list.some(
-    (i) => i.id !== ignoreId && i.group === group && i.name.trim().toLowerCase() === n,
-  );
+  const n = norm(name);
+  return list.some((i) => i.id !== ignoreId && i.group === group && norm(i.name) === n);
 }
 
-export function addItem(key: CatalogueKey, name: string, extra: ItemExtra = {}) {
+/* add / edit refuse a duplicate themselves, so no caller can slip the same
+   thing in twice; they return false when nothing was written. */
+export function addItem(key: CatalogueKey, name: string, extra: ItemExtra = {}): boolean {
   const all = read();
+  if (nameTaken(all[key], name, undefined, extra.group)) return false;
   const item = { id: `${key}-${Date.now().toString(36)}`, name: name.trim(), ...extra };
   write({ ...all, [key]: [item, ...all[key]] });
+  return true;
 }
 
-export function editItem(key: CatalogueKey, id: string, name: string, extra: ItemExtra = {}) {
+export function editItem(key: CatalogueKey, id: string, name: string, extra: ItemExtra = {}): boolean {
   const all = read();
+  if (nameTaken(all[key], name, id, extra.group)) return false;
   write({
     ...all,
     [key]: all[key].map((i) => (i.id === id ? { ...i, name: name.trim(), ...extra } : i)),
   });
+  return true;
 }
 
 export function deleteItem(key: CatalogueKey, id: string) {
@@ -143,9 +149,9 @@ export function deleteItem(key: CatalogueKey, id: string) {
   write({ ...all, [key]: all[key].filter((i) => i.id !== id) });
 }
 
-/* How many rows in the current return schedules use this deadline model.
-   Payment deadlines aren't attached to any row yet (Step 2 gains that), so they
-   count zero. Rows store the deadline by name, so the count is by name. */
+/* How many rows in the current return schedules use this deadline model. Only
+   the filing deadline is carried on the seeded rows, so a payment use isn't
+   counted yet. Rows store the deadline by name, so the count is by name. */
 export function usageCount(key: CatalogueKey, name: string): number {
   if (key !== "deadlines") return 0;
   return GERMANY_RETURNS.filter((r) => r.deadline === name).length;
