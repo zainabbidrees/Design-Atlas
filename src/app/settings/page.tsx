@@ -81,13 +81,9 @@ const SECTIONS: {
 
 type Section = (typeof SECTIONS)[number];
 
-/* Only these lists show in the UI for now — the rest of SECTIONS stays defined
-   (and wired) so turning a tab back on is a one-line change. */
-const VISIBLE: CatalogueKey[] = ["deadlines"];
 /* The per-row Edit action is off for now — the code stays, flip this to bring the
    Actions column back. */
 const SHOW_ROW_EDIT = false;
-const SHOWN = SECTIONS.filter((s) => VISIBLE.includes(s.key));
 
 /* ── Add / edit dialog ───────────────────────────────────────────────────────── */
 function ItemDialog({
@@ -500,11 +496,11 @@ export default function SettingsPage() {
   return (
     <SettingsShell>
       <div className="flex flex-col gap-6">
-        <PageHeader title="Settings" subtitle="Add, edit and switch on or off the deadline models used across ATLAS." />
+        <PageHeader title="Settings" subtitle="Add, edit and switch on or off the frequencies, return types, deadline models, subcategories and mandatory fields used across ATLAS." />
 
-        <Tabs defaultValue={SHOWN[0].key} className="gap-5">
+        <Tabs defaultValue="frequencies" className="gap-5">
           <TabsList className="h-auto flex-wrap">
-            {SHOWN.map((s) => (
+            {SECTIONS.map((s) => (
               <TabsTrigger key={s.key} value={s.key}>
                 {s.tab}
                 <span className="text-xs text-muted-foreground" data-numeric>
@@ -513,7 +509,7 @@ export default function SettingsPage() {
               </TabsTrigger>
             ))}
           </TabsList>
-          {SHOWN.map((s) => (
+          {SECTIONS.map((s) => (
             <TabsContent key={s.key} value={s.key}>
               {loading ? <PanelSkeleton /> : <CataloguePanel section={s} items={catalogues[s.key]} />}
             </TabsContent>
