@@ -703,14 +703,14 @@ export function RulesView({ country }: { country: Country }) {
                 <div className="flex flex-col gap-1.5">
                   <label
                     htmlFor="return-type"
-                    className="text-xs font-semibold uppercase tracking-wide text-brand"
+                    className="text-xs font-medium uppercase tracking-wide text-muted-foreground"
                   >
                     Editing return type
                   </label>
                   <Select value={returnType} onValueChange={setReturnType}>
                     <SelectTrigger
                       id="return-type"
-                      className="h-11 w-[20rem] border-brand bg-background text-base font-semibold text-foreground"
+                      className="h-11 w-[20rem] border-brand bg-background"
                     >
                       <SelectValue />
                     </SelectTrigger>
