@@ -527,6 +527,14 @@ export function RulesView({ country }: { country: Country }) {
   // it to open its "which fields are missing" modal (it holds the per-box detail).
   const [revealIncomplete, setRevealIncomplete] = React.useState(0);
   const [approveOpen, setApproveOpen] = React.useState(false);
+  // Every return type the expert has opened at least once. The step can't be sent
+  // for approval until all are reviewed — editing each isn't required, but seeing
+  // each one is, so nothing advances with unseen return types. Seeded as each type
+  // is selected (including the one this step opens on).
+  const [visited, setVisited] = React.useState<Set<string>>(new Set());
+  // Blocks Continue until every return type has been opened; its modal lists the
+  // ones still unreviewed and jumps to the first.
+  const [reviewOpen, setReviewOpen] = React.useState(false);
 
   // Build the annotated forms at runtime so they reflect the expert's Step-3 forms
   // (kept editions, manually-added forms, page selections). Hydrated after mount so
@@ -540,6 +548,22 @@ export function RulesView({ country }: { country: Country }) {
   }, [country.code]);
 
   const form = annotatedForms[returnType] ?? null;
+
+  // Mark the open return type reviewed — on mount and on every change, so visiting
+  // a type (not just editing it) is what counts toward the review gate.
+  React.useEffect(() => {
+    if (returnType) setVisited((v) => (v.has(returnType) ? v : new Set(v).add(returnType)));
+  }, [returnType]);
+  // Return types not yet opened — Continue stays blocked while any remain.
+  const unvisited = returnTypes.filter((rt) => !visited.has(rt));
+  // Return types carrying unsaved edits — box-table overrides (keyed `${tab}:${rt}`)
+  // or boxes added on a form page. The approval pop-up names these so the expert
+  // confirms which return types the changes were made against.
+  const editedReturnTypes = returnTypes.filter(
+    (rt) =>
+      Object.keys(tableOverrides).some((k) => k.endsWith(`:${rt}`)) ||
+      Object.keys(addedByPage[rt] ?? {}).length > 0,
+  );
 
   // Step 4 is an approvable screen: Continue asks Fin to confirm, then sends the
   // box mapping to the Tax Expert for review before advancing to Tax Rules
@@ -671,23 +695,53 @@ export function RulesView({ country }: { country: Country }) {
                 </p>
               </div>
 
-              {/* Return type picker */}
-              <div className="flex flex-wrap items-center gap-3">
-                <label htmlFor="return-type" className="text-sm text-muted-foreground">
-                  Return type
-                </label>
-                <Select value={returnType} onValueChange={setReturnType}>
-                  <SelectTrigger id="return-type" className="w-[16rem]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {returnTypes.map((rt) => (
-                      <SelectItem key={rt} value={rt}>
-                        {rt}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+              {/* Return type picker — the active editing context. Made prominent so
+                  it's always clear which return type every edit below applies to, and
+                  it carries the review progress: all types must be opened before the
+                  step can advance. */}
+              <div className="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-brand/35 bg-brand-quiet/40 p-4">
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor="return-type"
+                    className="text-xs font-semibold uppercase tracking-wide text-brand"
+                  >
+                    Editing return type
+                  </label>
+                  <Select value={returnType} onValueChange={setReturnType}>
+                    <SelectTrigger
+                      id="return-type"
+                      className="h-11 w-[20rem] border-brand bg-background text-base font-semibold text-foreground"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {returnTypes.map((rt) => (
+                        <SelectItem key={rt} value={rt}>
+                          <span className="flex items-center gap-2">
+                            {rt}
+                            {visited.has(rt) && (
+                              <Check className="size-3.5 text-settled" aria-label="reviewed" />
+                            )}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex flex-col items-end gap-1 text-sm" data-numeric>
+                  <span className="font-medium text-foreground">
+                    {visited.size} of {returnTypes.length} return types reviewed
+                  </span>
+                  {unvisited.length > 0 ? (
+                    <span className="text-xs text-muted-foreground">
+                      Open each one before continuing
+                    </span>
+                  ) : (
+                    <span className="flex items-center gap-1 text-xs text-settled">
+                      <Check className="size-3.5" aria-hidden /> All return types reviewed
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* Annotated form card */}
@@ -757,6 +811,12 @@ export function RulesView({ country }: { country: Country }) {
                     setRevealIncomplete((n) => n + 1);
                     return;
                   }
+                  // Every return type must be opened before the step advances — the
+                  // modal lists the ones still unreviewed and jumps to the first.
+                  if (unvisited.length > 0 && !review) {
+                    setReviewOpen(true);
+                    return;
+                  }
                   setApproveOpen(true);
                 }}
               >
@@ -777,6 +837,37 @@ export function RulesView({ country }: { country: Country }) {
                       continues to Tax Rules Generation.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
+
+                  {/* Name the return types the changes were made against, so the
+                      expert confirms the scope before it's sent — the edits below
+                      all applied to the type selected in the picker at the time. */}
+                  <div className="rounded-lg border border-border bg-muted/40 p-4 text-sm">
+                    {editedReturnTypes.length > 0 ? (
+                      <>
+                        <p className="font-medium text-foreground">
+                          Changes were made against {editedReturnTypes.length} of {returnTypes.length}{" "}
+                          return {returnTypes.length === 1 ? "type" : "types"}:
+                        </p>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {editedReturnTypes.map((rt) => (
+                            <Badge key={rt} variant="secondary">
+                              {rt}
+                            </Badge>
+                          ))}
+                        </div>
+                        {returnTypes.length > editedReturnTypes.length && (
+                          <p className="mt-3 text-xs text-muted-foreground">
+                            The remaining {returnTypes.length - editedReturnTypes.length} were reviewed
+                            with no edits.
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <p className="text-muted-foreground">
+                        No box edits were made — all {returnTypes.length} return types were reviewed.
+                      </p>
+                    )}
+                  </div>
                   <AlertDialogFooter className="-mx-6 -mb-6 p-6">
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction
@@ -807,6 +898,48 @@ export function RulesView({ country }: { country: Country }) {
                   </AlertDialogFooter>
                 </AlertDialogContent>
               </AlertDialog>
+
+              {/* Review gate — every return type must be opened at least once before
+                  the step can advance. Lists the ones still unreviewed and jumps to
+                  the first; editing them isn't required, only seeing them. */}
+              <Dialog open={reviewOpen} onOpenChange={setReviewOpen}>
+                <DialogContent className="gap-6 p-7 sm:max-w-xl">
+                  <DialogHeader className="gap-2">
+                    <DialogTitle className="text-xl">Review every return type first</DialogTitle>
+                    <DialogDescription className="text-[15px] leading-relaxed">
+                      You&rsquo;ve reviewed {visited.size} of {returnTypes.length}. Open each
+                      remaining return type at least once — you don&rsquo;t have to edit it —
+                      before this step can go for approval.
+                    </DialogDescription>
+                  </DialogHeader>
+                  <div className="rounded-lg border border-risk-edge bg-risk-quiet p-5">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-risk-foreground">
+                      Not yet reviewed
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {unvisited.map((rt) => (
+                        <Badge key={rt} variant="secondary" className="px-2.5 py-1 text-[13px]">
+                          {rt}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                  <DialogFooter>
+                    <DialogClose asChild>
+                      <Button variant="ghost">Cancel</Button>
+                    </DialogClose>
+                    <Button
+                      onClick={() => {
+                        const next = unvisited[0];
+                        if (next) setReturnType(next);
+                        setReviewOpen(false);
+                      }}
+                    >
+                      Go to {unvisited[0] ?? "the next one"} <ArrowRight />
+                    </Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
             </ReadOnlyFieldset>
           </div>
         </footer>
