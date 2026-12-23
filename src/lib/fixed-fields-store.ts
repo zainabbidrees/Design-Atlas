@@ -32,6 +32,9 @@ export type CatalogueItem = {
   months?: number;
   days?: number;
   before?: boolean;
+  /** Absent = active. An inactive item stays in Settings but is no longer offered
+   *  as a choice in the onboarding steps. */
+  active?: boolean;
 };
 
 /* The extra fields an add / edit can carry beyond the name. */
@@ -142,6 +145,11 @@ export function editItem(key: CatalogueKey, id: string, name: string, extra: Ite
     [key]: all[key].map((i) => (i.id === id ? { ...i, name: name.trim(), ...extra } : i)),
   });
   return true;
+}
+
+export function setActive(key: CatalogueKey, id: string, active: boolean) {
+  const all = read();
+  write({ ...all, [key]: all[key].map((i) => (i.id === id ? { ...i, active } : i)) });
 }
 
 export function deleteItem(key: CatalogueKey, id: string) {

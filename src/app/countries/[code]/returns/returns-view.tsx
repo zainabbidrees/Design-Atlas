@@ -2284,7 +2284,9 @@ function DeadlineModelCard({
   const eopPreview = modelEop(model);
   // The deadline models and payment deadlines an admin keeps in Settings.
   // Filing and payment deadlines both pick from the same Deadline models list.
-  const { deadlines } = useCatalogues();
+  // Only active models are offered; an inactive one stays in Settings.
+  const { deadlines: allDeadlines } = useCatalogues();
+  const deadlines = allDeadlines.filter((d) => d.active !== false);
   const paymentDeadlines = deadlines;
   // A stored deadline that isn't in the Settings list still shows, flagged below.
   const filingOptions = deadlines.some((d) => d.name === model.filing) || !model.filing
@@ -2454,8 +2456,8 @@ function DeadlineModelCard({
               />
               {model.filing && !filingInList ? (
                 <p className="text-[13px] text-attention-foreground">
-                  This deadline isn&rsquo;t in Settings → Deadline models. Pick one from the list, or ask an
-                  admin to add it.
+                  This deadline isn&rsquo;t active in Settings → Deadline models. Pick one from the list, or ask
+                  an admin to turn it on.
                 </p>
               ) : null}
               {!model.filing ? (

@@ -39,11 +39,13 @@ import { toast } from "sonner";
 import { MANDATORY_GROUPS } from "@/lib/mandatory-fields";
 import { formatEopOffset } from "@/lib/eop";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
 
 import {
   useCatalogues,
   addItem,
   editItem,
+  setActive,
   nameTaken,
   usageCount,
   type CatalogueKey,
@@ -52,7 +54,7 @@ import {
 
 /* Settings — the admin's add / edit for the option sets the onboarding steps
    pick from: frequencies, return types, deadline models, subcategories and
-   mandatory fields. Each row has an Edit button. A prototype: changes live in
+   mandatory fields. Each row has an Edit button and an Active / Inactive switch. A prototype: changes live in
    this session and are not yet synced to Comply. */
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
@@ -78,6 +80,14 @@ const SECTIONS: {
 ];
 
 type Section = (typeof SECTIONS)[number];
+
+/* Only these lists show in the UI for now — the rest of SECTIONS stays defined
+   (and wired) so turning a tab back on is a one-line change. */
+const VISIBLE: CatalogueKey[] = ["deadlines"];
+/* The per-row Edit action is off for now — the code stays, flip this to bring the
+   Actions column back. */
+const SHOW_ROW_EDIT = false;
+const SHOWN = SECTIONS.filter((s) => VISIBLE.includes(s.key));
 
 /* ── Add / edit dialog ───────────────────────────────────────────────────────── */
 function ItemDialog({
@@ -373,29 +383,49 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
               <TableRow>
                 <TableHead>Name</TableHead>
                 {section.grouped ? <TableHead>Return-type group</TableHead> : null}
-                <TableHead className="w-20 text-right">Actions</TableHead>
+                <TableHead className="w-28">Status</TableHead>
+                {SHOW_ROW_EDIT ? <TableHead className="w-20 text-right">Actions</TableHead> : null}
               </TableRow>
             </TableHeader>
             <TableBody>
               {visible.map((item) => (
                 <TableRow key={item.id}>
-                  <TableCell className="text-sm font-medium text-foreground">{item.name}</TableCell>
+                  <TableCell
+                    className={`text-sm font-medium ${item.active === false ? "text-muted-foreground" : "text-foreground"}`}
+                  >
+                    {item.name}
+                  </TableCell>
                   {section.grouped ? (
                     <TableCell className="text-sm text-muted-foreground">{item.group}</TableCell>
                   ) : null}
-                  <TableCell className="text-right">
-                    <div className="flex items-center justify-end gap-1">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        title="Edit"
-                        aria-label={`Edit ${item.name}`}
-                        onClick={() => openEdit(item)}
-                      >
-                        <Pencil />
-                      </Button>
-                    </div>
+                  <TableCell>
+                    <label className="flex w-fit items-center gap-2 text-sm text-muted-foreground">
+                      <Switch
+                        checked={item.active !== false}
+                        onCheckedChange={(v) => {
+                          setActive(section.key, item.id, v);
+                          toast.success(`“${item.name}” is now ${v ? "active" : "inactive"}.`);
+                        }}
+                        aria-label={`${item.name} is ${item.active === false ? "inactive" : "active"}`}
+                      />
+                      {item.active === false ? "Inactive" : "Active"}
+                    </label>
                   </TableCell>
+                  {SHOW_ROW_EDIT ? (
+                    <TableCell className="text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          title="Edit"
+                          aria-label={`Edit ${item.name}`}
+                          onClick={() => openEdit(item)}
+                        >
+                          <Pencil />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  ) : null}
                 </TableRow>
               ))}
             </TableBody>
@@ -470,11 +500,11 @@ export default function SettingsPage() {
   return (
     <SettingsShell>
       <div className="flex flex-col gap-6">
-        <PageHeader title="Settings" subtitle="Add and edit the frequencies, return types, deadline models, subcategories and mandatory fields used across ATLAS." />
+        <PageHeader title="Settings" subtitle="Add, edit and switch on or off the deadline models used across ATLAS." />
 
-        <Tabs defaultValue="frequencies" className="gap-5">
+        <Tabs defaultValue={SHOWN[0].key} className="gap-5">
           <TabsList className="h-auto flex-wrap">
-            {SECTIONS.map((s) => (
+            {SHOWN.map((s) => (
               <TabsTrigger key={s.key} value={s.key}>
                 {s.tab}
                 <span className="text-xs text-muted-foreground" data-numeric>
@@ -483,7 +513,7 @@ export default function SettingsPage() {
               </TabsTrigger>
             ))}
           </TabsList>
-          {SECTIONS.map((s) => (
+          {SHOWN.map((s) => (
             <TabsContent key={s.key} value={s.key}>
               {loading ? <PanelSkeleton /> : <CataloguePanel section={s} items={catalogues[s.key]} />}
             </TabsContent>
