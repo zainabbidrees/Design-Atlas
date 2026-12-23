@@ -32,20 +32,9 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import {
-  AlertDialog,
-  AlertDialogContent,
-  AlertDialogHeader,
-  AlertDialogFooter,
-  AlertDialogTitle,
-  AlertDialogDescription,
-  AlertDialogCancel,
-  AlertDialogAction,
-} from "@/components/ui/alert-dialog";
 import { Pager } from "@/components/pager";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Fin } from "@/components/brand/fin";
-import { CircleAlert, ListPlus, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { CircleAlert, ListPlus, Pencil, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { MANDATORY_GROUPS } from "@/lib/mandatory-fields";
 import { formatEopOffset } from "@/lib/eop";
@@ -55,18 +44,16 @@ import {
   useCatalogues,
   addItem,
   editItem,
-  deleteItem,
   nameTaken,
   usageCount,
   type CatalogueKey,
   type CatalogueItem,
 } from "@/lib/fixed-fields-store";
 
-/* Settings — the admin's add / edit / delete for the option
-   sets the onboarding steps pick from: frequencies, return types, deadline models
-   and subcategories. Each row's actions sit behind a three-dots menu (Edit,
-   Delete). A prototype: changes live in this session and are not yet synced to
-   Comply. */
+/* Settings — the admin's add / edit for the option sets the onboarding steps
+   pick from: frequencies, return types, deadline models, subcategories and
+   mandatory fields. Each row has an Edit button. A prototype: changes live in
+   this session and are not yet synced to Comply. */
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
@@ -313,7 +300,6 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
   const [pageSize, setPageSize] = useState<number>(10);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<CatalogueItem | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<CatalogueItem | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -332,13 +318,6 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
   function openEdit(item: CatalogueItem) {
     setEditTarget(item);
     setDialogOpen(true);
-  }
-  const deleteUsed = deleteTarget ? usageCount(section.key, deleteTarget.name) : 0;
-  function confirmDelete() {
-    if (!deleteTarget) return;
-    deleteItem(section.key, deleteTarget.id);
-    toast.success(`Deleted “${deleteTarget.name}”.`);
-    setDeleteTarget(null);
   }
 
   return (
@@ -394,7 +373,7 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
               <TableRow>
                 <TableHead>Name</TableHead>
                 {section.grouped ? <TableHead>Return-type group</TableHead> : null}
-                <TableHead className="w-28 text-right">Actions</TableHead>
+                <TableHead className="w-20 text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -414,16 +393,6 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
                         onClick={() => openEdit(item)}
                       >
                         <Pencil />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        title="Delete"
-                        aria-label={`Delete ${item.name}`}
-                        onClick={() => setDeleteTarget(item)}
-                        className="text-muted-foreground hover:text-destructive"
-                      >
-                        <Trash2 />
                       </Button>
                     </div>
                   </TableCell>
@@ -472,40 +441,6 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
         open={dialogOpen}
         onOpenChange={setDialogOpen}
       />
-
-      {/* Delete confirmation — blocked while rows still use the item */}
-      <AlertDialog open={deleteTarget !== null} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <AlertDialogContent className="gap-6 p-6 data-[size=default]:sm:max-w-xl">
-          <AlertDialogHeader>
-            <div className="flex items-center gap-3">
-              <Fin state="needs-input" size={40} className="shrink-0 text-primary" decorative />
-              <AlertDialogTitle className="text-xl">
-                {deleteUsed > 0 ? `Can’t delete this ${section.singular}` : `Delete ${section.singular}?`}
-              </AlertDialogTitle>
-            </div>
-            <AlertDialogDescription className="text-[15px] leading-relaxed">
-              {deleteUsed > 0
-                ? `“${deleteTarget?.name}” is used by ${deleteUsed} ${deleteUsed === 1 ? "row" : "rows"}. Switch ${deleteUsed === 1 ? "it" : "them"} to another ${section.singular} first, then delete this one.`
-                : `“${deleteTarget?.name}” will be removed from the list of ${section.plural}.`}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="-mx-6 -mb-6 p-6">
-            {deleteUsed > 0 ? (
-              <AlertDialogCancel>Close</AlertDialogCancel>
-            ) : (
-              <>
-                <AlertDialogCancel>Keep {section.singular}</AlertDialogCancel>
-                <AlertDialogAction
-                  onClick={confirmDelete}
-                  className="bg-destructive text-white hover:bg-destructive/90"
-                >
-                  Delete
-                </AlertDialogAction>
-              </>
-            )}
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }
@@ -535,7 +470,7 @@ export default function SettingsPage() {
   return (
     <SettingsShell>
       <div className="flex flex-col gap-6">
-        <PageHeader title="Settings" subtitle="Add, edit and delete the frequencies, return types, deadline models, subcategories and mandatory fields used across ATLAS." />
+        <PageHeader title="Settings" subtitle="Add and edit the frequencies, return types, deadline models, subcategories and mandatory fields used across ATLAS." />
 
         <Tabs defaultValue="frequencies" className="gap-5">
           <TabsList className="h-auto flex-wrap">
