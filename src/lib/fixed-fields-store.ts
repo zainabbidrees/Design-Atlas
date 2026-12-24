@@ -4,6 +4,7 @@ import * as React from "react";
 import { FREQUENCIES } from "@/lib/fixed-fields";
 import { MANDATORY_FIELDS } from "@/lib/mandatory-fields";
 import { countryLabel } from "@/lib/countries-master";
+import { parseEopOffset } from "@/lib/eop";
 import { GERMANY_RETURNS } from "@/lib/country-returns";
 import {
   RETURN_TYPE_ROWS,
@@ -62,7 +63,13 @@ const LABEL: Partial<Record<CatalogueKey, (f: Fields) => string>> = {
 const IDENTITY: Record<CatalogueKey, (f: Fields) => string> = {
   frequencies: (f) => norm(f.name),
   returnTypes: (f) => norm(f.name),
-  deadlines: (f) => norm(f.name),
+  /* "EOP + 1 Day" and "EOP + 1 Days" are the same deadline: compare the offset
+     (sign, months, days), not the wording. Names that aren't a plain offset
+     ("EOP + 15 Working Days") fall back to the name. */
+  deadlines: (f) => {
+    const o = parseEopOffset(str(f.name));
+    return o.days === "" ? norm(f.name) : `eop|${o.before}|${Number(o.months || 0)}|${Number(o.days)}`;
+  },
   mandatoryFields: (f) => `${norm(f.group)}|${norm(f.name)}`,
   subcategories: (f) => norm(f.code),
   deductibleRates: (f) => [f.countryId, f.rate, f.startDate, f.endDate].map(norm).join("|"),

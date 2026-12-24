@@ -125,13 +125,19 @@ const SECTIONS: Section[] = [
           { value: "statistical", label: "Statistical" },
         ],
       },
-      /* The ids that occur in the Compliance data; the database has no table naming them. */
+      /* return_type_groups from the Compliance data. Group 2 "Intrastat" is inactive there
+         (is_active = 0) and no return type uses it, so it isn't offered. */
       {
         key: "groupId",
-        label: "Return-type group ID",
+        label: "Return-type group",
         kind: "select",
         numeric: true,
-        options: [1, 3, 4, 5].map((g) => ({ value: String(g), label: String(g) })),
+        options: [
+          { value: "1", label: "VAT Related Returns" },
+          { value: "3", label: "Intrastat Dispatches" },
+          { value: "4", label: "Intrastat Arrivals" },
+          { value: "5", label: "One Stop Shop Returns" },
+        ],
       },
     ],
   },
@@ -505,6 +511,9 @@ function ItemDialog({
                   {vals.name ? String(vals.name) : "—"}
                 </span>
               </p>
+
+              {/* Position — where the model sits in the list; pre-filled with the next free number. */}
+              {renderField(section.fields.find((f) => f.key === "position")!)}
             </>
           ) : (
             rows.map((row) =>
