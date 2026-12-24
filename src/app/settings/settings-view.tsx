@@ -264,7 +264,11 @@ function FieldControl({
     <div className="flex flex-col gap-2">
       <Label htmlFor={id}>
         {def.label}
-        {def.required ? null : <span className="font-normal text-muted-foreground"> (optional)</span>}
+        {def.required ? (
+          <span className="ml-1 align-middle text-lg leading-none text-attention-foreground" aria-hidden>
+            *
+          </span>
+        ) : null}
       </Label>
       {def.kind === "select" && (def.options?.length ?? 0) > 20 ? (
         <SearchableSelect
