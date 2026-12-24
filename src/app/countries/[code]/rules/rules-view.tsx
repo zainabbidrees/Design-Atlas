@@ -2015,7 +2015,10 @@ function BoxMappingCard({
     .filter(({ r, i }) =>
       !(showIncompleteOnly && tab === "field-map")
         ? true
-        : rowIncomplete(i === editing ? draft : r),
+        // The row being edited stays put: judged on its draft, it turns "complete"
+        // the moment its first missing field gets a character — and it would vanish
+        // from this filtered view mid-edit, with the input unmounting under the cursor.
+        : i === editing || rowIncomplete(r),
     );
   const anyColFilter = Object.values(colFilters).some((s) => s.size > 0);
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));

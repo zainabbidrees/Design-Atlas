@@ -32,7 +32,6 @@ import { StableHeight } from "@/components/stable-height";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Switch } from "@/components/ui/switch";
 import { Calendar } from "@/components/ui/calendar";
 import {
   Popover,
@@ -1508,7 +1507,7 @@ export function ReturnTypesView({ code }: { code: string }) {
                       <div className="flex flex-col gap-1">
                         <dt className="text-muted-foreground">Payment deadline</dt>
                         <dd className="font-medium text-foreground">
-                          {m.paymentOn ? m.payment || "—" : "Not required"}
+                          {m.payment || m.filing || "—"}
                         </dd>
                       </div>
                       <div className="flex flex-col gap-1">
@@ -2112,11 +2111,9 @@ type DeadlineModel = {
   /** The filing deadline picked from Settings → Deadline models (its name, e.g.
    *  "EOP + 10 Days"). months / days / before are read back out of it. */
   filing: string;
-  /** Does this deadline need a payment before submission? When on, `payment` is a
-   *  name picked from Settings → Deadline models. */
-  paymentOn: boolean;
+  /** The payment deadline, picked from Settings → Deadline models. Empty means it
+   *  mirrors the filing deadline (the default); a chosen name overrides it. */
   payment: string;
-
 };
 
 const EMPTY_OFFSET: Record<keyof OffsetStages, string> = {
@@ -2134,7 +2131,6 @@ const emptyModel = (): DeadlineModel => ({
   deadlineShift: "",
   offset: { ...EMPTY_OFFSET },
   filing: "",
-  paymentOn: false,
   payment: "",
 });
 
@@ -2172,7 +2168,6 @@ function seedModels(opts: {
       deadlineShift: opts.deadlineShift ?? "",
       offset: { ...offStr },
       filing,
-      paymentOn: payment !== "",
       payment,
     };
   });
@@ -2203,15 +2198,16 @@ const offsetFitsWindow = (m: DeadlineModel) =>
    Frequency is checked once, at the dialog level, since the row shares it. */
 const modelComplete = (m: DeadlineModel) =>
   Boolean(m.filing && m.weekendRule && m.deadlineShift) &&
-  (!m.paymentOn || m.payment !== "") &&
   offsetFitsWindow(m);
 
 /* The deadline a model resolves to, e.g. "EOP + 10 Days" (or null when empty). */
 const modelEop = (m: DeadlineModel) => m.filing || null;
 
-/* The payment deadline, per deadline that has an EOP — the shape a row stores. */
+/* The payment deadline, per deadline that has an EOP — the shape a row stores.
+   Empty is kept as-is (it mirrors the filing deadline), so re-opening the row
+   still defaults the payment to whatever the filing deadline is. */
 const paymentsOf = (models: DeadlineModel[]) =>
-  models.filter((m) => modelEop(m)).map((m) => (m.paymentOn ? m.payment : ""));
+  models.filter((m) => modelEop(m)).map((m) => m.payment);
 /* A one-line summary for a collapsed card. */
 function modelSummary(m: DeadlineModel): string {
   return modelEop(m) ?? "No deadline set";
@@ -2288,6 +2284,10 @@ function DeadlineModelCard({
   const { deadlines: allDeadlines } = useCatalogues();
   const deadlines = allDeadlines.filter((d) => d.active !== false);
   const paymentDeadlines = deadlines;
+  // Payment deadline defaults to (mirrors) the filing deadline; an explicit pick
+  // in the dropdown overrides it. Empty `payment` means "follow the filing one",
+  // so it keeps matching while the filing deadline changes.
+  const effPayment = model.payment || model.filing;
   // A stored deadline that isn't in the Settings list still shows, flagged below.
   const filingOptions = deadlines.some((d) => d.name === model.filing) || !model.filing
     ? deadlines.map((d) => d.name)
@@ -2469,44 +2469,30 @@ function DeadlineModelCard({
               ) : null}
             </Field>
 
-            {/* payment deadline — only when the return must be paid before it is
-                submitted; picked from the payment deadlines an admin keeps in
-                Settings. */}
+            {/* payment deadline — defaults to the filing deadline and can be
+                overridden from the same Settings → Deadline models list. */}
             <Field>
-              <div className="flex items-center justify-between gap-3">
-                <FieldLabel htmlFor={`${idBase}-pay-on`} className="text-sm">
-                  Payment required before submission
-                </FieldLabel>
-                <Switch
-                  id={`${idBase}-pay-on`}
-                  checked={model.paymentOn}
-                  onCheckedChange={(v) => set({ paymentOn: v, payment: v ? model.payment : "" })}
-                />
-              </div>
-              {model.paymentOn ? (
-                <>
-                  <SearchableSelect
-                    id={`${idBase}-payment`}
-                    ariaLabel="Payment deadline"
-                    value={model.payment}
-                    onValueChange={(v) => set({ payment: v })}
-                    options={
-                      paymentDeadlines.some((d) => d.name === model.payment) || !model.payment
-                        ? paymentDeadlines.map((d) => d.name)
-                        : [model.payment, ...paymentDeadlines.map((d) => d.name)]
-                    }
-                    placeholder="Select a payment deadline"
-                    searchPlaceholder="Search deadlines…"
-                    emptyText="No deadline found."
-                  />
-                  {paymentDeadlines.length === 0 ? (
-                    <p className="text-[13px] text-muted-foreground">
-                      No deadline models yet — an admin adds them in Settings.
-                    </p>
-                  ) : !model.payment ? (
-                    <p className="text-[13px] text-destructive">Select a payment deadline.</p>
-                  ) : null}
-                </>
+              <FieldLabel htmlFor={`${idBase}-payment`} className="text-sm">
+                Payment deadline
+              </FieldLabel>
+              <SearchableSelect
+                id={`${idBase}-payment`}
+                ariaLabel="Payment deadline"
+                value={effPayment}
+                onValueChange={(v) => set({ payment: v })}
+                options={
+                  paymentDeadlines.some((d) => d.name === effPayment) || !effPayment
+                    ? paymentDeadlines.map((d) => d.name)
+                    : [effPayment, ...paymentDeadlines.map((d) => d.name)]
+                }
+                placeholder="Select a payment deadline"
+                searchPlaceholder="Search deadlines…"
+                emptyText="No deadline found."
+              />
+              {paymentDeadlines.length === 0 ? (
+                <p className="text-[13px] text-muted-foreground">
+                  No deadline models yet — an admin adds them in Settings.
+                </p>
               ) : null}
             </Field>
 

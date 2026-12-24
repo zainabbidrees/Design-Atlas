@@ -124,7 +124,14 @@ const SECTIONS: Section[] = [
           { value: "statistical", label: "Statistical" },
         ],
       },
-      { key: "groupId", label: "Return-type group ID", kind: "number" },
+      /* The ids that occur in the Compliance data; the database has no table naming them. */
+      {
+        key: "groupId",
+        label: "Return-type group ID",
+        kind: "select",
+        numeric: true,
+        options: [1, 3, 4, 5].map((g) => ({ value: String(g), label: String(g) })),
+      },
     ],
   },
   {
@@ -155,6 +162,7 @@ const SECTIONS: Section[] = [
       { key: "code", label: "Code", kind: "text", required: true, placeholder: "e.g. CNS" },
       { key: "description", label: "Description", kind: "text", required: true },
       { key: "detailed", label: "Detailed description", kind: "text", required: true },
+      { key: "countryId", label: "Country", kind: "select", numeric: true, options: COUNTRY_OPTIONS },
     ],
   },
   {
@@ -183,9 +191,6 @@ const SECTIONS: Section[] = [
     fields: [
       { key: "countryId", label: "Country", kind: "select", numeric: true, options: COUNTRY_OPTIONS, required: true, half: true },
       { key: "rate", label: "Deductible rate", kind: "decimal", required: true, max: 100, suffix: "%", half: true },
-      { key: "description", label: "Description", kind: "text" },
-      { key: "startDate", label: "Start date", kind: "date", half: true },
-      { key: "endDate", label: "End date", kind: "date", half: true },
       { key: "isDefault", label: "Default rate", kind: "switch" },
     ],
   },
@@ -472,8 +477,18 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
+    /* Deductible rates sit together per country (low rate first), so the country
+       name can be shown once above its rates. */
+    const base =
+      section.key === "deductibleRates"
+        ? [...items].sort(
+            (a, b) =>
+              a.name.split(" · ")[0].localeCompare(b.name.split(" · ")[0]) ||
+              Number(a.rate) - Number(b.rate),
+          )
+        : items;
+    if (!q) return base;
+    return base.filter(
       (i) =>
         i.name.toLowerCase().includes(q) ||
         section.fields.some((f) => show(f, i).toLowerCase().includes(q)),
@@ -553,16 +568,24 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visible.map((item) => {
+              {visible.map((item, n) => {
                 const inactive = item.active === false;
+                /* Same country as the row above: its name is shown only once, and the
+                   row above gets no divider so the rates read as one group. */
+                const repeat =
+                  section.key === "deductibleRates" && n > 0 && visible[n - 1].countryId === item.countryId;
+                const joinsNext =
+                  section.key === "deductibleRates" &&
+                  n < visible.length - 1 &&
+                  visible[n + 1].countryId === item.countryId;
                 return (
-                  <TableRow key={item.id}>
+                  <TableRow key={item.id} className={joinsNext ? "border-b-0" : undefined}>
                     {section.fields.map((f, i) => (
                       <TableCell
                         key={f.key}
                         className={`text-sm ${i === 0 ? "font-medium" : ""} ${inactive ? "text-muted-foreground" : i === 0 ? "text-foreground" : "text-muted-foreground"}`}
                       >
-                        {show(f, item)}
+                        {repeat && i === 0 ? <span className="sr-only">{show(f, item)}</span> : show(f, item)}
                       </TableCell>
                     ))}
                     <TableCell>

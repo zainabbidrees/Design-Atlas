@@ -61,8 +61,16 @@ export function SearchableSelect({
         align="start"
         className="w-(--radix-popover-trigger-width) min-w-56 p-0"
       >
-        {/* plain substring match — cmdk's default fuzzy match lets "1 month" hit "14 months" */}
-        <Command filter={(item, search) => (item.toLowerCase().includes(search.trim().toLowerCase()) ? 1 : 0)}>
+        {/* Substring match that also ignores whitespace, so "eop+" matches the
+            stored "EOP + 2 Days" (which carries literal spaces around the +).
+            Still a substring — not cmdk's fuzzy match, which lets "1 month" hit
+            "14 months". */}
+        <Command
+          filter={(item, search) => {
+            const squash = (s: string) => s.toLowerCase().replace(/\s+/g, "");
+            return squash(item).includes(squash(search)) ? 1 : 0;
+          }}
+        >
           <CommandInput placeholder={searchPlaceholder} />
           <CommandList>
             <CommandEmpty>{emptyText}</CommandEmpty>
