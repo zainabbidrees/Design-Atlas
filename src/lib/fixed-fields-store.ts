@@ -1,15 +1,28 @@
 "use client";
 
 import * as React from "react";
-import { FREQUENCIES, RETURN_TYPES, DEADLINES } from "@/lib/fixed-fields";
+import { FREQUENCIES } from "@/lib/fixed-fields";
 import { MANDATORY_FIELDS } from "@/lib/mandatory-fields";
-import { parseEopOffset } from "@/lib/eop";
 import { GERMANY_RETURNS } from "@/lib/country-returns";
+import {
+  RETURN_TYPE_ROWS,
+  DEADLINE_MODEL_ROWS,
+  SUBCATEGORY_ROWS,
+  DEDUCTIBLE_RATE_ROWS,
+} from "@/lib/settings-seed";
 
-/* ── Fixed-fields catalogues (Settings) ────────────────────
-   The editable copy of the canonical option sets: filing frequencies, return
-   types, deadline models, payment deadlines, and subcategories. Seeded from src/lib/fixed-fields.ts
-   (payment deadlines and subcategories start empty — no source list shared yet).
+/* ── Settings catalogues ───────────────────────────────────
+   The editable copy of the master lists the onboarding steps pick from. Their
+   shape follows the Compliance database tables (see src/lib/settings-seed.ts):
+
+     returnTypes      return_types                       name, type, return_type_group_id, status
+     deadlines        deadline_models                    name, end_of_period_plus_months / _days, position_nr
+     subcategories    tbi_goods_services_sub_categories  code, description, detailed_description
+     deductibleRates  deductible_rates                   country_id, deductible_rate, desc, start / end date, default
+
+   Frequencies and mandatory fields keep their earlier, name-only shape. `active`
+   is the Active / Inactive switch (return_types.status; the other tables have no
+   such column, it is a Settings-only flag there).
 
    A front-end prototype — kept in sessionStorage behind a versioned key with a
    window-event bus, like the invites store. The Comply sync is not wired. ───── */
@@ -19,52 +32,80 @@ export type CatalogueKey =
   | "returnTypes"
   | "deadlines"
   | "subcategories"
-  | "mandatoryFields";
+  | "mandatoryFields"
+  | "deductibleRates";
 
-/* `group` is the return-type group — set only on mandatory fields. `months`,
-   `days` and `before` are the EOP rule — set on deadline models whose name is a
-   plain months/days offset (the name is built from them). */
+export type FieldValue = string | number | boolean | null;
+export type Fields = Record<string, FieldValue | undefined>;
 
-export type CatalogueItem = {
-  id: string;
-  name: string;
-  group?: string;
-  months?: number;
-  days?: number;
-  before?: boolean;
-  /** Absent = active. An inactive item stays in Settings but is no longer offered
-   *  as a choice in the onboarding steps. */
-  active?: boolean;
-};
-
-/* The extra fields an add / edit can carry beyond the name. */
-export type ItemExtra = Pick<CatalogueItem, "group" | "months" | "days" | "before">;
+/* Every item has an `id`, a display `name` (a real field on most lists, built from
+   the columns on the others) and `active` (absent = active). Its other fields
+   are the columns of its list. */
+export type CatalogueItem = Fields & { id: string; name: string; active?: boolean };
 
 export type Catalogues = Record<CatalogueKey, CatalogueItem[]>;
 
-const seed = (names: readonly string[], prefix: string): CatalogueItem[] =>
-  names.map((name, i) => ({ id: `${prefix}-${i}`, name }));
+const str = (v: FieldValue | undefined) => (v === null || v === undefined ? "" : String(v));
+const norm = (v: FieldValue | undefined) => str(v).trim().replace(/\s+/g, " ").toLowerCase();
 
-/* Deadline names that are a plain months/days offset carry their rule, so they
-   edit as months + days; the few that don't ("EOP + 15 Working Days") stay name-only. */
-const seedRules = (names: readonly string[], prefix: string): CatalogueItem[] =>
-  names.map((name, i) => {
-    const e = parseEopOffset(name);
-    const ruled = e.months !== "" || e.days !== "";
-    return ruled
-      ? { id: `${prefix}-${i}`, name, months: Number(e.months || 0), days: Number(e.days || 0), before: e.before }
-      : { id: `${prefix}-${i}`, name };
-  });
-
-const SEED: Catalogues = {
-  frequencies: seed(FREQUENCIES, "fr"),
-  returnTypes: seed(RETURN_TYPES, "rt"),
-  deadlines: seedRules(DEADLINES, "dl"),
-  subcategories: [],
-  mandatoryFields: MANDATORY_FIELDS.map((f) => ({ id: f.id, name: f.field, group: f.group })),
+/* What the display name of an item is, per list. */
+const LABEL: Partial<Record<CatalogueKey, (f: Fields) => string>> = {
+  subcategories: (f) => str(f.code).trim(),
+  deductibleRates: (f) => {
+    const when = f.startDate || f.endDate ? ` (${str(f.startDate) || "…"} → ${str(f.endDate) || "…"})` : "";
+    return `Country ${str(f.countryId)} · ${str(f.rate)}%${when}`;
+  },
 };
 
-const KEY = "atlas:config:fixed-fields:v4";
+/* What makes an item "the same thing" as another — the uniqueness check. */
+const IDENTITY: Record<CatalogueKey, (f: Fields) => string> = {
+  frequencies: (f) => norm(f.name),
+  returnTypes: (f) => norm(f.name),
+  deadlines: (f) => norm(f.name),
+  mandatoryFields: (f) => `${norm(f.group)}|${norm(f.name)}`,
+  subcategories: (f) => norm(f.code),
+  deductibleRates: (f) => [f.countryId, f.rate, f.startDate, f.endDate].map(norm).join("|"),
+};
+
+const labelOf = (key: CatalogueKey, f: Fields) => (LABEL[key]?.(f) ?? str(f.name).trim());
+
+const SEED: Catalogues = {
+  frequencies: FREQUENCIES.map((name, i) => ({ id: `fr-${i}`, name })),
+  returnTypes: RETURN_TYPE_ROWS.map(([name, type, groupId, status], i) => ({
+    id: `rt-${i}`,
+    name,
+    type,
+    groupId,
+    ...(status === 0 ? { active: false } : {}),
+  })),
+  deadlines: DEADLINE_MODEL_ROWS.map(([name, months, days, position], i) => ({
+    id: `dl-${i}`,
+    name,
+    months,
+    days,
+    position,
+  })),
+  subcategories: SUBCATEGORY_ROWS.map(([code, description, detailed], i) => ({
+    id: `sc-${i}`,
+    name: code,
+    code,
+    description,
+    detailed,
+  })),
+  mandatoryFields: MANDATORY_FIELDS.map((f) => ({ id: f.id, name: f.field, group: f.group })),
+  deductibleRates: DEDUCTIBLE_RATE_ROWS.map(([countryId, rate], i) => ({
+    id: `dr-${i}`,
+    name: labelOf("deductibleRates", { countryId, rate }),
+    countryId,
+    rate,
+    description: null,
+    startDate: null,
+    endDate: null,
+    isDefault: false,
+  })),
+};
+
+const KEY = "atlas:config:fixed-fields:v5";
 const EVENT = "atlas:config:fixed-fields:change";
 
 function isCatalogues(v: unknown): v is Catalogues {
@@ -113,36 +154,40 @@ export function useCatalogues(): Catalogues {
   return React.useSyncExternalStore(subscribe, read, () => SEED);
 }
 
-const norm = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
-
-/** True when another item in the list already carries this name — ignoring case
- *  and extra spaces. Mandatory fields are compared within their group. */
-export function nameTaken(
+/** True when another item in the list is already the same thing — same name (or
+ *  code, or country + rate + dates, per list), ignoring case and extra spaces. */
+export function isDuplicate(
+  key: CatalogueKey,
   list: CatalogueItem[],
-  name: string,
+  fields: Fields,
   ignoreId?: string,
-  group?: string,
 ) {
-  const n = norm(name);
-  return list.some((i) => i.id !== ignoreId && i.group === group && norm(i.name) === n);
+  const id = IDENTITY[key](fields);
+  return list.some((i) => i.id !== ignoreId && IDENTITY[key](i) === id);
 }
 
 /* add / edit refuse a duplicate themselves, so no caller can slip the same
    thing in twice; they return false when nothing was written. */
-export function addItem(key: CatalogueKey, name: string, extra: ItemExtra = {}): boolean {
+export function addItem(key: CatalogueKey, fields: Fields): boolean {
   const all = read();
-  if (nameTaken(all[key], name, undefined, extra.group)) return false;
-  const item = { id: `${key}-${Date.now().toString(36)}`, name: name.trim(), ...extra };
+  if (isDuplicate(key, all[key], fields)) return false;
+  const item = {
+    ...fields,
+    id: `${key}-${Date.now().toString(36)}`,
+    name: labelOf(key, fields),
+  } as CatalogueItem;
   write({ ...all, [key]: [item, ...all[key]] });
   return true;
 }
 
-export function editItem(key: CatalogueKey, id: string, name: string, extra: ItemExtra = {}): boolean {
+export function editItem(key: CatalogueKey, id: string, fields: Fields): boolean {
   const all = read();
-  if (nameTaken(all[key], name, id, extra.group)) return false;
+  if (isDuplicate(key, all[key], fields, id)) return false;
   write({
     ...all,
-    [key]: all[key].map((i) => (i.id === id ? { ...i, name: name.trim(), ...extra } : i)),
+    [key]: all[key].map((i) =>
+      i.id === id ? ({ ...i, ...fields, id, name: labelOf(key, fields) } as CatalogueItem) : i,
+    ),
   });
   return true;
 }

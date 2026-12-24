@@ -49,6 +49,11 @@ import {
   LogOut,
   Check,
   Repeat,
+  CalendarClock,
+  FileText,
+  Timer,
+  Tags,
+  Percent,
 } from "lucide-react";
 import { Wordmark } from "@/components/brand/wordmark";
 import { NotificationsMenu } from "@/components/notifications-menu";
@@ -82,7 +87,6 @@ const NAV: { key: NavKey; icon: typeof Globe; label: string; href: string }[] = 
   { key: "maintenance", icon: Wrench, label: "Maintenance", href: "/maintenance" },
   { key: "approvals", icon: ClipboardCheck, label: "Approvals", href: "/approvals" },
   { key: "audit", icon: ScrollText, label: "Audit log", href: "/audit" },
-  { key: "settings", icon: Settings, label: "Settings", href: "/settings" },
 ];
 
 // Configuration's nested sections (admin only) — the spine group's sub-items.
@@ -90,6 +94,15 @@ const CONFIG_ITEMS: { icon: typeof Globe; label: string; href: string }[] = [
   { icon: Users, label: "Users", href: "/configuration/users" },
   { icon: MailPlus, label: "Invitations", href: "/configuration/invitations" },
   { icon: ShieldCheck, label: "Permissions", href: "/configuration/acl" },
+];
+
+// Settings' nested lists (admin only) — the spine group's sub-items, one page each.
+const SETTINGS_ITEMS: { icon: typeof Globe; label: string; href: string }[] = [
+  { icon: CalendarClock, label: "Frequencies", href: "/settings/frequencies" },
+  { icon: FileText, label: "Return types", href: "/settings/return-types" },
+  { icon: Timer, label: "Deadline models", href: "/settings/deadline-models" },
+  { icon: Tags, label: "Subcategories", href: "/settings/subcategories" },
+  { icon: Percent, label: "Deductible rates", href: "/settings/deductible-rates" },
 ];
 
 export function AppSidebar({ active }: { active: NavKey }) {
@@ -152,8 +165,7 @@ export function AppSidebar({ active }: { active: NavKey }) {
   const navItems = NAV.filter(
     (item) =>
       (item.key !== "audit" || canSeeAudit) &&
-      (item.key !== "maintenance" || canSeeMaintenance) &&
-      (item.key !== "settings" || role === "admin"),
+      (item.key !== "maintenance" || canSeeMaintenance),
   );
   return (
     <Sidebar collapsible="icon" className="border-r border-sidebar-border">
@@ -191,6 +203,45 @@ export function AppSidebar({ active }: { active: NavKey }) {
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               ))}
+
+              {/* Settings — admin only. Opens to the master lists an admin keeps
+                  (frequencies, return types, …), one page each, the same way
+                  Configuration opens to its sections. */}
+              {role === "admin" ? (
+                <Collapsible asChild defaultOpen={active === "settings"} className="group/settings">
+                  <SidebarMenuItem>
+                    <CollapsibleTrigger asChild>
+                      <SidebarMenuButton
+                        tooltip="Settings"
+                        isActive={active === "settings"}
+                        className="h-10 gap-3 px-3 text-[0.925rem] [&>svg]:size-5 group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0! data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground"
+                      >
+                        <Settings />
+                        <span className="group-data-[collapsible=icon]:hidden">Settings</span>
+                        <ChevronRight className="ml-auto size-4 text-muted-foreground transition-transform group-data-[state=open]/settings:rotate-90 group-data-[collapsible=icon]:hidden" />
+                      </SidebarMenuButton>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent className="group-data-[collapsible=icon]:hidden">
+                      <SidebarMenuSub className="mr-0 pr-0">
+                        {SETTINGS_ITEMS.map((sub) => (
+                          <SidebarMenuSubItem key={sub.href}>
+                            <SidebarMenuSubButton
+                              asChild
+                              isActive={pathname === sub.href}
+                              className="h-9 gap-2.5 [&>svg]:size-4 data-[active=true]:bg-brand-quiet data-[active=true]:font-medium data-[active=true]:text-primary"
+                            >
+                              <Link href={sub.href}>
+                                <sub.icon />
+                                <span>{sub.label}</span>
+                              </Link>
+                            </SidebarMenuSubButton>
+                          </SidebarMenuSubItem>
+                        ))}
+                      </SidebarMenuSub>
+                    </CollapsibleContent>
+                  </SidebarMenuItem>
+                </Collapsible>
+              ) : null}
 
               {/* Configuration — admin only. A spine group that opens to its two
                   nested sections (Users, ACL); the active one carries the purple
