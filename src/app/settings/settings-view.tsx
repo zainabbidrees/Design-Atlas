@@ -38,8 +38,9 @@ import { toast } from "sonner";
 import { COUNTRY_OPTIONS } from "@/lib/countries-master";
 import { SearchableSelect } from "@/components/searchable-select";
 import { MANDATORY_GROUPS } from "@/lib/mandatory-fields";
-import { formatEopOffset } from "@/lib/eop";
+import { formatEopOffset, parseEopOffset } from "@/lib/eop";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 
 import {
   useCatalogues,
@@ -341,7 +342,17 @@ function ItemDialog({
 
   useEffect(() => {
     if (open) {
-      setVals(initialValues(section, target, list));
+      const init = initialValues(section, target, list);
+      // Deadline models are built with an EOP offset builder; the before-EOP flag
+      // lives only in the dialog (it's encoded into the name on save). For a new
+      // model, sync the name to the starting offset so the preview and the saved
+      // value are never out of step.
+      if (section.key === "deadlines") {
+        init.before = target ? parseEopOffset(String(target.name ?? "")).before : false;
+        if (!target)
+          init.name = formatEopOffset(Number(init.months || 0), Number(init.days || 0), false);
+      }
+      setVals(init);
       setSubmitted(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -360,6 +371,18 @@ function ItemDialog({
 
   const used = target ? usageCount(section.key, target.name) : 0;
   const fields = toFields(section, vals);
+
+  // Deadline models use an EOP offset builder (EOP + months + days, with a
+  // before-the-period checkbox). The name is kept in sync with it so the list
+  // and Step 2 always read the same string.
+  const isDeadline = section.key === "deadlines";
+  const before = Boolean(vals.before);
+  const setEop = (patch: Values) =>
+    setVals((prev) => {
+      const next = { ...prev, ...patch };
+      next.name = formatEopOffset(Number(next.months || 0), Number(next.days || 0), Boolean(next.before));
+      return next;
+    });
 
   const errors: Record<string, string> = {};
   for (const f of section.fields) {
@@ -428,14 +451,71 @@ function ItemDialog({
             </DialogDescription>
           </DialogHeader>
 
-          {rows.map((row) =>
-            row.length === 2 ? (
-              <div key={row[0].key} className="grid grid-cols-2 gap-3">
-                {row.map(renderField)}
+          {isDeadline ? (
+            <>
+              {/* EOP offset builder — EOP + months + days, with a before-EOP
+                  checkbox and a live preview of the resulting deadline. */}
+              <div className="flex flex-col gap-2">
+                <Label>
+                  End of period offset
+                  <span className="ml-1 align-middle text-lg leading-none text-attention-foreground" aria-hidden>
+                    *
+                  </span>
+                </Label>
+                <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                  <span className="font-medium text-foreground">EOP {before ? "−" : "+"}</span>
+                  <Input
+                    aria-label="End of period + months"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={String(vals.months ?? "")}
+                    onChange={(e) => setEop({ months: digits(e.target.value, 255) })}
+                    aria-invalid={!!shown("months")}
+                    className="h-9 w-16 text-center"
+                  />
+                  <span>Months</span>
+                  <span className="font-medium text-foreground">{before ? "−" : "+"}</span>
+                  <Input
+                    aria-label="End of period + days"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={String(vals.days ?? "")}
+                    onChange={(e) => setEop({ days: digits(e.target.value, 255) })}
+                    aria-invalid={!!shown("days")}
+                    className="h-9 w-16 text-center"
+                  />
+                  <span>Days</span>
+                </div>
+                {shown("months") || shown("days") ? (
+                  <p role="alert" className="flex items-center gap-1.5 text-xs text-risk-foreground">
+                    <CircleAlert className="size-3.5 shrink-0" />
+                    Enter the months and days.
+                  </p>
+                ) : null}
               </div>
-            ) : (
-              renderField(row[0])
-            ),
+
+              <label className="flex w-fit items-center gap-2 text-sm text-foreground">
+                <Checkbox checked={before} onCheckedChange={(v) => setEop({ before: v === true })} />
+                Deadline falls before the end of the period
+              </label>
+
+              <p className="text-sm text-muted-foreground">
+                Deadline:{" "}
+                <span className="font-medium text-foreground" data-numeric>
+                  {vals.name ? String(vals.name) : "—"}
+                </span>
+              </p>
+            </>
+          ) : (
+            rows.map((row) =>
+              row.length === 2 ? (
+                <div key={row[0].key} className="grid grid-cols-2 gap-3">
+                  {row.map(renderField)}
+                </div>
+              ) : (
+                renderField(row[0])
+              ),
+            )
           )}
 
           {submitted && dupe ? (
@@ -475,29 +555,52 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<CatalogueItem | null>(null);
 
+  /* Deductible rates are keyed by country: pick a country from the selector and
+     the table shows only that country's rates — far clearer than listing every
+     country's rates together. */
+  const isByCountry = section.key === "deductibleRates";
+
+  const countryList = useMemo(() => {
+    if (!isByCountry) return [] as { id: number; label: string }[];
+    const map = new Map<number, string>();
+    for (const it of items) {
+      const cid = Number(it.countryId);
+      if (!map.has(cid)) map.set(cid, show(section.fields[0], it));
+    }
+    return [...map.entries()]
+      .map(([id, label]) => ({ id, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [items, isByCountry, section]);
+
+  const [country, setCountry] = useState<number | null>(null);
+  // Default to the first country once the list is known.
+  useEffect(() => {
+    if (isByCountry && country == null && countryList.length) setCountry(countryList[0].id);
+  }, [isByCountry, country, countryList]);
+
   const filtered = useMemo(() => {
+    if (isByCountry) {
+      return items
+        .filter((i) => Number(i.countryId) === country)
+        .sort((a, b) => Number(a.rate) - Number(b.rate));
+    }
     const q = query.trim().toLowerCase();
-    /* Deductible rates sit together per country (low rate first), so the country
-       name can be shown once above its rates. */
-    const base =
-      section.key === "deductibleRates"
-        ? [...items].sort(
-            (a, b) =>
-              a.name.split(" · ")[0].localeCompare(b.name.split(" · ")[0]) ||
-              Number(a.rate) - Number(b.rate),
-          )
-        : items;
-    if (!q) return base;
-    return base.filter(
+    if (!q) return items;
+    return items.filter(
       (i) =>
         i.name.toLowerCase().includes(q) ||
         section.fields.some((f) => show(f, i).toLowerCase().includes(q)),
     );
-  }, [items, query, section]);
+  }, [items, query, section, isByCountry, country]);
+
+  // For a single country the Country column is redundant — the picker names it.
+  const displayFields = isByCountry
+    ? section.fields.filter((f) => f.key !== "countryId")
+    : section.fields;
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   useEffect(() => setPage((p) => Math.min(p, pageCount)), [pageCount]);
-  useEffect(() => setPage(1), [query]);
+  useEffect(() => setPage(1), [query, country]);
   const visible = filtered.slice((page - 1) * pageSize, page * pageSize);
 
   function openAdd() {
@@ -517,16 +620,30 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
 
       {/* Toolbar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative w-full sm:w-72">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={`Search ${section.plural}`}
-            aria-label={`Search ${section.plural}`}
-            className="h-9 bg-card pl-8"
-          />
-        </div>
+        {isByCountry ? (
+          <div className="w-full sm:w-72">
+            <SearchableSelect
+              value={country != null ? String(country) : ""}
+              onValueChange={(v) => setCountry(Number(v))}
+              options={countryList.map((c) => ({ value: String(c.id), label: c.label }))}
+              placeholder="Select a country"
+              ariaLabel="Country"
+              searchPlaceholder="Search countries…"
+              emptyText="No country found."
+            />
+          </div>
+        ) : (
+          <div className="relative w-full sm:w-72">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={`Search ${section.plural}`}
+              aria-label={`Search ${section.plural}`}
+              className="h-9 bg-card pl-8"
+            />
+          </div>
+        )}
         <Button onClick={openAdd}>
           <Plus /> Add {section.singular}
         </Button>
@@ -549,18 +666,26 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
             <Search className="size-4 text-muted-foreground" />
           </span>
           <p className="text-sm font-medium text-foreground">
-            No {section.plural} match “{query.trim()}”.
+            {isByCountry
+              ? "No rates for this country yet."
+              : `No ${section.plural} match “${query.trim()}”.`}
           </p>
-          <Button variant="outline" size="sm" className="mt-1" onClick={() => setQuery("")}>
-            Clear search
-          </Button>
+          {isByCountry ? (
+            <Button size="sm" className="mt-1" onClick={openAdd}>
+              <Plus /> Add {section.singular}
+            </Button>
+          ) : (
+            <Button variant="outline" size="sm" className="mt-1" onClick={() => setQuery("")}>
+              Clear search
+            </Button>
+          )}
         </div>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-border">
           <Table className="[&_td]:px-4 [&_td]:py-3 [&_th]:px-4 [&_td:first-child]:pl-6 [&_th:first-child]:pl-6 [&_td:last-child]:pr-6 [&_th:last-child]:pr-6">
             <TableHeader>
               <TableRow>
-                {section.fields.map((f) => (
+                {displayFields.map((f) => (
                   <TableHead key={f.key}>{f.label}</TableHead>
                 ))}
                 <TableHead className="w-28">Status</TableHead>
@@ -568,24 +693,16 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visible.map((item, n) => {
+              {visible.map((item) => {
                 const inactive = item.active === false;
-                /* Same country as the row above: its name is shown only once, and the
-                   row above gets no divider so the rates read as one group. */
-                const repeat =
-                  section.key === "deductibleRates" && n > 0 && visible[n - 1].countryId === item.countryId;
-                const joinsNext =
-                  section.key === "deductibleRates" &&
-                  n < visible.length - 1 &&
-                  visible[n + 1].countryId === item.countryId;
                 return (
-                  <TableRow key={item.id} className={joinsNext ? "border-b-0" : undefined}>
-                    {section.fields.map((f, i) => (
+                  <TableRow key={item.id}>
+                    {displayFields.map((f, i) => (
                       <TableCell
                         key={f.key}
-                        className={`text-sm ${i === 0 ? "font-medium" : ""} ${inactive ? "text-muted-foreground" : i === 0 ? "text-foreground" : "text-muted-foreground"}`}
+                        className={`text-sm ${i === 0 && !inactive ? "font-medium text-foreground" : "text-muted-foreground"}`}
                       >
-                        {repeat && i === 0 ? <span className="sr-only">{show(f, item)}</span> : show(f, item)}
+                        {show(f, item)}
                       </TableCell>
                     ))}
                     <TableCell>
@@ -628,7 +745,11 @@ function CataloguePanel({ section, items }: { section: Section; items: Catalogue
             <span data-numeric>
               {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, filtered.length)} of{" "}
               {filtered.length}
-              {filtered.length !== items.length && ` (filtered from ${items.length})`}
+              {isByCountry
+                ? filtered.length === 1
+                  ? " rate"
+                  : " rates"
+                : filtered.length !== items.length && ` (filtered from ${items.length})`}
             </span>
             <label className="flex items-center gap-2">
               <span>Rows per page</span>
