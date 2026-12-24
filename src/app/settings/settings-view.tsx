@@ -35,6 +35,8 @@ import { Pager } from "@/components/pager";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { CircleAlert, ListPlus, Pencil, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
+import { COUNTRY_OPTIONS } from "@/lib/countries-master";
+import { SearchableSelect } from "@/components/searchable-select";
 import { MANDATORY_GROUPS } from "@/lib/mandatory-fields";
 import { formatEopOffset } from "@/lib/eop";
 import { Switch } from "@/components/ui/switch";
@@ -68,6 +70,8 @@ type FieldDef = {
   kind: "text" | "number" | "decimal" | "date" | "select" | "switch";
   required?: boolean;
   options?: { value: string; label: string }[];
+  /** A select whose stored value is a number (an id). */
+  numeric?: boolean;
   /** Largest value a number / decimal field accepts. */
   max?: number;
   placeholder?: string;
@@ -177,7 +181,7 @@ const SECTIONS: Section[] = [
     plural: "deductible rates",
     sameAs: "country, rate and dates",
     fields: [
-      { key: "countryId", label: "Country ID", kind: "number", required: true, half: true },
+      { key: "countryId", label: "Country", kind: "select", numeric: true, options: COUNTRY_OPTIONS, required: true, half: true },
       { key: "rate", label: "Deductible rate", kind: "decimal", required: true, max: 100, suffix: "%", half: true },
       { key: "description", label: "Description", kind: "text" },
       { key: "startDate", label: "Start date", kind: "date", half: true },
@@ -221,6 +225,7 @@ function toFields(section: Section, v: Values): Fields {
     if (f.kind === "switch") out[f.key] = raw === true;
     else if (f.kind === "number" || f.kind === "decimal") out[f.key] = String(raw).trim() === "" ? null : Number(raw);
     else if (f.kind === "date") out[f.key] = String(raw) === "" ? null : String(raw);
+    else if (f.kind === "select" && f.numeric) out[f.key] = String(raw) === "" ? null : Number(raw);
     else out[f.key] = String(raw).trim() === "" && !f.required ? null : String(raw).trim();
   }
   return out;
@@ -229,7 +234,7 @@ function toFields(section: Section, v: Values): Fields {
 function show(f: FieldDef, item: CatalogueItem): string {
   const v = item[f.key];
   if (v === null || v === undefined || v === "") return "—";
-  if (f.kind === "select") return f.options?.find((o) => o.value === v)?.label ?? String(v);
+  if (f.kind === "select") return f.options?.find((o) => o.value === String(v))?.label ?? String(v);
   if (f.kind === "switch") return v ? "Yes" : "No";
   return f.suffix ? `${v}${f.suffix}` : String(v);
 }
@@ -261,7 +266,17 @@ function FieldControl({
         {def.label}
         {def.required ? null : <span className="font-normal text-muted-foreground"> (optional)</span>}
       </Label>
-      {def.kind === "select" ? (
+      {def.kind === "select" && (def.options?.length ?? 0) > 20 ? (
+        <SearchableSelect
+          id={id}
+          value={String(value)}
+          onValueChange={onChange}
+          options={def.options ?? []}
+          placeholder={`Choose ${lower(def.label)}`}
+          searchPlaceholder={`Search ${def.label.toLowerCase()}…`}
+          emptyText={`No ${def.label.toLowerCase()} found.`}
+        />
+      ) : def.kind === "select" ? (
         <Select value={String(value)} onValueChange={onChange}>
           <SelectTrigger id={id} className="w-full" aria-invalid={invalid}>
             <SelectValue placeholder={`Choose ${lower(def.label)}`} />

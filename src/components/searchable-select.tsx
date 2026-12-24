@@ -30,13 +30,16 @@ export function SearchableSelect({
   id?: string;
   value: string;
   onValueChange: (value: string) => void;
-  options: readonly string[];
+  /** Plain names, or { value, label } pairs when the stored value isn't the shown text. */
+  options: readonly (string | { value: string; label: string })[];
   placeholder: string;
   searchPlaceholder?: string;
   emptyText?: string;
   ariaLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const opts = options.map((o) => (typeof o === "string" ? { value: o, label: o } : o));
+  const selected = opts.find((o) => o.value === value)?.label ?? value;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -50,7 +53,7 @@ export function SearchableSelect({
           data-placeholder={value ? undefined : ""}
           className="flex h-8 w-full items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2 pl-2.5 text-sm whitespace-nowrap outline-none transition-colors select-none focus-visible:ring-2 focus-visible:ring-ring/50 data-placeholder:text-muted-foreground dark:bg-input/30 dark:hover:bg-input/50"
         >
-          <span className="line-clamp-1 text-left">{value || placeholder}</span>
+          <span className="line-clamp-1 text-left">{value ? selected : placeholder}</span>
           <ChevronDown className="pointer-events-none size-4 shrink-0 text-muted-foreground" />
         </button>
       </PopoverTrigger>
@@ -64,17 +67,17 @@ export function SearchableSelect({
           <CommandList>
             <CommandEmpty>{emptyText}</CommandEmpty>
             <CommandGroup>
-              {options.map((name) => (
+              {opts.map((o) => (
                 <CommandItem
-                  key={name}
-                  value={name}
+                  key={o.value}
+                  value={o.label}
                   onSelect={() => {
-                    onValueChange(name);
+                    onValueChange(o.value);
                     setOpen(false);
                   }}
                 >
-                  {name}
-                  <Check className={cn("ml-auto size-4", name === value ? "opacity-100" : "opacity-0")} />
+                  {o.label}
+                  <Check className={cn("ml-auto size-4", o.value === value ? "opacity-100" : "opacity-0")} />
                 </CommandItem>
               ))}
             </CommandGroup>

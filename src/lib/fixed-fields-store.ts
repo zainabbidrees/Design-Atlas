@@ -3,6 +3,7 @@
 import * as React from "react";
 import { FREQUENCIES } from "@/lib/fixed-fields";
 import { MANDATORY_FIELDS } from "@/lib/mandatory-fields";
+import { countryLabel } from "@/lib/countries-master";
 import { GERMANY_RETURNS } from "@/lib/country-returns";
 import {
   RETURN_TYPE_ROWS,
@@ -53,7 +54,7 @@ const LABEL: Partial<Record<CatalogueKey, (f: Fields) => string>> = {
   subcategories: (f) => str(f.code).trim(),
   deductibleRates: (f) => {
     const when = f.startDate || f.endDate ? ` (${str(f.startDate) || "…"} → ${str(f.endDate) || "…"})` : "";
-    return `Country ${str(f.countryId)} · ${str(f.rate)}%${when}`;
+    return `${countryLabel(f.countryId as number | string)} · ${str(f.rate)}%${when}`;
   },
 };
 
@@ -105,7 +106,7 @@ const SEED: Catalogues = {
   })),
 };
 
-const KEY = "atlas:config:fixed-fields:v5";
+const KEY = "atlas:config:fixed-fields:v6";
 const EVENT = "atlas:config:fixed-fields:change";
 
 function isCatalogues(v: unknown): v is Catalogues {
